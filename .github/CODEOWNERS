@@ -1,0 +1,27 @@
+# CODEOWNERS — 自动指派 Reviewer
+# 规则：路径匹配第一个赢的行 → 该行的 owner 会被自动加为 reviewer
+
+# 默认所有改动需要管理员 review
+* @Hermitweb
+
+# 主进程模块 → 主要维护者
+/src/main/main.js            @Hermitweb
+/src/main/gitea.js           @Hermitweb
+/src/main/backup.js          @Hermitweb
+/src/main/scheduler.js       @Hermitweb
+/src/main/updater.js         @Hermitweb
+/src/main/mcp.js             @Hermitweb
+/src/main/store.js           @Hermitweb
+/src/main/secret-store.js    @Hermitweb
+/src/main/password-policy.js @Hermitweb
+
+# 渲染端
+/src/renderer/               @Hermitweb
+
+# MCP 子项目
+/mcp-server/                 @Hermitweb
+/toolbox-mcp/                @Hermitweb
+
+# CI / 构建
+/.github/                    @Hermitweb
+/package.json                @Hermitweb
