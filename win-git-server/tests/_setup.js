@@ -28,6 +28,7 @@ const origResolve = Module._resolveFilename;
 Module._resolveFilename = function (request, ...rest) {
   if (request === 'node-cron') return 'node-cron';
   if (request === 'electron-store') return 'electron-store';
+  if (request === 'electron') return 'electron';   // 让 secret-store 的 try/catch 拿到 stub
   return origResolve.call(this, request, ...rest);
 };
 require.cache['node-cron'] = {
@@ -41,4 +42,12 @@ require.cache['electron-store'] = {
   filename: 'electron-store',
   loaded: true,
   exports: electronStoreStub
+};
+// electron 默认空 stub（无 safeStorage，secret-store 走降级路径）
+// 各测试可用 require.cache['electron'] = { exports: { safeStorage: ... } } 覆盖
+require.cache['electron'] = {
+  id: 'electron',
+  filename: 'electron',
+  loaded: true,
+  exports: {}
 };

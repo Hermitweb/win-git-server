@@ -1,70 +1,334 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
-<meta charset="UTF-8" />
-<title>WinGitServer - 内网代码仓库</title>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<title>WinGitServer</title>
 <style>
+  /* ============ 主题变量 ============ */
+  :root[data-theme="dark"] {
+    --bg: #0e1116;
+    --bg-soft: #161b22;
+    --bg-card: #1c2128;
+    --bg-hover: #21262d;
+    --border: #30363d;
+    --border-light: #3d444d;
+    --text: #e6edf3;
+    --text-soft: #8b949e;
+    --text-mute: #6e7681;
+    --primary: #58a6ff;
+    --primary-hover: #79b8ff;
+    --primary-soft: rgba(88,166,255,0.15);
+    --success: #3fb950;
+    --warning: #d29922;
+    --danger: #f85149;
+    --danger-hover: #ff6b64;
+    --shadow: 0 8px 24px rgba(0,0,0,0.4);
+    --shadow-soft: 0 2px 8px rgba(0,0,0,0.2);
+  }
+  :root[data-theme="light"] {
+    --bg: #f6f8fa;
+    --bg-soft: #ffffff;
+    --bg-card: #ffffff;
+    --bg-hover: #eef1f4;
+    --border: #d0d7de;
+    --border-light: #afb8c1;
+    --text: #1f2328;
+    --text-soft: #656d76;
+    --text-mute: #8c959f;
+    --primary: #0969da;
+    --primary-hover: #0860c7;
+    --primary-soft: rgba(9,105,218,0.1);
+    --success: #1a7f37;
+    --warning: #9a6700;
+    --danger: #cf222e;
+    --danger-hover: #a40e26;
+    --shadow: 0 4px 12px rgba(0,0,0,0.08);
+    --shadow-soft: 0 1px 3px rgba(0,0,0,0.06);
+  }
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: "Microsoft YaHei", "Segoe UI", sans-serif; background: #f0f2f5; color: #333; display: flex; height: 100vh; }
+  html, body { height: 100%; }
+  body {
+    font-family: "Microsoft YaHei", "Segoe UI", system-ui, -apple-system, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    display: flex; flex-direction: column;
+    overflow: hidden;
+    font-size: 13px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
 
-  /* 侧边栏 */
-  .sidebar { width: 220px; background: #001529; color: rgba(255,255,255,0.65); flex-shrink: 0; display: flex; flex-direction: column; }
-  .logo { padding: 20px; color: #fff; font-size: 16px; font-weight: 600; border-bottom: 1px solid rgba(255,255,255,0.1); }
-  .nav { flex: 1; padding: 10px 0; }
-  .nav-item { padding: 12px 24px; cursor: pointer; transition: all 0.2s; font-size: 14px; }
-  .nav-item:hover { color: #fff; }
-  .nav-item.active { background: #1890ff; color: #fff; }
-  .status-bar { padding: 12px 20px; font-size: 12px; border-top: 1px solid rgba(255,255,255,0.1); }
-  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
-  .dot.on  { background: #52c41a; }
-  .dot.off { background: #ff4d4f; }
+  /* ============ 自绘标题栏（无边框） ============ */
+  .titlebar {
+    height: 36px;
+    background: var(--bg-soft);
+    border-bottom: 1px solid var(--border);
+    display: flex; align-items: center;
+    -webkit-app-region: drag;
+    user-select: none;
+    flex-shrink: 0;
+  }
+  .titlebar .brand {
+    display: flex; align-items: center; gap: 8px;
+    padding: 0 16px;
+    font-size: 12px; font-weight: 500;
+    color: var(--text-soft);
+  }
+  .titlebar .brand-icon {
+    width: 18px; height: 18px;
+    background: linear-gradient(135deg, var(--primary), #7c3aed);
+    border-radius: 4px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .titlebar .brand-icon svg { width: 12px; height: 12px; }
+  .titlebar .title { color: var(--text); font-weight: 600; }
+  .titlebar .spacer { flex: 1; }
+  .titlebar .winbtns { display: flex; -webkit-app-region: no-drag; }
+  .titlebar .winbtn {
+    width: 46px; height: 36px; border: none; background: transparent;
+    color: var(--text-soft); cursor: pointer; display: flex;
+    align-items: center; justify-content: center;
+    transition: all 0.12s;
+  }
+  .titlebar .winbtn:hover { background: var(--bg-hover); color: var(--text); }
+  .titlebar .winbtn.close:hover { background: var(--danger); color: white; }
+  .titlebar .winbtn svg { width: 10px; height: 10px; }
 
-  /* 主区 */
+  /* ============ 主布局 ============ */
+  .app { display: flex; flex: 1; overflow: hidden; }
+
+  /* ============ 侧边栏 ============ */
+  .sidebar {
+    width: 220px; background: var(--bg-soft);
+    border-right: 1px solid var(--border);
+    flex-shrink: 0;
+    display: flex; flex-direction: column;
+  }
+  .sidebar .nav { flex: 1; padding: 12px 8px; overflow-y: auto; }
+  .nav-item {
+    display: flex; align-items: center; gap: 10px;
+    padding: 8px 12px; margin: 1px 0;
+    border-radius: 6px; cursor: pointer;
+    color: var(--text-soft); font-size: 13px;
+    transition: all 0.12s;
+  }
+  .nav-item:hover { background: var(--bg-hover); color: var(--text); }
+  .nav-item.active {
+    background: var(--primary-soft);
+    color: var(--primary);
+    font-weight: 500;
+  }
+  .nav-item .icon { font-size: 14px; }
+  .status-bar {
+    padding: 12px 16px; border-top: 1px solid var(--border);
+    font-size: 12px;
+  }
+  .status-bar .row { display: flex; align-items: center; gap: 6px; color: var(--text-soft); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .dot.on  { background: var(--success); box-shadow: 0 0 6px var(--success); }
+  .dot.off { background: var(--danger); }
+
+  /* ============ 主区 ============ */
   .main { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
-  .header { background: #fff; padding: 16px 24px; border-bottom: 1px solid #e8e8e8; display: flex; justify-content: space-between; align-items: center; }
-  .header h1 { font-size: 18px; font-weight: 500; }
-  .content { flex: 1; padding: 24px; overflow-y: auto; }
+  .header {
+    background: var(--bg-soft);
+    border-bottom: 1px solid var(--border);
+    padding: 14px 24px;
+    display: flex; justify-content: space-between; align-items: center;
+    flex-shrink: 0;
+  }
+  .header h1 { font-size: 16px; font-weight: 600; }
+  .header-actions { display: flex; gap: 8px; align-items: center; }
+  .content { flex: 1; padding: 20px 24px; overflow-y: auto; }
 
-  /* 卡片 */
-  .card { background: #fff; border-radius: 4px; padding: 20px; margin-bottom: 16px; box-shadow: 0 1px 2px rgba(0,0,0,0.03); }
-  .card h2 { font-size: 15px; margin-bottom: 16px; color: #262626; }
+  /* ============ 卡片 ============ */
+  .card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 18px 20px;
+    margin-bottom: 14px;
+    box-shadow: var(--shadow-soft);
+  }
+  .card h2 {
+    font-size: 14px; font-weight: 600; margin-bottom: 14px;
+    color: var(--text);
+    display: flex; align-items: center; gap: 8px;
+  }
+  .card h2 .hint { font-weight: 400; font-size: 12px; color: var(--text-mute); }
 
-  /* 表单 */
+  /* ============ 统计卡 ============ */
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 14px; }
+  .stat-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 16px 18px;
+    transition: all 0.12s;
+  }
+  .stat-card:hover { border-color: var(--border-light); transform: translateY(-1px); box-shadow: var(--shadow-soft); }
+  .stat-card .num { font-size: 24px; font-weight: 700; color: var(--primary); }
+  .stat-card .label { font-size: 12px; color: var(--text-soft); margin-top: 4px; }
+
+  /* ============ 表单 ============ */
   .form-row { display: flex; align-items: center; margin-bottom: 12px; }
-  .form-row label { width: 140px; font-size: 13px; color: #666; }
-  .form-row input, .form-row select { flex: 1; padding: 6px 10px; border: 1px solid #d9d9d9; border-radius: 4px; font-size: 13px; }
-  .form-row input:focus { outline: none; border-color: #1890ff; }
+  .form-row label {
+    width: 140px; font-size: 13px; color: var(--text-soft);
+    flex-shrink: 0;
+  }
+  .form-row input,
+  .form-row select,
+  .form-row textarea {
+    flex: 1; padding: 7px 10px;
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-size: 13px;
+    font-family: inherit;
+    transition: border-color 0.12s, box-shadow 0.12s;
+  }
+  .form-row input:focus,
+  .form-row select:focus {
+    outline: none;
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px var(--primary-soft);
+  }
+  .form-row input::placeholder { color: var(--text-mute); }
 
-  /* 按钮 */
-  .btn { padding: 7px 16px; border: none; border-radius: 4px; cursor: pointer; font-size: 13px; margin-right: 8px; }
-  .btn-primary { background: #1890ff; color: #fff; }
-  .btn-primary:hover { background: #40a9ff; }
-  .btn-danger { background: #ff4d4f; color: #fff; }
-  .btn-default { background: #fff; border: 1px solid #d9d9d9; color: #333; }
+  /* ============ 按钮 ============ */
+  .btn {
+    padding: 7px 16px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 13px;
+    font-family: inherit;
+    font-weight: 500;
+    transition: all 0.12s;
+    user-select: none;
+  }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn-primary {
+    background: var(--primary); color: white; border-color: var(--primary);
+  }
+  .btn-primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); }
+  .btn-default {
+    background: var(--bg-card); color: var(--text); border-color: var(--border);
+  }
+  .btn-default:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--border-light); }
+  .btn-danger {
+    background: var(--danger); color: white; border-color: var(--danger);
+  }
+  .btn-danger:hover:not(:disabled) { background: var(--danger-hover); border-color: var(--danger-hover); }
+  .btn-ghost { background: transparent; color: var(--text-soft); }
+  .btn-ghost:hover { background: var(--bg-hover); color: var(--text); }
+  .btn-sm { padding: 4px 10px; font-size: 12px; }
+  .btn-icon { padding: 6px 8px; }
 
-  /* 表格 */
+  /* ============ 表格 ============ */
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #f0f0f0; }
-  th { background: #fafafa; font-weight: 500; color: #666; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+  th {
+    background: var(--bg-hover);
+    font-weight: 600; color: var(--text-soft);
+    font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px;
+  }
+  tr:hover td { background: var(--bg-hover); }
+  code {
+    font-family: "Cascadia Code", "Consolas", monospace;
+    background: var(--bg);
+    padding: 1px 6px; border-radius: 3px; font-size: 12px;
+    color: var(--primary);
+  }
 
-  /* 统计卡 */
-  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 20px; }
-  .stat-card { background: #fff; padding: 20px; border-radius: 4px; }
-  .stat-card .num { font-size: 28px; font-weight: 600; color: #1890ff; }
-  .stat-card .label { font-size: 12px; color: #999; margin-top: 4px; }
-
+  /* ============ 页面切换 ============ */
   .page { display: none; }
-  .page.active { display: block; }
-  .empty { text-align: center; padding: 40px; color: #999; }
-  .toast { position: fixed; top: 20px; right: 20px; padding: 10px 20px; border-radius: 4px; color: #fff; font-size: 13px; z-index: 999; display: none; }
-  .toast.ok { background: #52c41a; }
-  .toast.err { background: #ff4d4f; }
+  .page.active { display: block; animation: fadeIn 0.2s; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+  /* ============ 提示 ============ */
+  .empty { text-align: center; padding: 40px; color: var(--text-mute); }
+  .toast-container {
+    position: fixed; top: 50px; right: 20px; z-index: 9999;
+    display: flex; flex-direction: column; gap: 8px; max-width: 400px;
+  }
+  .toast {
+    padding: 10px 16px; border-radius: 6px;
+    color: white; font-size: 13px;
+    box-shadow: var(--shadow);
+    animation: slideIn 0.2s, fadeOut 0.3s 2.7s forwards;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .toast.ok { background: var(--success); }
+  .toast.err { background: var(--danger); }
+  .toast.warn { background: var(--warning); color: #1f1f1f; }
+  .toast .close { cursor: pointer; opacity: 0.7; padding: 0 4px; }
+  .toast .close:hover { opacity: 1; }
+  @keyframes slideIn { from { transform: translateX(100%); opacity: 0; } to { transform: none; opacity: 1; } }
+  @keyframes fadeOut { to { opacity: 0; transform: translateX(50%); } }
+
+  /* ============ 进度条 / 状态条 ============ */
+  .progress {
+    height: 6px; background: var(--border); border-radius: 3px; overflow: hidden;
+  }
+  .progress-bar {
+    height: 100%; background: var(--primary);
+    transition: width 0.3s;
+  }
+
+  /* ============ 特殊元素 ============ */
+  .log-view {
+    background: #010409; color: #c9d1d9;
+    padding: 12px 14px; border-radius: 6px;
+    font-family: "Cascadia Code", "Consolas", monospace;
+    font-size: 12px; line-height: 1.5;
+    height: 460px; overflow-y: auto;
+    white-space: pre-wrap; word-break: break-all;
+    border: 1px solid var(--border);
+  }
+  .log-view .err { color: #ff7b72; }
+  .log-view .ts  { color: #6e7681; margin-right: 6px; }
+
+  /* 滚动条 */
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 5px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--border-light); }
 </style>
 </head>
 <body>
 
+<!-- 自绘标题栏 -->
+<div class="titlebar">
+  <div class="brand">
+    <div class="brand-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="3" stroke-linecap="round">
+        <circle cx="12" cy="12" r="3" fill="white"/>
+        <path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l3 3M16 16l3 3M5 19l3-3M16 8l3-3"/>
+      </svg>
+    </div>
+    <span class="title">WinGitServer</span>
+  </div>
+  <div class="spacer"></div>
+  <div class="winbtns">
+    <button class="winbtn" id="winMin" title="最小化">
+      <svg viewBox="0 0 10 10"><line x1="0" y1="5" x2="10" y2="5" stroke="currentColor" stroke-width="1"/></svg>
+    </button>
+    <button class="winbtn" id="winMax" title="最大化">
+      <svg viewBox="0 0 10 10"><rect x="0" y="0" width="10" height="10" stroke="currentColor" stroke-width="1" fill="none"/></svg>
+    </button>
+    <button class="winbtn close" id="winClose" title="关闭">
+      <svg viewBox="0 0 10 10"><line x1="0" y1="0" x2="10" y2="10" stroke="currentColor" stroke-width="1"/><line x1="10" y1="0" x2="0" y2="10" stroke="currentColor" stroke-width="1"/></svg>
+    </button>
+  </div>
+</div>
+
+<div class="app">
+
+<!-- 侧边栏 -->
 <div class="sidebar">
-  <div class="logo">⚡ WinGitServer</div>
   <div class="nav">
     <div class="nav-item active" data-page="dashboard">📊 仪表盘</div>
     <div class="nav-item" data-page="repos">📦 仓库管理</div>
@@ -77,16 +341,21 @@
     <div class="nav-item" data-page="settings">⚙️ 系统设置</div>
   </div>
   <div class="status-bar">
-    <div><span class="dot off" id="dot"></span><span id="statusText">服务未启动</span></div>
+    <div class="row">
+      <span class="dot off" id="dot"></span>
+      <span id="statusText">未启动</span>
+    </div>
   </div>
 </div>
 
+<!-- 主区 -->
 <div class="main">
   <div class="header">
     <h1 id="pageTitle">仪表盘</h1>
-    <div>
+    <div class="header-actions">
+      <button class="btn btn-ghost btn-sm" id="themeToggle" title="切换主题">🌓</button>
       <button class="btn btn-default" id="btnStop">停止</button>
-      <button class="btn btn-primary" id="btnStart">启动服务</button>
+      <button class="btn btn-primary" id="btnStart">▶ 启动服务</button>
     </div>
   </div>
   <div class="content">
@@ -97,17 +366,18 @@
         <div class="stat-card"><div class="num" id="statRepos">-</div><div class="label">仓库总数</div></div>
         <div class="stat-card"><div class="num" id="statUsers">-</div><div class="label">用户数</div></div>
         <div class="stat-card"><div class="num" id="statPort">-</div><div class="label">HTTP 端口</div></div>
-        <div class="stat-card"><div class="num" id="statRepoRoot">-</div><div class="label">仓库存储路径</div></div>
+        <div class="stat-card"><div class="num" id="statRepoRoot" style="font-size:14px">-</div><div class="label">仓库存储路径</div></div>
       </div>
       <div class="card">
         <h2>快速操作</h2>
-        <button class="btn btn-primary" onclick="gotoPage('repos')">新建仓库</button>
-        <button class="btn btn-primary" onclick="gotoPage('users')">新建用户</button>
-        <button class="btn btn-default" onclick="gotoPage('mirror')">配置 GitHub 镜像</button>
+        <button class="btn btn-primary" onclick="gotoPage('repos')">📦 新建仓库</button>
+        <button class="btn btn-primary" onclick="gotoPage('users')">👥 新建用户</button>
+        <button class="btn btn-default" onclick="gotoPage('mirror')">🔄 配置 GitHub 镜像</button>
+        <button class="btn btn-default" onclick="gotoPage('ai')">🤖 接入 AI 助手</button>
       </div>
       <div class="card">
         <h2>开发者连接方式</h2>
-        <p style="font-size:13px;color:#666;line-height:1.8">
+        <p style="font-size:13px;color:var(--text-soft);line-height:1.8">
           HTTP：<code id="connHttp">http://127.0.0.1:3000</code><br/>
           SSH：<code>ssh://git@127.0.0.1:222/&lt;user&gt;/&lt;repo&gt;.git</code><br/>
           推荐客户端：VS Code 内置 Git / TortoiseGit / SourceTree
@@ -164,7 +434,7 @@
     <!-- 存储设置 -->
     <div class="page" id="page-storage">
       <div class="card">
-        <h2>NAS 路径配置（Windows 映射盘或 \\NAS\share）</h2>
+        <h2>NAS 路径配置</h2>
         <div class="form-row"><label>仓库根目录</label><input id="cfgRepoRoot" /></div>
         <div class="form-row"><label>LFS 路径</label><input id="cfgLfs" /></div>
         <div class="form-row"><label>附件路径</label><input id="cfgAttach" /></div>
@@ -185,30 +455,27 @@
           </tbody>
         </table>
       </div>
-
       <div class="card">
-        <h2>Tavily API Key（联网搜索用，免费额度 1000 次/月）</h2>
+        <h2>Tavily API Key（联网搜索用）</h2>
         <div class="form-row">
           <label>API Key</label>
           <input id="cfgTavily" type="password" placeholder="到 https://tavily.com 免费申请" />
         </div>
         <button class="btn btn-primary" onclick="saveTavily()">保存</button>
       </div>
-
       <div class="card">
         <h2>一键接入 AI 客户端</h2>
-        <p style="font-size:13px;color:#666;margin-bottom:12px">
+        <p style="font-size:13px;color:var(--text-soft);margin-bottom:12px">
           点下面按钮会自动把 MCP 配置写入对应客户端的配置文件（已存在的其他 server 会保留）。写完后重启该客户端即可。
         </p>
-        <button class="btn btn-primary" onclick="installMcp('claude')">安装到 Claude Desktop</button>
-        <button class="btn btn-primary" onclick="installMcp('cursor')">安装到 Cursor</button>
-        <button class="btn btn-primary" onclick="installMcp('windsurf')">安装到 Windsurf</button>
-        <div id="mcpInstallResult" style="margin-top:12px;font-size:13px;color:#666"></div>
+        <button class="btn btn-primary" onclick="installMcp('claude')">Claude Desktop</button>
+        <button class="btn btn-primary" onclick="installMcp('cursor')">Cursor</button>
+        <button class="btn btn-primary" onclick="installMcp('windsurf')">Windsurf</button>
+        <div id="mcpInstallResult" style="margin-top:12px;font-size:13px;color:var(--text-soft)"></div>
       </div>
-
       <div class="card">
-        <h2>当前 MCP 配置预览（可复制）</h2>
-        <pre id="mcpConfigPreview" style="background:#f5f5f5;padding:12px;border-radius:4px;font-size:12px;overflow:auto;max-height:300px"></pre>
+        <h2>当前 MCP 配置预览</h2>
+        <pre id="mcpConfigPreview" style="background:var(--bg);padding:12px;border-radius:6px;font-size:12px;overflow:auto;max-height:300px;border:1px solid var(--border)"></pre>
         <button class="btn btn-default" onclick="copyMcpConfig()">复制配置</button>
       </div>
     </div>
@@ -217,92 +484,74 @@
     <div class="page" id="page-backup">
       <div class="card">
         <h2>说明</h2>
-        <p style="font-size:13px;color:#666;line-height:1.8">
-          备份内容：PostgreSQL 数据库（用户/仓库配置/Issue/PR/镜像设置）+ Gitea 配置文件。<br/>
-          <b>不包含</b>仓库代码文件本身（它们在 NAS 上，建议由 NAS 自己做快照/RAID 冗余）。<br/>
+        <p style="font-size:13px;color:var(--text-soft);line-height:1.8">
+          备份内容：PostgreSQL 数据库（用户/仓库/Issue/PR/镜像）+ Gitea 配置文件。
+          <b>不包含</b>仓库代码文件本身（它们在 NAS 上）。<br/>
           备份文件保存在：<code id="backupDir">-</code>
         </p>
       </div>
       <div class="card">
         <h2>立即备份</h2>
-        <p style="font-size:13px;color:#999;margin-bottom:12px">备份过程会短暂占用数据库，建议在低峰期执行。</p>
+        <p style="font-size:13px;color:var(--text-mute);margin-bottom:12px">备份过程会短暂占用数据库，建议在低峰期执行。</p>
         <button class="btn btn-primary" id="btnDoBackup" onclick="doBackup()">开始备份</button>
       </div>
       <div class="card">
         <h2>备份历史</h2>
         <table>
           <thead><tr><th>文件名</th><th>大小</th><th>时间</th><th>操作</th></tr></thead>
-          <tbody id="backupTable"><tr><td colspan="4" class="empty">加载中...</td></tr></tbody>
-        </table>
+          <tbody id="backupTable"><tr><td colspan="4" class="empty">加载中...</td></tr></tbody></table>
       </div>
-
       <div class="card">
         <h2>⏰ 定时自动备份</h2>
         <div class="form-row">
           <label>启用自动备份</label>
-          <select id="cfgAutoEnabled">
-            <option value="false">关闭</option>
-            <option value="true">开启</option>
-          </select>
+          <select id="cfgAutoEnabled"><option value="false">关闭</option><option value="true">开启</option></select>
         </div>
         <div class="form-row">
           <label>备份频率</label>
           <select id="cfgAutoPreset">
             <option value="daily">每天凌晨 3 点</option>
             <option value="weekly">每周日凌晨 3 点</option>
-            <option value="monthly">每月 1 号凌晨 3 点</option>
+            <option value="monthly">每月 1 号 3 点</option>
           </select>
         </div>
-        <div class="form-row">
-          <label>保留最近 N 份</label>
-          <input id="cfgAutoKeep" type="number" min="1" max="100" value="10" />
-        </div>
+        <div class="form-row"><label>保留最近 N 份</label><input id="cfgAutoKeep" type="number" min="1" max="100" value="10" /></div>
         <div class="form-row">
           <label>📦 异地副本到 NAS</label>
           <select id="cfgCopyEnabled">
             <option value="false">关闭</option>
-            <option value="true">开启（备份后自动复制一份到 NAS）</option>
+            <option value="true">开启</option>
           </select>
         </div>
-        <div class="form-row">
-          <label>NAS 副本目录</label>
-          <input id="cfgCopyPath" placeholder="Z:\\backup\\gitea 或 \\\\nas\\share\\backup" />
-        </div>
-        <div class="form-row">
-          <label>NAS 端保留份数</label>
-          <input id="cfgCopyKeep" type="number" min="1" max="200" value="12" />
-        </div>
-        <div style="font-size:12px;color:#999;margin:8px 0 12px 140px" id="lastAutoBackup">-</div>
+        <div class="form-row"><label>NAS 副本目录</label><input id="cfgCopyPath" placeholder="Z:\\backup\\gitea 或 \\\\nas\\share\\backup" /></div>
+        <div class="form-row"><label>NAS 端保留份数</label><input id="cfgCopyKeep" type="number" min="1" max="200" value="12" /></div>
+        <div style="font-size:12px;color:var(--text-mute);margin:8px 0 12px 140px" id="lastAutoBackup">-</div>
         <button class="btn btn-primary" onclick="saveAutoBackup()">保存设置</button>
         <button class="btn btn-default" onclick="runNow()">立即跑一次</button>
       </div>
-
-      <div class="card" style="border-left:4px solid #ff4d4f">
-        <h2 style="color:#ff4d4f">⚠️ 危险操作</h2>
-        <p style="font-size:13px;color:#666;margin-bottom:12px">
+      <div class="card" style="border-left:4px solid var(--danger)">
+        <h2 style="color:var(--danger)">⚠️ 危险操作</h2>
+        <p style="font-size:13px;color:var(--text-soft);margin-bottom:12px">
           恢复备份会<b>停止 Gitea 服务、删除并重建数据库</b>，当前数据将被覆盖。
-          恢复完成后需要手动点「启动服务」。
+          恢复前会自动 dump 一份当前状态。完成后需要手动点「启动服务」。
         </p>
       </div>
     </div>
 
-    <!-- 日志查看 -->
+    <!-- 日志 -->
     <div class="page" id="page-logs">
       <div class="card">
-        <h2>Gitea 进程日志（最近 2000 行）</h2>
-        <p style="font-size:12px;color:#999;margin-bottom:12px">
-          用于排查启动失败、API 报错、迁移错误等问题。重启 Gitea 后缓冲会清空。
-        </p>
+        <h2>Gitea 进程日志 <span class="hint">（最近 2000 行，自动刷新）</span></h2>
         <div style="display:flex;gap:8px;margin-bottom:12px">
-          <button class="btn btn-primary" onclick="refreshLogs()">刷新</button>
-          <button class="btn btn-default" onclick="autoRefreshToggle()"><span id="autoRefreshLabel">开启自动刷新</span></button>
-          <button class="btn btn-default" onclick="clearLogs()">清空缓冲</button>
+          <button class="btn btn-default btn-sm" onclick="refreshLogs()">🔄 刷新</button>
+          <button class="btn btn-default btn-sm" onclick="autoRefreshToggle()"><span id="autoRefreshLabel">开启自动刷新</span></button>
+          <button class="btn btn-ghost btn-sm" onclick="clearLogs()">🗑️ 清空缓冲</button>
         </div>
-        <div style="display:flex;gap:16px;font-size:12px;color:#666;margin-bottom:6px">
+        <div style="display:flex;gap:16px;font-size:12px;color:var(--text-soft);margin-bottom:6px">
           <span>stdout: <b id="logStdoutCount">-</b> 行</span>
           <span>stderr: <b id="logStderrCount">-</b> 行</span>
         </div>
-        <div id="logView" style="background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:4px;font-family:Consolas,monospace;font-size:12px;line-height:1.4;height:480px;overflow-y:auto;white-space:pre-wrap;word-break:break-all"></div>
+        <div class="log-view" id="logView"></div>
       </div>
     </div>
 
@@ -326,434 +575,31 @@
         <h2>管理员账号</h2>
         <div class="form-row"><label>用户名</label><input id="cfgAdminUser" /></div>
         <div class="form-row"><label>初始密码</label><input id="cfgAdminPwd" type="password" /></div>
-        <p style="font-size:12px;color:#999;margin:4px 0 0 140px">
-          策略：≥ 8 位，含字母+数字，避开常见弱密码
-        </p>
+        <p style="font-size:12px;color:var(--text-mute);margin:4px 0 0 140px">策略：≥ 8 位，含字母+数字，避开常见弱密码</p>
       </div>
       <button class="btn btn-primary" onclick="saveSettings()">保存并重启服务</button>
 
-      <div class="card" style="margin-top:20px">
-        <h2>自动更新</h2>
-        <p style="font-size:13px;color:#666;line-height:1.6;margin-bottom:12px">
-          当前版本：<b id="updAppVersion">-</b><br/>
-          状态：<span id="updStatus">未检查</span>
+      <div class="card" style="margin-top:14px">
+        <h2>🔄 自动更新</h2>
+        <p style="font-size:13px;color:var(--text-soft);line-height:1.6;margin-bottom:12px">
+          当前版本：<b id="updAppVersion">-</b>　状态：<span id="updStatus">未检查</span>
         </p>
         <div style="display:flex;gap:8px;margin-bottom:8px">
-          <button class="btn btn-primary" id="updBtnCheck" onclick="updCheck()">检查更新</button>
-          <button class="btn btn-default" id="updBtnDownload" onclick="updDownload()" disabled>下载</button>
-          <button class="btn btn-default" id="updBtnInstall" onclick="updInstall()" disabled>安装并重启</button>
+          <button class="btn btn-default btn-sm" id="updBtnCheck" onclick="updCheck()">检查更新</button>
+          <button class="btn btn-default btn-sm" id="updBtnDownload" onclick="updDownload()" disabled>下载</button>
+          <button class="btn btn-primary btn-sm" id="updBtnInstall" onclick="updInstall()" disabled>安装并重启</button>
         </div>
-        <div id="updProgress" style="font-size:12px;color:#999"></div>
+        <div id="updProgress" style="font-size:12px;color:var(--text-mute)"></div>
       </div>
     </div>
 
   </div>
 </div>
 
-<div class="toast" id="toast"></div>
+</div>
 
-<script>
-const $ = id => document.getElementById(id);
-let config = {};
+<div class="toast-container" id="toastContainer"></div>
 
-// 导航
-document.querySelectorAll('.nav-item').forEach(el => {
-  el.onclick = () => gotoPage(el.dataset.page);
-});
-function gotoPage(p) {
-  document.querySelectorAll('.nav-item').forEach(e => e.classList.toggle('active', e.dataset.page === p));
-  document.querySelectorAll('.page').forEach(e => e.classList.toggle('active', e.id === 'page-' + p));
-  $('pageTitle').textContent = document.querySelector(`.nav-item[data-page="${p}"]').textContent.trim();
-  if (p === 'repos') loadRepos();
-  if (p === 'users') loadUsers();
-  if (p === 'ai') loadAiPage();
-  if (p === 'backup') loadBackups();
-  if (p === 'logs') loadLogs();
-}
-
-// Toast
-function toast(msg, ok = true) {
-  const t = $('toast');
-  t.textContent = msg;
-  t.className = 'toast ' + (ok ? 'ok' : 'err');
-  t.style.display = 'block';
-  setTimeout(() => t.style.display = 'none', 2500);
-}
-
-// 服务启停
-$('btnStart').onclick = async () => { const r = await api.start(); toast('启动' + (r.ok ? '成功' : '失败'), r.ok); refreshStatus(); };
-$('btnStop').onclick  = async () => { await api.stop(); toast('已停止'); refreshStatus(); };
-
-async function refreshStatus() {
-  const s = await api.status();
-  $('dot').className = 'dot ' + (s.running ? 'on' : 'off');
-  $('statusText').textContent = s.running ? '运行中' : '已停止';
-}
-
-// 加载配置
-async function loadConfig() {
-  config = await api.getConfig();
-  $('cfgRepoRoot').value = config.repoRoot || '';
-  $('cfgLfs').value = config.lfsPath || '';
-  $('cfgAttach').value = config.attachmentPath || '';
-  $('cfgAvatar').value = config.avatarPath || '';
-  $('cfgPgHost').value = config.pgHost || '';
-  $('cfgPgPort').value = config.pgPort || 5432;
-  $('cfgPgUser').value = config.pgUser || '';
-  $('cfgPgPwd').value = config.pgPassword || '';
-  $('cfgPgDb').value = config.pgDatabase || '';
-  $('cfgHttpPort').value = config.giteaPort || 3000;
-  $('cfgSshPort').value = config.sshPort || 222;
-  $('cfgDomain').value = config.domain || '';
-  $('cfgAdminUser').value = config.adminUser || 'admin';
-  $('connHttp').textContent = `http://${config.domain || '127.0.0.1'}:${config.giteaPort || 3000}`;
-  $('statPort').textContent = config.giteaPort || 3000;
-  $('statRepoRoot').textContent = (config.repoRoot || '').split('\\').pop();
-}
-
-// 保存配置
-async function saveStorage() {
-  await api.setConfig({
-    repoRoot: $('cfgRepoRoot').value,
-    lfsPath: $('cfgLfs').value,
-    attachmentPath: $('cfgAttach').value,
-    avatarPath: $('cfgAvatar').value
-  });
-  toast('存储路径已保存（重启服务后生效）');
-}
-async function saveSettings() {
-  // 校验管理员密码（如果填了新密码）
-  const adminPwd = $('cfgAdminPwd').value;
-  if (adminPwd) {
-    const pwCheck = await api.validatePassword(adminPwd);
-    if (!pwCheck.ok) return toast('管理员密码不符合策略：' + pwCheck.reason, false);
-  }
-  await api.setConfig({
-    pgHost: $('cfgPgHost').value, pgPort: +$('cfgPgPort').value,
-    pgUser: $('cfgPgUser').value, pgPassword: $('cfgPgPwd').value, pgDatabase: $('cfgPgDb').value,
-    giteaPort: +$('cfgHttpPort').value, sshPort: +$('cfgSshPort').value,
-    domain: $('cfgDomain').value,
-    adminUser: $('cfgAdminUser').value, adminPassword: adminPwd
-  });
-  toast('配置已保存，请手动重启服务');
-  loadConfig();
-}
-
-// 仓库
-async function loadRepos() {
-  const r = await api.call('GET', '/api/v1/repos/search?limit=50');
-  const tbody = $('repoTable');
-  if (!r.ok || !r.data.data?.length) { tbody.innerHTML = '<tr><td colspan="4" class="empty">暂无仓库</td></tr>'; return; }
-  tbody.innerHTML = r.data.data.map(x => `
-    <tr>
-      <td>${x.full_name}</td><td>${x.private ? '私有' : '公开'}</td>
-      <td><code>${x.clone_url}</code></td>
-      <td><button class="btn btn-danger" onclick="delRepo('${x.full_name}')">删除</button></td>
-    </tr>`).join('');
-  $('statRepos').textContent = r.data.data.length;
-}
-async function createRepo() {
-  const name = $('newRepoName').value.trim();
-  if (!name) return toast('请输入仓库名', false);
-  const r = await api.call('POST', '/api/v1/user/repos', { name, private: true });
-  toast(r.ok ? '仓库已创建' : '失败：' + (r.error || ''), r.ok);
-  if (r.ok) { $('newRepoName').value = ''; loadRepos(); }
-}
-async function delRepo(full) {
-  if (!confirm(`确认删除 ${full}？`)) return;
-  const r = await api.call('DELETE', `/api/v1/repos/${full}`);
-  toast(r.ok ? '已删除' : '删除失败', r.ok);
-  if (r.ok) loadRepos();
-}
-
-// 用户
-async function loadUsers() {
-  const r = await api.call('GET', '/api/v1/admin/users');
-  const tbody = $('userTable');
-  if (!r.ok || !r.data?.length) { tbody.innerHTML = '<tr><td colspan="4" class="empty">暂无用户</td></tr>'; return; }
-  tbody.innerHTML = r.data.map(x => `
-    <tr><td>${x.login}</td><td>${x.email}</td><td>${x.is_admin ? '是' : '否'}</td>
-    <td><button class="btn btn-danger" onclick="delUser('${x.login}')">删除</button></td></tr>`).join('');
-  $('statUsers').textContent = r.data.length;
-}
-async function createUser() {
-  const username = $('newUser').value.trim();
-  const pwd = $('newPwd').value;
-  const email = $('newEmail').value.trim();
-  if (!username) return toast('请输入用户名', false);
-  if (!email) return toast('请输入邮箱', false);
-  // 本地先做策略校验（主进程会兜底）
-  const pwCheck = await api.validatePassword(pwd);
-  if (!pwCheck.ok) return toast('密码不符合策略：' + pwCheck.reason, false);
-  const r = await api.call('POST', '/api/v1/admin/users', {
-    username, password: pwd, email, send_notify: false
-  });
-  toast(r.ok ? '用户已创建' : '失败：' + (r.error || ''), r.ok);
-  if (r.ok) { $('newUser').value = $('newPwd').value = $('newEmail').value = ''; loadUsers(); }
-}
-async function delUser(name) {
-  if (!confirm(`确认删除用户 ${name}？`)) return;
-  const r = await api.call('DELETE', `/api/v1/admin/users/${name}`);
-  toast(r.ok ? '已删除' : '删除失败', r.ok);
-  if (r.ok) loadUsers();
-}
-
-// GitHub 镜像
-async function pullMirror() {
-  const r = await api.call('POST', '/api/v1/repos/migrate', {
-    clone_addr: $('mirrorSrc').value,
-    repo_name: $('mirrorName').value || undefined,
-    mirror: true, private: true
-  });
-  toast(r.ok ? '拉取镜像已添加，10 分钟内自动同步' : '失败：' + (r.error || ''), r.ok);
-}
-async function pushMirror() {
-  const [owner, repo] = $('pushTarget').value.split('/');
-  const r = await api.call('POST', `/api/v1/repos/${owner}/${repo}/mirrors`, {
-    remote_address: $('pushDest').value,
-    interval: '8h',
-    push: true
-  });
-  toast(r.ok ? '推送镜像已添加，本地 push 将自动同步到 GitHub' : '失败：' + (r.error || ''), r.ok);
-}
-
-// ===== AI 集成 =====
-async function loadAiPage() {
-  $('cfgTavily').value = config.tavilyKey || '';
-  const st = await api.mcpStatus();
-  $('stGiteaMcp').textContent   = st.giteaMcpExists   ? '✅ 就绪' : '❌ 未构建（npm run build:mcp）';
-  $('stGiteaMcp').style.color   = st.giteaMcpExists   ? '#52c41a' : '#ff4d4f';
-  $('stToolboxMcp').textContent = st.toolboxMcpExists ? '✅ 就绪' : '❌ 未构建（npm run build:mcp）';
-  $('stToolboxMcp').style.color = st.toolboxMcpExists ? '#52c41a' : '#ff4d4f';
-  const cfg = await api.mcpConfig();
-  $('mcpConfigPreview').textContent = JSON.stringify(cfg, null, 2);
-}
-async function saveTavily() {
-  await api.setConfig({ tavilyKey: $('cfgTavily').value.trim() });
-  config.tavilyKey = $('cfgTavily').value.trim();
-  toast('Tavily Key 已保存');
-  loadAiPage();
-}
-async function installMcp(client) {
-  const r = await api.mcpInstall(client);
-  if (r.ok) {
-    $('mcpInstallResult').innerHTML = `✅ 已写入：<code>${r.path}</code><br/>请重启 ${client === 'claude' ? 'Claude Desktop' : client === 'cursor' ? 'Cursor' : 'Windsurf'}`;
-    toast('安装成功');
-  } else {
-    $('mcpInstallResult').textContent = '❌ ' + r.error;
-    toast('安装失败', false);
-  }
-}
-async function copyMcpConfig() {
-  const cfg = await api.mcpConfig();
-  await navigator.clipboard.writeText(JSON.stringify(cfg, null, 2));
-  toast('配置已复制到剪贴板');
-}
-
-// ===== 备份恢复 =====
-function fmtSize(bytes) {
-  if (bytes < 1024) return bytes + ' B';
-  if (bytes < 1024*1024) return (bytes/1024).toFixed(1) + ' KB';
-  return (bytes/1024/1024).toFixed(2) + ' MB';
-}
-async function loadBackups() {
-  const r = await api.backupList();
-  $('backupDir').textContent = r.dir;
-  // 自动备份配置
-  $('cfgAutoEnabled').value = String(!!config.autoBackupEnabled);
-  $('cfgAutoPreset').value = config.autoBackupPreset || 'weekly';
-  $('cfgAutoKeep').value = config.autoBackupKeep || 10;
-  $('cfgCopyEnabled').value = String(!!config.backupCopyEnabled);
-  $('cfgCopyPath').value = config.backupCopyPath || '';
-  $('cfgCopyKeep').value = config.backupCopyKeep || 12;
-  if (config.lastAutoBackupAt) {
-    const ok = config.lastAutoBackupOk ? '✅ 成功' : '❌ 失败';
-    $('lastAutoBackup').textContent = `上次自动备份：${new Date(config.lastAutoBackupAt).toLocaleString()}（${ok}）`;
-  } else {
-    $('lastAutoBackup').textContent = '尚未执行过自动备份';
-  }
-  const tbody = $('backupTable');
-  if (!r.items?.length) { tbody.innerHTML = '<tr><td colspan="4" class="empty">暂无备份</td></tr>'; return; }
-  tbody.innerHTML = r.items.map((b, i) => `
-    <tr>
-      <td style="font-family:monospace;font-size:12px">${b.name}</td>
-      <td>${fmtSize(b.size)}</td>
-      <td>${new Date(b.mtime).toLocaleString()}</td>
-      <td>
-        <button class="btn btn-primary" onclick="doRestore('${b.path.replace(/\\/g, '\\\\')}')">恢复</button>
-        <button class="btn btn-danger" onclick="doDeleteBackup('${b.path.replace(/\\/g, '\\\\')}')">删除</button>
-      </td>
-    </tr>`).join('');
-}
-async function doBackup() {
-  $('btnDoBackup').disabled = true;
-  $('btnDoBackup').textContent = '备份中...';
-  try {
-    const r = await api.backupCreate();
-    if (r.ok) {
-      let msg = `备份成功：${fmtSize(r.size)}`;
-      if (r.nasCopy) msg += `（已复制到 NAS: ${r.nasCopy}）`;
-      toast(msg);
-    } else toast('备份失败：' + r.error, false);
-    loadBackups();
-  } finally {
-    $('btnDoBackup').disabled = false;
-    $('btnDoBackup').textContent = '开始备份';
-  }
-}
-async function doRestore(path) {
-  if (!confirm('恢复将停止 Gitea 服务并覆盖当前数据库，确认继续？')) return;
-  const r = await api.backupRestore(path);
-  if (r.ok) {
-    let msg = '恢复完成，请点顶部"启动服务"';
-    if (r.preRecoveryBackup) msg += `（恢复前快照：${r.preRecoveryBackup}）`;
-    toast(msg);
-  } else toast('恢复失败：' + (r.error || ''), false);
-  refreshStatus();
-}
-async function doDeleteBackup(path) {
-  if (!confirm('确认删除此备份？')) return;
-  const r = await api.backupDelete(path);
-  toast(r.ok ? '已删除' : '删除失败', r.ok);
-  if (r.ok) loadBackups();
-}
-async function saveAutoBackup() {
-  await api.setConfig({
-    autoBackupEnabled: $('cfgAutoEnabled').value === 'true',
-    autoBackupPreset: $('cfgAutoPreset').value,
-    autoBackupKeep: parseInt($('cfgAutoKeep').value) || 10,
-    backupCopyEnabled: $('cfgCopyEnabled').value === 'true',
-    backupCopyPath: $('cfgCopyPath').value.trim(),
-    backupCopyKeep: parseInt($('cfgCopyKeep').value) || 12
-  });
-  config.autoBackupEnabled = $('cfgAutoEnabled').value === 'true';
-  config.backupCopyEnabled = $('cfgCopyEnabled').value === 'true';
-  toast('自动备份设置已保存，调度器已重启');
-}
-async function runNow() {
-  toast('开始执行自动备份...');
-  const r = await api.schedulerRunNow();
-  if (r.ok) { toast('自动备份执行完成'); loadBackups(); }
-  else toast('执行失败：' + r.error, false);
-}
-
-// ===== 日志查看面板 =====
-let logAutoTimer = null;
-async function loadLogs() {
-  await refreshLogs();
-}
-async function refreshLogs() {
-  const r = await api.getLogs();
-  if (!r.ok) { $('logView').textContent = '加载失败：' + r.error; return; }
-  // 拼接：stderr 标红前缀
-  const lines = [];
-  r.stdout.forEach(l => lines.push({ kind: 'out', text: l }));
-  r.stderr.forEach(l => lines.push({ kind: 'err', text: l }));
-  // 按时间大致排序：原代码里两个 buffer 是分别 push 的，按各自的 push 顺序
-  // 这里简单按 buffer 自身顺序交错：实际不太精确但足够排错
-  const view = $('logView');
-  view.innerHTML = lines.map(l =>
-    l.kind === 'err'
-      ? `<span style="color:#f48771">[err]</span> ${escapeHtml(l.text)}\n`
-      : `<span style="color:#9cdcfe">[out]</span> ${escapeHtml(l.text)}\n`
-  ).join('');
-  $('logStdoutCount').textContent = r.stdout.length;
-  $('logStderrCount').textContent = r.stderr.length;
-  // 自动滚到底
-  view.scrollTop = view.scrollHeight;
-}
-function escapeHtml(s) {
-  return s.replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
-}
-function autoRefreshToggle() {
-  if (logAutoTimer) {
-    clearInterval(logAutoTimer);
-    logAutoTimer = null;
-    $('autoRefreshLabel').textContent = '开启自动刷新';
-  } else {
-    logAutoTimer = setInterval(refreshLogs, 2000);
-    $('autoRefreshLabel').textContent = '关闭自动刷新';
-  }
-}
-async function clearLogs() {
-  if (!confirm('清空 Gitea 日志缓冲（不影响磁盘上 Gitea 自己的日志文件）？')) return;
-  const r = await api.clearLogs();
-  if (r.ok) { toast('已清空'); refreshLogs(); }
-  else toast('清空失败：' + r.error, false);
-}
-
-// ===== 自动更新面板 =====
-async function updInit() {
-  const s = await api.updaterStatus();
-  $('updAppVersion').textContent = s.appVersion || '-';
-  if (!s.enabled) {
-    $('updStatus').textContent = '开发模式不可用（仅打包后启用）';
-    $('updBtnCheck').disabled = true;
-  }
-  // 订阅主进程事件
-  api.onUpdaterEvent(({ event, payload }) => {
-    switch (event) {
-      case 'checking':
-        $('updStatus').textContent = '检查中…';
-        break;
-      case 'available':
-        $('updStatus').textContent = `有更新：${payload?.version || '?'}`;
-        $('updBtnDownload').disabled = false;
-        toast(`新版本 ${payload?.version} 可用`, true);
-        break;
-      case 'not-available':
-        $('updStatus').textContent = `已是最新（${s.appVersion}）`;
-        toast('已是最新版本');
-        break;
-      case 'progress':
-        $('updProgress').textContent = `下载中：${Math.floor(payload?.percent || 0)}% (${formatBytes(payload?.transferred)} / ${formatBytes(payload?.total)})`;
-        break;
-      case 'downloaded':
-        $('updProgress').textContent = '下载完成，可以安装';
-        $('updBtnInstall').disabled = false;
-        toast('更新已下载，点击「安装并重启」');
-        break;
-      case 'error':
-        $('updStatus').textContent = '更新出错：' + (payload?.message || '?');
-        toast('更新失败：' + (payload?.message || '?'), false);
-        break;
-    }
-  });
-}
-function formatBytes(b) {
-  if (!b) return '0 B';
-  if (b < 1024) return b + ' B';
-  if (b < 1024 * 1024) return (b / 1024).toFixed(1) + ' KB';
-  return (b / 1024 / 1024).toFixed(2) + ' MB';
-}
-async function updCheck() {
-  $('updBtnCheck').disabled = true;
-  const r = await api.updaterCheck();
-  $('updBtnCheck').disabled = false;
-  if (!r.ok) toast('检查失败：' + r.error, false);
-}
-async function updDownload() {
-  $('updBtnDownload').disabled = true;
-  const r = await api.updaterDownload();
-  if (!r.ok) toast('下载失败：' + r.error, false);
-  $('updBtnDownload').disabled = false;
-}
-async function updInstall() {
-  if (!confirm('安装更新将关闭应用并重启，确认？')) return;
-  const r = await api.updaterInstall();
-  if (!r.ok) toast('安装失败：' + r.error, false);
-}
-
-// 初始化
-(async () => {
-  await loadConfig();
-  await refreshStatus();
-  await updInit();   // 订阅自动更新事件
-  if (!config.installed) {
-    setTimeout(() => gotoPage('settings'), 500);
-    toast('首次使用：请在系统设置中配置 PostgreSQL 和 NAS 路径，然后点启动');
-  }
-})();
-</script>
+<script src="renderer.js"></script>
 </body>
 </html>

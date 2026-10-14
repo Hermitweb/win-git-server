@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>WinGitServer</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    background: linear-gradient(135deg, #0e1116 0%, #161b22 100%);
+    color: #e6edf3;
+    font-family: "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    overflow: hidden;
+    user-select: none;
+  }
+  .logo {
+    width: 80px; height: 80px;
+    background: linear-gradient(135deg, #58a6ff 0%, #7c3aed 100%);
+    border-radius: 20px;
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 8px 32px rgba(88, 166, 255, 0.3);
+    margin-bottom: 24px;
+    animation: float 3s ease-in-out infinite;
+  }
+  .logo svg { width: 48px; height: 48px; }
+  @keyframes float {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-8px); }
+  }
+  .name { font-size: 22px; font-weight: 600; letter-spacing: 1px; }
+  .tag { font-size: 12px; color: #8b949e; margin-top: 6px; }
+  .bar { width: 200px; height: 3px; background: rgba(255,255,255,0.08); border-radius: 2px; margin-top: 32px; overflow: hidden; }
+  .bar::before {
+    content: ''; display: block; width: 30%; height: 100%;
+    background: linear-gradient(90deg, transparent, #58a6ff, transparent);
+    animation: slide 1.5s ease-in-out infinite;
+  }
+  @keyframes slide {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(400%); }
+  }
+  .ver { position: absolute; bottom: 16px; font-size: 11px; color: #6e7681; }
+</style>
+</head>
+<body>
+  <div class="logo">
+    <svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M6 3v12M18 3v12M6 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM18 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM6 9h12"/>
+    </svg>
+  </div>
+  <div class="name">WinGitServer</div>
+  <div class="tag">内网 Git 仓库管理控制台</div>
+  <div class="bar"></div>
+  <div class="ver">v1.0.1 · 正在启动…</div>
+</body>
+</html>
