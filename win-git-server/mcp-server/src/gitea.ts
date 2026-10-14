@@ -1,0 +1,140 @@
+// Gitea REST API 客户端
+const BASE = (process.env.GITEA_URL || "http://127.0.0.1:3000").replace(/\/$/, "");
+const TOKEN = process.env.GITEA_TOKEN || "";
+
+if (!TOKEN) {
+  console.error("[gitea-mcp] 环境变量 GITEA_TOKEN 未设置");
+}
+
+export async function giteaFetch(
+  method: string,
+  path: string,
+  body?: unknown,
+  raw = false
+): Promise<any> {
+  const res = await fetch(`${BASE}${path}`, {
+    method,
+    headers: {
+      Authorization: `token ${TOKEN}`,
+      "Content-Type": "application/json",
+      Accept: raw ? "application/octet-stream" : "application/json"
+    },
+    body: body ? JSON.stringify(body) : undefined
+  });
+
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`Gitea API [${res.status}] ${method} ${path}: ${text}`);
+  }
+  if (raw) return Buffer.from(await res.arrayBuffer()).toString("utf-8");
+  const ct = res.headers.get("content-type") || "";
+  if (ct.includes("application/json")) return res.json();
+  return res.text();
+}
+
+export const api = {
+  // 仓库
+  listRepos: (page = 1, limit = 50) =>
+    giteaFetch("GET", `/api/v1/repos/search?page=${page}&limit=${limit}`),
+  getRepo: (owner: string, repo: string) =>
+    giteaFetch("GET", `/api/v1/repos/${owner}/${repo}`),
+  createRepo: (body: { name: string; private?: boolean; description?: string }) =>
+    giteaFetch("POST", "/api/v1/user/repos", body),
+  deleteRepo: (owner: string, repo: string) =>
+    giteaFetch("DELETE", `/api/v1/repos/${owner}/${repo}`),
+
+  // 文件 / 目录
+  listTree: (owner: string, repo: string, path = "", ref = "main") =>
+    giteaFetch(
+      "GET",
+      `/api/v1/repos/${owner}/${repo}/contents/${path}?ref=${encodeURIComponent(ref)}`
+    ),
+  getFile: (owner: string, repo: string, path: string, ref = "main") =>
+    giteaFetch(
+      "GET",
+      `/api/v1/repos/${owner}/${repo}/contents/${path}?ref=${encodeURIComponent(ref)}`,
+      undefined,
+      true
+    ),
+  createOrUpdateFile: (
+    owner: string,
+    repo: string,
+    path: string,
+    content: string,
+    commitMessage: string,
+    branch = "main",
+    sha?: string
+  ) =>
+    giteaFetch("POST", `/api/v1/repos/${owner}/${repo}/contents/${path}`, {
+      content: Buffer.from(content).toString("base64"),
+      message: commitMessage,
+      branch,
+      sha
+    }),
+
+  // 分支 / 提交
+  listBranches: (owner: string, repo: string) =>
+    giteaFetch("GET", `/api/v1/repos/${owner}/${repo}/branches`),
+  createBranch: (owner: string, repo: string, newName: string, oldRef: string) =>
+    giteaFetch("POST", `/api/v1/repos/${owner}/${repo}/branches`, {
+      new_branch_name: newName,
+      old_ref_name: oldRef
+    }),
+  listCommits: (owner: string, repo: string, sha = "main", limit = 20) =>
+    giteaFetch(
+      "GET",
+      `/api/v1/repos/${owner}/${repo}/commits?sha=${encodeURIComponent(sha)}&limit=${limit}`
+    ),
+
+  // PR
+  listPRs: (owner: string, repo: string, state = "open") =>
+    giteaFetch("GET", `/api/v1/repos/${owner}/${repo}/pulls?state=${state}&limit=50`),
+  getPR: (owner: string, repo: string, index: number) =>
+    giteaFetch("GET", `/api/v1/repos/${owner}/${repo}/pulls/${index}`),
+  createPR: (
+    owner: string,
+    repo: string,
+    title: string,
+    head: string,
+    base: string,
+    body = ""
+  ) =>
+    giteaFetch("POST", `/api/v1/repos/${owner}/${repo}/pulls`, {
+      title, head, base, body
+    }),
+  mergePR: (owner: string, repo: string, index: number, strategy = "merge") =>
+    giteaFetch(`POST`, `/api/v1/repos/${owner}/${repo}/pulls/${index}/merge`, {
+      Do: strategy
+    }),
+  reviewPR: (owner: string, repo: string, index: number, content: string) =>
+    giteaFetch("POST", `/api/v1/repos/${owner}/${repo}/issues/${index}/comments`, {
+      body: content
+    }),
+
+  // Issue
+  listIssues: (owner: string, repo: string, state = "open") =>
+    giteaFetch("GET", `/api/v1/repos/${owner}/${repo}/issues?state=${state}&type=issues`),
+  createIssue: (owner: string, repo: string, title: string, body = "", labels: number[] = []) =>
+    giteaFetch("POST", `/api/v1/repos/${owner}/${repo}/issues`, {
+      title, body, labels
+    }),
+  commentIssue: (owner: string, repo: string, index: number, body: string) =>
+    giteaFetch("POST", `/api/v1/repos/${owner}/${repo}/issues/${index}/comments`, { body }),
+
+  // 用户 / 协作者
+  listUsers: () => giteaFetch("GET", "/api/v1/admin/users"),
+  addCollaborator: (owner: string, repo: string, username: string, permission = "write") =>
+    giteaFetch("PUT", `/api/v1/repos/${owner}/${repo}/collaborators/${username}`, {
+      permission
+    }),
+
+  // GitHub 镜像
+  listMirrors: (owner: string, repo: string) =>
+    giteaFetch("GET", `/api/v1/repos/${owner}/${repo}/mirrors`),
+  addPushMirror: (owner: string, repo: string, address: string) =>
+    giteaFetch("POST", `/api/v1/repos/${owner}/${repo}/mirrors`, {
+      remote_address: address,
+      interval: "8h",
+      push: true
+    })
+};

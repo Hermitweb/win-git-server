@@ -1,0 +1,73 @@
+# GitHub Actions CI for WinGitServer
+# 触发：PR / push to main
+# 步骤：装依赖 → 编译两个 MCP → 跑测试 → 上传 MCP build 产物
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    name: Lint + Test + MCP Build
+    runs-on: windows-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install root deps
+        run: npm install --no-audit --no-fund
+
+      # === Lint: 语法检查主进程所有 JS ===
+      - name: Lint (syntax check)
+        shell: pwsh
+        run: |
+          Get-ChildItem -Recurse -Path src/main -Filter *.js | ForEach-Object {
+            node --check $_.FullName
+            Write-Host "OK: $($_.FullName)"
+          }
+
+      # === 单测 ===
+      - name: Run unit tests
+        run: npm test
+
+      # === 编译两个 MCP Server ===
+      - name: Build gitea-mcp
+        run: |
+          cd mcp-server
+          npm install --no-audit --no-fund
+          npm run build
+
+      - name: Build toolbox-mcp
+        run: |
+          cd toolbox-mcp
+          npm install --no-audit --no-fund
+          npm run build
+
+      # === 上传 MCP build 产物供 review ===
+      - name: Upload gitea-mcp build
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gitea-mcp-build
+          path: mcp-server/build/
+          retention-days: 7
+
+      - name: Upload toolbox-mcp build
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: toolbox-mcp-build
+          path: toolbox-mcp/build/
+          retention-days: 7

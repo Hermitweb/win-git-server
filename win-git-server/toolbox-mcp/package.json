@@ -1,0 +1,24 @@
+{
+  "name": "toolbox-mcp-server",
+  "version": "1.0.0",
+  "description": "通用工具箱 MCP：联网搜索 + 网页正文提取 + 本地文件阅读",
+  "type": "module",
+  "bin": {
+    "toolbox-mcp": "build/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node build/index.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.1",
+    "@mozilla/readability": "^0.5.0",
+    "jsdom": "^24.0.0",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/jsdom": "^30.0.0",
+    "@types/node": "^20.0.0",
+    "typescript": "^5.4.0"
+  }
+}
