@@ -12,7 +12,7 @@ try {
   safeStorage = null;
 }
 
-const SECRET_FIELDS = ['pgPassword', 'adminPassword', 'giteaApiToken'];
+const SECRET_FIELDS = ['pgPassword', 'adminPassword', 'giteaApiToken', 'pgSuperPassword'];
 const PREFIX = 'enc:v1:';
 
 function isAvailable() {

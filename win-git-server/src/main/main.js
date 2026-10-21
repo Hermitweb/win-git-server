@@ -1,10 +1,14 @@
-const { app, BrowserWindow, ipcMain, safeStorage, Menu, shell, dialog, nativeTheme } = require('electron');
+const { app, BrowserWindow, ipcMain, safeStorage, Menu, shell, dialog, nativeTheme, Tray } = require('electron');
 const path = require('path');
 const fs = require('fs-extra');
 const store = require('./store');
 const secret = require('./secret-store');
 const password = require('./password-policy');
 const gitea = require('./gitea');
+const giteaInstaller = require('./gitea-installer');
+const pgInstaller = require('./pg-installer');
+const bootstrap = require('./bootstrap');
+const versionCheck = require('./version-check');
 const mcp = require('./mcp');
 const backup = require('./backup');
 const scheduler = require('./scheduler');
@@ -15,6 +19,14 @@ const api = require('../shared/api');
 app.setName('WinGitServer');
 app.setAppUserModelId('com.yourteam.wingitserver');  // Windows 任务栏分组 ID
 app.setPath('userData', path.join(process.env.APPDATA || process.env.USERPROFILE, 'WinGitServer'));
+
+// ============== 单实例锁（防止双开） ==============
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  // 第二个实例：直接退出，让第一个实例获得焦点
+  app.quit();
+  process.exit(0);
+}
 
 // ============== 全局错误处理 ==============
 process.on('uncaughtException', (e) => {
@@ -29,6 +41,8 @@ process.on('unhandledRejection', (e) => {
 
 let win = null;
 let splashWin = null;
+let tray = null;
+let isQuitting = false;  // 区分"关窗到托盘"和"真正退出"
 
 // ============== Gitea API 白名单 ==============
 // 防止渲染端被注入后调任意 Gitea API（POST/PUT/DELETE 都受约束）
@@ -209,22 +223,133 @@ function createWindow() {
 
   win.once('ready-to-show', () => {
     hideSplash();
+    if (process.argv.includes('--hidden')) {
+      // 开机自启模式：直接进托盘
+      return;
+    }
     win.show();
+  });
+
+  // 关闭按钮 → 进托盘（不退出进程）
+  win.on('close', (event) => {
+    if (!isQuitting) {
+      event.preventDefault();
+      win.hide();
+      return false;
+    }
   });
 
   win.on('closed', () => { win = null; });
 }
 
+// ============== 单实例回调（第二个实例启动时让第一个显示） ==============
+app.on('second-instance', () => {
+  showWindow();
+});
+
 function getAppIcon() {
-  // 优先用 build/icon.ico，开发模式下没有就用默认
+  // 打包后 icons 在 resources/build/，开发模式在 build/
   const candidates = [
+    path.join(process.resourcesPath || '', 'build', 'icon.ico'),
     path.join(__dirname, '..', '..', 'build', 'icon.ico'),
-    path.join(__dirname, '..', '..', 'resources', 'icon.ico')
+    path.join(__dirname, '..', '..', 'build', 'icon.png'),
+    path.join(__dirname, '..', '..', 'resources', 'icon.png')
   ];
   for (const p of candidates) {
-    if (fs.existsSync(p)) return p;
+    if (p && fs.existsSync(p)) return p;
   }
   return undefined;
+}
+
+function getTrayIconPath() {
+  const candidates = [
+    path.join(process.resourcesPath || '', 'build', 'tray-16.png'),
+    path.join(__dirname, '..', '..', 'build', 'tray-16.png'),
+    path.join(__dirname, '..', '..', 'build', 'icon.png')
+  ];
+  for (const p of candidates) {
+    if (p && fs.existsSync(p)) return p;
+  }
+  return undefined;
+}
+
+// ============== 系统托盘 ==============
+function createTray() {
+  if (tray) return tray;
+  const iconPath = getTrayIconPath();
+  if (!iconPath) return null;
+  try {
+    tray = new Tray(iconPath);
+    tray.setToolTip('WinGitServer — 内网 Git 仓库管理');
+    rebuildTrayMenu();
+    // 单击托盘图标：显示/隐藏主窗口
+    tray.on('click', () => toggleWindow());
+    // 双击托盘：确保显示
+    tray.on('double-click', () => showWindow());
+    return tray;
+  } catch (e) {
+    console.error('[tray] 创建失败：', e);
+    return null;
+  }
+}
+
+function rebuildTrayMenu() {
+  if (!tray) return;
+  const running = gitea.isRunning();
+  const menu = Menu.buildFromTemplate([
+    { label: '打开主界面', click: () => showWindow() },
+    { type: 'separator' },
+    {
+      label: running ? '✓ Gitea 运行中' : '○ Gitea 已停止',
+      enabled: false
+    },
+    {
+      label: running ? '重启 Gitea' : '启动 Gitea',
+      click: async () => {
+        if (running) {
+          const r = await gitea.restart();
+          toast(r.ok ? 'Gitea 已重启' : ('重启失败：' + (r.error || r.msg)), r.ok);
+          rebuildTrayMenu();
+        } else {
+          const r = await gitea.start();
+          toast(r.ok ? 'Gitea 已启动' : ('启动失败：' + (r.error || r.msg)), r.ok);
+          rebuildTrayMenu();
+        }
+      }
+    },
+    { type: 'separator' },
+    {
+      label: '设置开机自启',
+      type: 'checkbox',
+      checked: app.getLoginItemSettings().openAtLogin,
+      click: (item) => {
+        app.setLoginItemSettings({ openAtLogin: item.checked, args: ['--hidden'] });
+      }
+    },
+    { type: 'separator' },
+    { label: '彻底退出', click: () => { isQuitting = true; app.quit(); } }
+  ]);
+  tray.setContextMenu(menu);
+}
+
+function showWindow() {
+  if (!win || win.isDestroyed()) {
+    createWindow();
+    return;
+  }
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+function hideWindow() {
+  if (win && !win.isDestroyed()) win.hide();
+}
+
+function toggleWindow() {
+  if (!win || win.isDestroyed()) return createWindow();
+  if (win.isVisible() && !win.isMinimized()) hideWindow();
+  else showWindow();
 }
 
 // ============== IPC 处理 ==============
@@ -241,14 +366,18 @@ function safeHandle(channel, fn) {
 }
 
 safeHandle('gitea:start', async () => {
-  // 1) 先 PG 预检
-  if (store.get('pgHost')) {
-    const ping = await pingPg();
-    if (!ping.ok) {
-      return { ok: false, error: `PostgreSQL 不可达 (${store.get('pgHost')}:${store.get('pgPort')})：${ping.msg}\n请检查 PG 服务、防火墙、账号密码` };
-    }
+  // 0) 检查 Gitea 二进制是否存在，不存在则返回需先安装
+  if (!giteaInstaller.isInstalled()) {
+    const st = giteaInstaller.getStatus();
+    return {
+      ok: false,
+      needInstall: true,
+      error: `Gitea 二进制缺失：${st.finalPath}\n请使用「系统设置 → Gitea 安装」一键下载，或手动放置 gitea.exe`,
+      status: st
+    };
   }
-  // 2) 未安装则自动跑 init
+  // 1) PG 由 bootstrap 自动拉起（initdb + start + 建库），这里不再硬性预检
+  //    —— 内置 full 版首次启动时 PG 必然尚未运行，预检会误报失败
   if (!store.get('installed')) {
     const r = await runSetupInit();
     if (!r.ok) return r;
@@ -266,6 +395,134 @@ ipcMain.handle('gitea:status', () => ({ running: gitea.isRunning() }));
 
 safeHandle('gitea:logs',     () => ({ ok: true, ...gitea.getLogs() }));
 ipcMain.handle('gitea:logs:clear', () => { gitea.clearLogs(); return { ok: true }; });
+
+// Gitea 二进制安装
+ipcMain.handle('gitea:install:status',   () => giteaInstaller.getStatus());
+ipcMain.handle('gitea:install:openDir',  () => {
+  // 在文件管理器里打开 resources/ 目录
+  const dir = path.dirname(giteaInstaller.getGiteaPath());
+  fs.ensureDirSync(dir);
+  shell.openPath(dir);
+  return { ok: true, dir };
+});
+safeHandle('gitea:install:download', (_e, opts) => giteaInstaller.download(opts || {}));
+safeHandle('gitea:install:upgrade',   (_e, toVersion) => giteaInstaller.upgrade(toVersion));
+safeHandle('gitea:install:rollback',  () => giteaInstaller.rollback());
+safeHandle('gitea:install:detectVer',  () => giteaInstaller.detectInstalledVersion());
+safeHandle('gitea:install:useLocal', (_e, srcPath) => giteaInstaller.useLocalFile(srcPath));
+ipcMain.handle('gitea:install:pickFile', async () => {
+  const r = await dialog.showOpenDialog(win, {
+    title: '选择 gitea.exe',
+    filters: [{ name: 'Gitea', extensions: ['exe'] }, { name: '所有文件', extensions: ['*'] }],
+    properties: ['openFile']
+  });
+  if (r.canceled || !r.filePaths?.length) return { ok: false, canceled: true };
+  return giteaInstaller.useLocalFile(r.filePaths[0]);
+});
+
+// 事件广播到渲染端
+giteaInstaller.onEvent(({ event, payload }) => {
+  if (win && !win.isDestroyed()) {
+    win.webContents.send('gitea:install:event', { event, payload });
+  }
+});
+
+// ============== PostgreSQL 便携版安装 ==============
+ipcMain.handle('pg:install:status',  () => pgInstaller.getStatus());
+ipcMain.handle('pg:install:openDir', () => {
+  const dir = pgInstaller.getPgDir();
+  fs.ensureDirSync(dir);
+  shell.openPath(dir);
+  return { ok: true, dir };
+});
+safeHandle('pg:install:download', (_e, opts) => pgInstaller.download(opts || {}));
+safeHandle('pg:install:useLocal', (_e, srcPath) => pgInstaller.useLocalZip(srcPath));
+safeHandle('pg:install:initAndStart', () => pgInstaller.initDataAndStart());
+ipcMain.handle('pg:install:pickFile', async () => {
+  const r = await dialog.showOpenDialog(win, {
+    title: '选择 postgresql-*-windows-x64-binaries.zip',
+    filters: [{ name: 'ZIP', extensions: ['zip'] }, { name: '所有文件', extensions: ['*'] }],
+    properties: ['openFile']
+  });
+  if (r.canceled || !r.filePaths?.length) return { ok: false, canceled: true };
+  return pgInstaller.useLocalZip(r.filePaths[0]);
+});
+pgInstaller.onEvent(({ event, payload }) => {
+  if (win && !win.isDestroyed()) {
+    win.webContents.send('pg:install:event', { event, payload });
+  }
+});
+
+// ============== 版本检测 ==============
+safeHandle('version:checkAll', (_e, opts) => versionCheck.checkAll(opts || {}));
+
+// ============== 首次运行引导（开箱即用） ==============
+ipcMain.handle('bootstrap:credentials', () => bootstrap.credentialsSummary());
+safeHandle('bootstrap:prepare', () => bootstrap.prepareBackend());
+safeHandle('bootstrap:finish', () => bootstrap.finishGiteaSetup());
+
+// ============== About 信息 ==============
+ipcMain.handle('app:about', () => {
+  const path = require('path');
+  const pkg = require('../package.json');
+  return {
+    name: 'WinGitServer',
+    productName: 'WinGitServer',
+    version: pkg.version,
+    description: pkg.description,
+    license: pkg.license,
+    author: pkg.author,
+    repository: 'https://github.com/Hermitweb/win-git-server',
+    releases: 'https://github.com/Hermitweb/win-git-server/releases',
+    docs: 'https://github.com/Hermitweb/win-git-server#readme',
+    issues: 'https://github.com/Hermitweb/win-git-server/issues',
+    electronVersion: process.versions.electron,
+    chromeVersion: process.versions.chrome,
+    nodeVersion: process.versions.node,
+    platform: `${process.platform} ${process.arch}`,
+    locale: app.getLocale(),
+    uptime: Math.floor(process.uptime())
+  };
+});
+
+// ============== Gitea 配置项管理 ==============
+const giteaConfig = require('./gitea-config');
+const winver = require('./windows');
+
+function getGiteaIniPath() {
+  return path.join(gitea.getDataDir(), 'app.ini');
+}
+
+ipcMain.handle('gitea:config:schema', () => ({
+  ok: true,
+  schema: giteaConfig.SCHEMA
+}));
+
+safeHandle('gitea:config:read', () => {
+  const iniPath = getGiteaIniPath();
+  return { ok: true, path: iniPath, values: giteaConfig.readConfig(iniPath) };
+});
+
+safeHandle('gitea:config:write', async (_e, { values, restart: doRestart }) => {
+  const iniPath = getGiteaIniPath();
+  const result = giteaConfig.writeConfig(iniPath, values);
+  let restartOk = null;
+  if (doRestart && gitea.isRunning()) {
+    restartOk = await gitea.restart();
+  }
+  return { ok: true, ...result, restart: restartOk };
+});
+
+safeHandle('gitea:restart', () => gitea.restart());
+
+// ============== 系统信息（Windows 版本 / 性能 / 调度） ==============
+ipcMain.handle('system:winInfo',  () => winver.describe());
+ipcMain.handle('system:winDetail',() => winver.detect());
+ipcMain.handle('system:schedulerStatus', () => scheduler.status());
+
+safeHandle('system:nasCompatibility', (_e, nasPath) => {
+  return { warnings: winver.checkNasCompatibility(nasPath) };
+});
 
 // ============== 窗口控制（无边框模式用 IPC 操作窗口） ==============
 safeHandle('win:minimize', () => { if (win) win.minimize(); return { ok: true }; });
@@ -368,8 +625,9 @@ app.whenReady().then(() => {
     }
   }
 
-  showSplash();          // 先显示 splash
-  createWindow();        // 创建主窗口（内部 ready-to-show 时关 splash）
+  createTray();           // 托盘（先建，关窗时可继续操作）
+  showSplash();            // splash
+  createWindow();           // 主窗口
 
   updater.init();
   if (store.get('installed')) {
@@ -382,8 +640,27 @@ app.whenReady().then(() => {
   });
 });
 
+app.on('before-quit', () => { isQuitting = true; });
+
 app.on('window-all-closed', () => {
+  // macOS 不退出；Windows 上保留托盘运行
+  if (process.platform !== 'darwin' && !tray) {
+    scheduler.stop();
+    gitea.stop();
+    app.quit();
+  }
+  // 有托盘时不退出，让 Gitea 继续在后台跑
+});
+
+app.on('will-quit', () => {
   scheduler.stop();
   gitea.stop();
-  if (process.platform !== 'darwin') app.quit();
+  if (tray) { try { tray.destroy(); } catch {} }
 });
+
+// ============== 托盘 IPC ==============
+ipcMain.handle('tray:hide', () => { hideWindow(); return { ok: true }; });
+ipcMain.handle('tray:show', () => { showWindow(); return { ok: true }; });
+ipcMain.handle('tray:rebuild', () => { rebuildTrayMenu(); return { ok: true }; });
+ipcMain.handle('tray:isVisible', () => ({ visible: win && !win.isDestroyed() && win.isVisible() }));
+ipcMain.handle('tray:quit', () => { isQuitting = true; app.quit(); return { ok: true }; });

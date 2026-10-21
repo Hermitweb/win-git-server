@@ -3,55 +3,59 @@
 <head>
 <meta charset="UTF-8">
 <title>WinGitServer</title>
+<link rel="stylesheet" href="app.css">
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body { height: 100%; }
   body {
-    background: linear-gradient(135deg, #0e1116 0%, #161b22 100%);
-    color: #e6edf3;
-    font-family: "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+    background: var(--canvas);
+    color: var(--ink);
+    font-family: var(--font);
     display: flex; flex-direction: column; align-items: center; justify-content: center;
     overflow: hidden;
     user-select: none;
   }
   .logo {
     width: 80px; height: 80px;
-    background: linear-gradient(135deg, #58a6ff 0%, #7c3aed 100%);
     border-radius: 20px;
     display: flex; align-items: center; justify-content: center;
-    box-shadow: 0 8px 32px rgba(88, 166, 255, 0.3);
+    box-shadow: 0 8px 32px rgba(94, 106, 210, 0.4);
     margin-bottom: 24px;
     animation: float 3s ease-in-out infinite;
   }
-  .logo svg { width: 48px; height: 48px; }
+  .logo svg { width: 56px; height: 56px; }
   @keyframes float {
     0%, 100% { transform: translateY(0); }
     50% { transform: translateY(-8px); }
   }
-  .name { font-size: 22px; font-weight: 600; letter-spacing: 1px; }
-  .tag { font-size: 12px; color: #8b949e; margin-top: 6px; }
-  .bar { width: 200px; height: 3px; background: rgba(255,255,255,0.08); border-radius: 2px; margin-top: 32px; overflow: hidden; }
+  .name { font-size: 22px; font-weight: 600; letter-spacing: 1px; color: var(--ink); }
+  .tag { font-size: 12px; color: var(--ink-subtle); margin-top: 6px; }
+  .bar { width: 200px; height: 3px; background: var(--hairline); border-radius: 2px; margin-top: 32px; overflow: hidden; }
   .bar::before {
     content: ''; display: block; width: 30%; height: 100%;
-    background: linear-gradient(90deg, transparent, #58a6ff, transparent);
+    background: linear-gradient(90deg, transparent, var(--primary), transparent);
     animation: slide 1.5s ease-in-out infinite;
   }
   @keyframes slide {
     0% { transform: translateX(-100%); }
     100% { transform: translateX(400%); }
   }
-  .ver { position: absolute; bottom: 16px; font-size: 11px; color: #6e7681; }
+  .ver { position: absolute; bottom: 16px; font-size: 11px; color: var(--ink-tertiary); }
 </style>
 </head>
 <body>
   <div class="logo">
-    <svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M6 3v12M18 3v12M6 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM18 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM6 9h12"/>
+    <svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <rect x="2" y="2" width="28" height="28" rx="6" fill="#5e6ad2"/>
+      <path d="M11 9 V 16 Q 11 19 14 19 H 19 Q 22 19 22 22 V 25" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>
+      <circle cx="11" cy="9" r="1.8" fill="#ffffff"/>
+      <circle cx="16" cy="16" r="1.8" fill="#ffffff"/>
+      <circle cx="22" cy="25" r="1.8" fill="#ffffff"/>
     </svg>
   </div>
   <div class="name">WinGitServer</div>
   <div class="tag">内网 Git 仓库管理控制台</div>
   <div class="bar"></div>
-  <div class="ver">v1.0.1 · 正在启动…</div>
+  <div class="ver" id="splashVer">v1.0.4 · 正在启动…</div>
 </body>
 </html>

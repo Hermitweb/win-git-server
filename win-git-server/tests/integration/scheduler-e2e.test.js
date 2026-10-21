@@ -90,8 +90,8 @@ test('autoBackupEnabled=false 时 start 立即返回', () => {
   mockStore.set('autoBackupEnabled', true);
 });
 
-test('PRESETS 包含 4 个键', () => {
-  assert.deepEqual(Object.keys(scheduler.PRESETS).sort(), ['daily', 'monthly', 'off', 'weekly']);
+test('PRESETS 包含 5 个键', () => {
+  assert.deepEqual(Object.keys(scheduler.PRESETS).sort(), ['daily', 'hourly', 'monthly', 'off', 'weekly']);
 });
 
 test('清理临时目录', () => {

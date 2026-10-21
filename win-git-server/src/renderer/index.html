@@ -4,299 +4,9 @@
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
 <title>WinGitServer</title>
-<style>
-  /* ============ 主题变量 ============ */
-  :root[data-theme="dark"] {
-    --bg: #0e1116;
-    --bg-soft: #161b22;
-    --bg-card: #1c2128;
-    --bg-hover: #21262d;
-    --border: #30363d;
-    --border-light: #3d444d;
-    --text: #e6edf3;
-    --text-soft: #8b949e;
-    --text-mute: #6e7681;
-    --primary: #58a6ff;
-    --primary-hover: #79b8ff;
-    --primary-soft: rgba(88,166,255,0.15);
-    --success: #3fb950;
-    --warning: #d29922;
-    --danger: #f85149;
-    --danger-hover: #ff6b64;
-    --shadow: 0 8px 24px rgba(0,0,0,0.4);
-    --shadow-soft: 0 2px 8px rgba(0,0,0,0.2);
-  }
-  :root[data-theme="light"] {
-    --bg: #f6f8fa;
-    --bg-soft: #ffffff;
-    --bg-card: #ffffff;
-    --bg-hover: #eef1f4;
-    --border: #d0d7de;
-    --border-light: #afb8c1;
-    --text: #1f2328;
-    --text-soft: #656d76;
-    --text-mute: #8c959f;
-    --primary: #0969da;
-    --primary-hover: #0860c7;
-    --primary-soft: rgba(9,105,218,0.1);
-    --success: #1a7f37;
-    --warning: #9a6700;
-    --danger: #cf222e;
-    --danger-hover: #a40e26;
-    --shadow: 0 4px 12px rgba(0,0,0,0.08);
-    --shadow-soft: 0 1px 3px rgba(0,0,0,0.06);
-  }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body { height: 100%; }
-  body {
-    font-family: "Microsoft YaHei", "Segoe UI", system-ui, -apple-system, sans-serif;
-    background: var(--bg);
-    color: var(--text);
-    display: flex; flex-direction: column;
-    overflow: hidden;
-    font-size: 13px;
-    line-height: 1.5;
-    -webkit-font-smoothing: antialiased;
-  }
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="icons.css">
 
-  /* ============ 自绘标题栏（无边框） ============ */
-  .titlebar {
-    height: 36px;
-    background: var(--bg-soft);
-    border-bottom: 1px solid var(--border);
-    display: flex; align-items: center;
-    -webkit-app-region: drag;
-    user-select: none;
-    flex-shrink: 0;
-  }
-  .titlebar .brand {
-    display: flex; align-items: center; gap: 8px;
-    padding: 0 16px;
-    font-size: 12px; font-weight: 500;
-    color: var(--text-soft);
-  }
-  .titlebar .brand-icon {
-    width: 18px; height: 18px;
-    background: linear-gradient(135deg, var(--primary), #7c3aed);
-    border-radius: 4px;
-    display: flex; align-items: center; justify-content: center;
-  }
-  .titlebar .brand-icon svg { width: 12px; height: 12px; }
-  .titlebar .title { color: var(--text); font-weight: 600; }
-  .titlebar .spacer { flex: 1; }
-  .titlebar .winbtns { display: flex; -webkit-app-region: no-drag; }
-  .titlebar .winbtn {
-    width: 46px; height: 36px; border: none; background: transparent;
-    color: var(--text-soft); cursor: pointer; display: flex;
-    align-items: center; justify-content: center;
-    transition: all 0.12s;
-  }
-  .titlebar .winbtn:hover { background: var(--bg-hover); color: var(--text); }
-  .titlebar .winbtn.close:hover { background: var(--danger); color: white; }
-  .titlebar .winbtn svg { width: 10px; height: 10px; }
-
-  /* ============ 主布局 ============ */
-  .app { display: flex; flex: 1; overflow: hidden; }
-
-  /* ============ 侧边栏 ============ */
-  .sidebar {
-    width: 220px; background: var(--bg-soft);
-    border-right: 1px solid var(--border);
-    flex-shrink: 0;
-    display: flex; flex-direction: column;
-  }
-  .sidebar .nav { flex: 1; padding: 12px 8px; overflow-y: auto; }
-  .nav-item {
-    display: flex; align-items: center; gap: 10px;
-    padding: 8px 12px; margin: 1px 0;
-    border-radius: 6px; cursor: pointer;
-    color: var(--text-soft); font-size: 13px;
-    transition: all 0.12s;
-  }
-  .nav-item:hover { background: var(--bg-hover); color: var(--text); }
-  .nav-item.active {
-    background: var(--primary-soft);
-    color: var(--primary);
-    font-weight: 500;
-  }
-  .nav-item .icon { font-size: 14px; }
-  .status-bar {
-    padding: 12px 16px; border-top: 1px solid var(--border);
-    font-size: 12px;
-  }
-  .status-bar .row { display: flex; align-items: center; gap: 6px; color: var(--text-soft); }
-  .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
-  .dot.on  { background: var(--success); box-shadow: 0 0 6px var(--success); }
-  .dot.off { background: var(--danger); }
-
-  /* ============ 主区 ============ */
-  .main { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
-  .header {
-    background: var(--bg-soft);
-    border-bottom: 1px solid var(--border);
-    padding: 14px 24px;
-    display: flex; justify-content: space-between; align-items: center;
-    flex-shrink: 0;
-  }
-  .header h1 { font-size: 16px; font-weight: 600; }
-  .header-actions { display: flex; gap: 8px; align-items: center; }
-  .content { flex: 1; padding: 20px 24px; overflow-y: auto; }
-
-  /* ============ 卡片 ============ */
-  .card {
-    background: var(--bg-card);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 18px 20px;
-    margin-bottom: 14px;
-    box-shadow: var(--shadow-soft);
-  }
-  .card h2 {
-    font-size: 14px; font-weight: 600; margin-bottom: 14px;
-    color: var(--text);
-    display: flex; align-items: center; gap: 8px;
-  }
-  .card h2 .hint { font-weight: 400; font-size: 12px; color: var(--text-mute); }
-
-  /* ============ 统计卡 ============ */
-  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 14px; }
-  .stat-card {
-    background: var(--bg-card);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 16px 18px;
-    transition: all 0.12s;
-  }
-  .stat-card:hover { border-color: var(--border-light); transform: translateY(-1px); box-shadow: var(--shadow-soft); }
-  .stat-card .num { font-size: 24px; font-weight: 700; color: var(--primary); }
-  .stat-card .label { font-size: 12px; color: var(--text-soft); margin-top: 4px; }
-
-  /* ============ 表单 ============ */
-  .form-row { display: flex; align-items: center; margin-bottom: 12px; }
-  .form-row label {
-    width: 140px; font-size: 13px; color: var(--text-soft);
-    flex-shrink: 0;
-  }
-  .form-row input,
-  .form-row select,
-  .form-row textarea {
-    flex: 1; padding: 7px 10px;
-    background: var(--bg);
-    color: var(--text);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    font-size: 13px;
-    font-family: inherit;
-    transition: border-color 0.12s, box-shadow 0.12s;
-  }
-  .form-row input:focus,
-  .form-row select:focus {
-    outline: none;
-    border-color: var(--primary);
-    box-shadow: 0 0 0 3px var(--primary-soft);
-  }
-  .form-row input::placeholder { color: var(--text-mute); }
-
-  /* ============ 按钮 ============ */
-  .btn {
-    padding: 7px 16px;
-    border: 1px solid transparent;
-    border-radius: 6px;
-    cursor: pointer;
-    font-size: 13px;
-    font-family: inherit;
-    font-weight: 500;
-    transition: all 0.12s;
-    user-select: none;
-  }
-  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
-  .btn-primary {
-    background: var(--primary); color: white; border-color: var(--primary);
-  }
-  .btn-primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); }
-  .btn-default {
-    background: var(--bg-card); color: var(--text); border-color: var(--border);
-  }
-  .btn-default:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--border-light); }
-  .btn-danger {
-    background: var(--danger); color: white; border-color: var(--danger);
-  }
-  .btn-danger:hover:not(:disabled) { background: var(--danger-hover); border-color: var(--danger-hover); }
-  .btn-ghost { background: transparent; color: var(--text-soft); }
-  .btn-ghost:hover { background: var(--bg-hover); color: var(--text); }
-  .btn-sm { padding: 4px 10px; font-size: 12px; }
-  .btn-icon { padding: 6px 8px; }
-
-  /* ============ 表格 ============ */
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); }
-  th {
-    background: var(--bg-hover);
-    font-weight: 600; color: var(--text-soft);
-    font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px;
-  }
-  tr:hover td { background: var(--bg-hover); }
-  code {
-    font-family: "Cascadia Code", "Consolas", monospace;
-    background: var(--bg);
-    padding: 1px 6px; border-radius: 3px; font-size: 12px;
-    color: var(--primary);
-  }
-
-  /* ============ 页面切换 ============ */
-  .page { display: none; }
-  .page.active { display: block; animation: fadeIn 0.2s; }
-  @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
-
-  /* ============ 提示 ============ */
-  .empty { text-align: center; padding: 40px; color: var(--text-mute); }
-  .toast-container {
-    position: fixed; top: 50px; right: 20px; z-index: 9999;
-    display: flex; flex-direction: column; gap: 8px; max-width: 400px;
-  }
-  .toast {
-    padding: 10px 16px; border-radius: 6px;
-    color: white; font-size: 13px;
-    box-shadow: var(--shadow);
-    animation: slideIn 0.2s, fadeOut 0.3s 2.7s forwards;
-    display: flex; align-items: center; gap: 8px;
-  }
-  .toast.ok { background: var(--success); }
-  .toast.err { background: var(--danger); }
-  .toast.warn { background: var(--warning); color: #1f1f1f; }
-  .toast .close { cursor: pointer; opacity: 0.7; padding: 0 4px; }
-  .toast .close:hover { opacity: 1; }
-  @keyframes slideIn { from { transform: translateX(100%); opacity: 0; } to { transform: none; opacity: 1; } }
-  @keyframes fadeOut { to { opacity: 0; transform: translateX(50%); } }
-
-  /* ============ 进度条 / 状态条 ============ */
-  .progress {
-    height: 6px; background: var(--border); border-radius: 3px; overflow: hidden;
-  }
-  .progress-bar {
-    height: 100%; background: var(--primary);
-    transition: width 0.3s;
-  }
-
-  /* ============ 特殊元素 ============ */
-  .log-view {
-    background: #010409; color: #c9d1d9;
-    padding: 12px 14px; border-radius: 6px;
-    font-family: "Cascadia Code", "Consolas", monospace;
-    font-size: 12px; line-height: 1.5;
-    height: 460px; overflow-y: auto;
-    white-space: pre-wrap; word-break: break-all;
-    border: 1px solid var(--border);
-  }
-  .log-view .err { color: #ff7b72; }
-  .log-view .ts  { color: #6e7681; margin-right: 6px; }
-
-  /* 滚动条 */
-  ::-webkit-scrollbar { width: 10px; height: 10px; }
-  ::-webkit-scrollbar-track { background: transparent; }
-  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 5px; }
-  ::-webkit-scrollbar-thumb:hover { background: var(--border-light); }
-</style>
 </head>
 <body>
 
@@ -304,23 +14,26 @@
 <div class="titlebar">
   <div class="brand">
     <div class="brand-icon">
-      <svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="3" stroke-linecap="round">
-        <circle cx="12" cy="12" r="3" fill="white"/>
-        <path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l3 3M16 16l3 3M5 19l3-3M16 8l3-3"/>
+      <svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <rect x="2" y="2" width="28" height="28" rx="6" fill="#5e6ad2"/>
+        <path d="M11 9 V 16 Q 11 19 14 19 H 19 Q 22 19 22 22 V 25" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>
+        <circle cx="11" cy="9" r="1.8" fill="#ffffff"/>
+        <circle cx="16" cy="16" r="1.8" fill="#ffffff"/>
+        <circle cx="22" cy="25" r="1.8" fill="#ffffff"/>
       </svg>
     </div>
     <span class="title">WinGitServer</span>
   </div>
   <div class="spacer"></div>
   <div class="winbtns">
-    <button class="winbtn" id="winMin" title="最小化">
-      <svg viewBox="0 0 10 10"><line x1="0" y1="5" x2="10" y2="5" stroke="currentColor" stroke-width="1"/></svg>
+    <button class="winbtn" id="winMin" title="最小化到托盘">
+      <span class="i-minimize icon"></span>
     </button>
     <button class="winbtn" id="winMax" title="最大化">
-      <svg viewBox="0 0 10 10"><rect x="0" y="0" width="10" height="10" stroke="currentColor" stroke-width="1" fill="none"/></svg>
+      <span class="i-maximize icon"></span>
     </button>
-    <button class="winbtn close" id="winClose" title="关闭">
-      <svg viewBox="0 0 10 10"><line x1="0" y1="0" x2="10" y2="10" stroke="currentColor" stroke-width="1"/><line x1="10" y1="0" x2="0" y2="10" stroke="currentColor" stroke-width="1"/></svg>
+    <button class="winbtn close" id="winClose" title="关闭（最小化到托盘）">
+      <span class="i-close icon"></span>
     </button>
   </div>
 </div>
@@ -330,15 +43,16 @@
 <!-- 侧边栏 -->
 <div class="sidebar">
   <div class="nav">
-    <div class="nav-item active" data-page="dashboard">📊 仪表盘</div>
-    <div class="nav-item" data-page="repos">📦 仓库管理</div>
-    <div class="nav-item" data-page="users">👥 用户管理</div>
-    <div class="nav-item" data-page="mirror">🔄 GitHub 镜像</div>
-    <div class="nav-item" data-page="storage">💾 存储设置</div>
-    <div class="nav-item" data-page="ai">🤖 AI 集成</div>
-    <div class="nav-item" data-page="backup">💾 备份恢复</div>
-    <div class="nav-item" data-page="logs">📋 日志</div>
-    <div class="nav-item" data-page="settings">⚙️ 系统设置</div>
+    <div class="nav-item active" data-page="dashboard"><span class="icon i-dashboard"></span>仪表盘</div>
+    <div class="nav-item" data-page="repos"><span class="icon i-repo"></span>仓库管理</div>
+    <div class="nav-item" data-page="users"><span class="icon i-users"></span>用户管理</div>
+    <div class="nav-item" data-page="mirror"><span class="icon i-mirror"></span>GitHub 镜像</div>
+    <div class="nav-item" data-page="storage"><span class="icon i-storage"></span>存储设置</div>
+    <div class="nav-item" data-page="giteaCfg"><span class="icon i-gear"></span>Gitea 配置</div>
+    <div class="nav-item" data-page="ai"><span class="icon i-ai"></span>AI 集成</div>
+    <div class="nav-item" data-page="backup"><span class="icon i-backup"></span>备份恢复</div>
+    <div class="nav-item" data-page="logs"><span class="icon i-logs"></span>日志</div>
+    <div class="nav-item" data-page="settings"><span class="icon i-settings"></span>系统设置</div>
   </div>
   <div class="status-bar">
     <div class="row">
@@ -353,9 +67,9 @@
   <div class="header">
     <h1 id="pageTitle">仪表盘</h1>
     <div class="header-actions">
-      <button class="btn btn-ghost btn-sm" id="themeToggle" title="切换主题">🌓</button>
-      <button class="btn btn-default" id="btnStop">停止</button>
-      <button class="btn btn-primary" id="btnStart">▶ 启动服务</button>
+      <button class="btn btn-ghost btn-sm" id="themeToggle" title="切换主题"><span class="i-moon icon"></span></button>
+      <button class="btn btn-default" id="btnStop"><span class="i-stop icon"></span>停止</button>
+      <button class="btn btn-primary" id="btnStart"><span class="i-play icon"></span>启动服务</button>
     </div>
   </div>
   <div class="content">
@@ -370,10 +84,10 @@
       </div>
       <div class="card">
         <h2>快速操作</h2>
-        <button class="btn btn-primary" onclick="gotoPage('repos')">📦 新建仓库</button>
-        <button class="btn btn-primary" onclick="gotoPage('users')">👥 新建用户</button>
-        <button class="btn btn-default" onclick="gotoPage('mirror')">🔄 配置 GitHub 镜像</button>
-        <button class="btn btn-default" onclick="gotoPage('ai')">🤖 接入 AI 助手</button>
+        <button class="btn btn-primary" onclick="gotoPage('repos')"><span class="icon i-repo"></span> 新建仓库</button>
+        <button class="btn btn-primary" onclick="gotoPage('users')"><span class="icon i-users"></span> 新建用户</button>
+        <button class="btn btn-default" onclick="gotoPage('mirror')"><span class="icon i-mirror"></span> 配置 GitHub 镜像</button>
+        <button class="btn btn-default" onclick="gotoPage('ai')"><span class="icon i-ai"></span> 接入 AI 助手</button>
       </div>
       <div class="card">
         <h2>开发者连接方式</h2>
@@ -443,6 +157,30 @@
       </div>
     </div>
 
+    <!-- Gitea 配置项 -->
+    <div class="page" id="page-giteaCfg">
+      <div class="card">
+        <h2>Gitea 应用配置</h2>
+        <p style="font-size:13px;color:var(--text-soft);margin-bottom:12px">
+          编辑 Gitea <code>app.ini</code> 的可配置项（白名单制）。保存后会自动重启 Gitea 使配置生效，未列出的手动键不会被覆盖。
+        </p>
+        <div id="giteaCfgLoading" class="empty">加载 schema…</div>
+        <div id="giteaCfgForm" style="display:none"></div>
+        <div class="form-row" style="margin-top:16px">
+          <label>
+            <input type="checkbox" id="giteaCfgRestart" checked />
+            保存后立即重启 Gitea（推荐）
+          </label>
+        </div>
+        <div style="display:flex;gap:8px">
+          <button class="btn btn-primary" id="btnGiteaCfgSave" onclick="saveGiteaCfg()">保存并重启</button>
+          <button class="btn btn-default" onclick="loadGiteaCfg()">放弃修改</button>
+          <button class="btn btn-default" onclick="giteaManualRestart()">手动重启</button>
+        </div>
+        <div id="giteaCfgStatus" style="margin-top:12px;font-size:13px;color:var(--text-soft)"></div>
+      </div>
+    </div>
+
     <!-- AI 集成 -->
     <div class="page" id="page-ai">
       <div class="card">
@@ -502,7 +240,7 @@
           <tbody id="backupTable"><tr><td colspan="4" class="empty">加载中...</td></tr></tbody></table>
       </div>
       <div class="card">
-        <h2>⏰ 定时自动备份</h2>
+        <h2><span class="icon i-restart"></span> 定时自动备份</h2>
         <div class="form-row">
           <label>启用自动备份</label>
           <select id="cfgAutoEnabled"><option value="false">关闭</option><option value="true">开启</option></select>
@@ -517,7 +255,7 @@
         </div>
         <div class="form-row"><label>保留最近 N 份</label><input id="cfgAutoKeep" type="number" min="1" max="100" value="10" /></div>
         <div class="form-row">
-          <label>📦 异地副本到 NAS</label>
+          <label><span class="icon i-repo"></span> 异地副本到 NAS</label>
           <select id="cfgCopyEnabled">
             <option value="false">关闭</option>
             <option value="true">开启</option>
@@ -530,7 +268,7 @@
         <button class="btn btn-default" onclick="runNow()">立即跑一次</button>
       </div>
       <div class="card" style="border-left:4px solid var(--danger)">
-        <h2 style="color:var(--danger)">⚠️ 危险操作</h2>
+        <h2 style="color:var(--danger)"><span class="icon i-alert"></span>️ 危险操作</h2>
         <p style="font-size:13px;color:var(--text-soft);margin-bottom:12px">
           恢复备份会<b>停止 Gitea 服务、删除并重建数据库</b>，当前数据将被覆盖。
           恢复前会自动 dump 一份当前状态。完成后需要手动点「启动服务」。
@@ -543,9 +281,9 @@
       <div class="card">
         <h2>Gitea 进程日志 <span class="hint">（最近 2000 行，自动刷新）</span></h2>
         <div style="display:flex;gap:8px;margin-bottom:12px">
-          <button class="btn btn-default btn-sm" onclick="refreshLogs()">🔄 刷新</button>
+          <button class="btn btn-default btn-sm" onclick="refreshLogs()"><span class="icon i-mirror"></span> 刷新</button>
           <button class="btn btn-default btn-sm" onclick="autoRefreshToggle()"><span id="autoRefreshLabel">开启自动刷新</span></button>
-          <button class="btn btn-ghost btn-sm" onclick="clearLogs()">🗑️ 清空缓冲</button>
+          <button class="btn btn-ghost btn-sm" onclick="clearLogs()"><span class="icon i-trash"></span>️ 清空缓冲</button>
         </div>
         <div style="display:flex;gap:16px;font-size:12px;color:var(--text-soft);margin-bottom:6px">
           <span>stdout: <b id="logStdoutCount">-</b> 行</span>
@@ -579,8 +317,76 @@
       </div>
       <button class="btn btn-primary" onclick="saveSettings()">保存并重启服务</button>
 
+      <div class="card" id="bootstrapCard" style="margin-top:14px;display:none">
+        <h2><span class="icon i-shield"></span> 开箱即用凭据 <span class="hint" id="bootstrapHint"></span></h2>
+        <p style="font-size:13px;color:var(--text-soft);line-height:1.6;margin-bottom:12px">
+          首次启动已自动完成：随机生成凭据 → 初始化 PostgreSQL → 创建 gitea 库 → 创建管理员。请妥善保存以下信息。
+        </p>
+        <table style="font-size:12px">
+          <tbody>
+            <tr><td style="color:var(--text-soft);width:140px">Gitea 地址</td><td><a id="bsUrl" href="#" target="_blank">-</a></td></tr>
+            <tr><td style="color:var(--text-soft)">管理员用户</td><td><b id="bsAdminUser">-</b></td></tr>
+            <tr><td style="color:var(--text-soft)">管理员密码</td><td><code id="bsAdminPwd">-</code> <button class="btn btn-default btn-sm" onclick="copyBootstrapPwd()">复制</button></td></tr>
+            <tr><td style="color:var(--text-soft)">数据库</td><td id="bsDb">-</td></tr>
+          </tbody>
+        </table>
+        <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-default btn-sm" onclick="regenBootstrapPwd()"><span class="icon i-restart"></span> 重置管理员密码</button>
+          <button class="btn btn-default btn-sm" onclick="hideBootstrapCard()">收起</button>
+        </div>
+      </div>
+
+      <div class="card" id="giteaInstallCard" style="margin-top:14px">
+        <h2><span class="icon i-repo"></span> Gitea 二进制 <span class="hint" id="giteaInstallHint">检测中…</span></h2>
+        <p style="font-size:13px;color:var(--text-soft);line-height:1.6;margin-bottom:12px" id="giteaInstallDesc">
+          检测中…
+        </p>
+        <div id="giteaInstallProgress" style="display:none;margin-bottom:12px">
+          <div class="progress" style="margin-bottom:4px"><div class="progress-bar" id="giteaInstallBar" style="width:0%"></div></div>
+          <div style="font-size:12px;color:var(--text-mute)" id="giteaInstallStatus">准备下载…</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-primary btn-sm" id="giteaInstallDownload" onclick="giteaInstallStart()"><span class="icon i-download"></span> 一键下载</button>
+          <button class="btn btn-default btn-sm" id="giteaInstallUpgrade" onclick="giteaInstallUpgrade()" disabled><span class="icon i-restart"></span> 升级</button>
+          <button class="btn btn-default btn-sm" onclick="giteaInstallRollback()"><span class="icon i-restart"></span> 回滚</button>
+          <button class="btn btn-default btn-sm" onclick="giteaInstallOpenDir()"><span class="icon i-folder"></span> 打开目录</button>
+          <button class="btn btn-default btn-sm" onclick="giteaInstallPick()"><span class="icon i-logs"></span> 选择本地 gitea.exe</button>
+        </div>
+        <p style="font-size:11px;color:var(--text-mute);margin:8px 0 0 0" id="giteaInstallPath"></p>
+      </div>
+
       <div class="card" style="margin-top:14px">
-        <h2>🔄 自动更新</h2>
+        <h2><span class="icon i-storage"></span> PostgreSQL 便携版 <span class="hint" id="pgInstallHint">检测中…</span></h2>
+        <p style="font-size:13px;color:var(--text-soft);line-height:1.6;margin-bottom:12px" id="pgInstallDesc">
+          检测中…
+        </p>
+        <div id="pgInstallProgress" style="display:none;margin-bottom:12px">
+          <div class="progress" style="margin-bottom:4px"><div class="progress-bar" id="pgInstallBar" style="width:0%"></div></div>
+          <div style="font-size:12px;color:var(--text-mute)" id="pgInstallStatus">准备下载…</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-primary btn-sm" id="pgInstallDownload" onclick="pgInstallStart()"><span class="icon i-download"></span> 一键下载</button>
+          <button class="btn btn-default btn-sm" onclick="pgInstallOpenDir()"><span class="icon i-folder"></span> 打开目录</button>
+          <button class="btn btn-default btn-sm" onclick="pgInstallPick()"><span class="icon i-logs"></span> 选择本地 ZIP</button>
+          <button class="btn btn-default btn-sm" id="pgInstallStart" style="display:none" onclick="pgInstallInitStart()"><span class="icon i-play"></span> 启动 PG 服务</button>
+        </div>
+        <p style="font-size:11px;color:var(--text-mute);margin:8px 0 0 0" id="pgInstallPath"></p>
+      </div>
+
+      <div class="card" style="margin-top:14px">
+        <h2><span class="icon i-mirror"></span> 版本检测</h2>
+        <p style="font-size:13px;color:var(--text-soft);margin-bottom:12px">
+          检查 Gitea / PostgreSQL 是否有新版本可用。
+        </p>
+        <button class="btn btn-primary btn-sm" onclick="checkAllVersions()"><span class="icon i-search"></span> 检查更新</button>
+        <table style="font-size:12px;margin-top:12px">
+          <thead><tr><th>组件</th><th>当前版本</th><th>最新版本</th><th>状态</th></tr></thead>
+          <tbody id="versionCheckResult"><tr><td colspan="4">尚未检查</td></tr></tbody>
+        </table>
+      </div>
+
+      <div class="card" style="margin-top:14px">
+        <h2><span class="icon i-mirror"></span> 自动更新</h2>
         <p style="font-size:13px;color:var(--text-soft);line-height:1.6;margin-bottom:12px">
           当前版本：<b id="updAppVersion">-</b>　状态：<span id="updStatus">未检查</span>
         </p>
@@ -590,6 +396,43 @@
           <button class="btn btn-primary btn-sm" id="updBtnInstall" onclick="updInstall()" disabled>安装并重启</button>
         </div>
         <div id="updProgress" style="font-size:12px;color:var(--text-mute)"></div>
+      </div>
+
+      <div class="card" style="margin-top:14px">
+        <h2><span class="icon i-shield"></span> 系统信息与调度</h2>
+        <table style="font-size:12px">
+          <tbody>
+            <tr><td style="color:var(--text-soft);width:140px">运行环境</td><td id="sysWinInfo">检测中…</td></tr>
+            <tr><td style="color:var(--text-soft)">协议支持</td><td id="sysWinFeat">-</td></tr>
+            <tr><td style="color:var(--text-soft)">调度状态</td><td id="sysScheduler">-</td></tr>
+            <tr><td style="color:var(--text-soft)">上次自动备份</td><td id="sysLastBackup">-</td></tr>
+          </tbody>
+        </table>
+        <div id="sysNotes" style="margin-top:8px;font-size:12px"></div>
+      </div>
+
+      <div class="card" style="margin-top:14px">
+        <h2><span class="icon i-shield"></span> 关于应用</h2>
+        <table style="font-size:12px">
+          <tbody>
+            <tr><td style="color:var(--text-soft);width:140px">名称</td><td><b id="aboutName">-</b> <span class="pill ok" id="aboutVersion">-</span></td></tr>
+            <tr><td style="color:var(--text-soft)">说明</td><td id="aboutDescription" style="color:var(--text-soft)">-</td></tr>
+            <tr><td style="color:var(--text-soft)">协议</td><td id="aboutLicense">-</td></tr>
+            <tr><td style="color:var(--text-soft)">仓库</td><td id="aboutRepo">-</td></tr>
+            <tr><td style="color:var(--text-soft)">Release</td><td id="aboutReleases">-</td></tr>
+            <tr><td style="color:var(--text-soft)">文档</td><td id="aboutDocs">-</td></tr>
+            <tr><td style="color:var(--text-soft)">问题反馈</td><td id="aboutIssues">-</td></tr>
+            <tr><td style="color:var(--text-soft)">运行时</td><td id="aboutElectron">-</td></tr>
+            <tr><td style="color:var(--text-soft)">平台 / 语言</td><td id="aboutPlatform">-</td></tr>
+            <tr><td style="color:var(--text-soft)">本进程</td><td id="aboutUptime">-</td></tr>
+          </tbody>
+        </table>
+        <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-default btn-sm" onclick="window.open('https://github.com/Hermitweb/win-git-server/blob/main/README.md','_blank')"><span class="icon i-external"></span> README</button>
+          <button class="btn btn-default btn-sm" onclick="window.open('https://github.com/Hermitweb/win-git-server/blob/main/CHANGELOG.md','_blank')"><span class="icon i-external"></span> CHANGELOG</button>
+          <button class="btn btn-default btn-sm" onclick="window.open('https://github.com/Hermitweb/win-git-server/blob/main/LICENSE','_blank')"><span class="icon i-external"></span> LICENSE</button>
+          <button class="btn btn-default btn-sm" onclick="window.open('https://github.com/Hermitweb/win-git-server/issues','_blank')"><span class="icon i-external"></span> 报告问题</button>
+        </div>
       </div>
     </div>
 

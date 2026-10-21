@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- WinGitServer 品牌标：圆角方形 + Git 分支 + 节点 -->
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#5e6ad2"/>
+      <stop offset="100%" stop-color="#4453b8"/>
+    </linearGradient>
+  </defs>
+  <rect x="32" y="32" width="448" height="448" rx="96" ry="96" fill="url(#bg)"/>
+  <!-- 分支线 -->
+  <path d="M 160 144 V 240 Q 160 288 208 288 H 304 Q 352 288 352 336 V 392"
+        fill="none" stroke="#ffffff" stroke-width="22" stroke-linecap="round"/>
+  <!-- 节点 -->
+  <circle cx="160" cy="144" r="28" fill="#ffffff"/>
+  <circle cx="256" cy="256" r="28" fill="#ffffff"/>
+  <circle cx="352" cy="392" r="28" fill="#ffffff"/>
+</svg>

@@ -85,13 +85,25 @@ cd win-git-server
 npm install
 ```
 
-### 2. 下载 gitea.exe
+### 2. 准备 Gitea 二进制（两种方式选一）
+
+#### 方式 A：自动打包（推荐 — v1.2.1+）
+
+`npm run build` 会先执行 `prebuild` 钩子，**自动从 5 个镜像源拉取最新 Gitea stable 到 `resources/gitea.exe`**，然后打进 NSIS 安装包。装完即可用，无需运行时下载。
+
+镜像顺序：GitHub Releases → dl.gitea.com → npmmirror → tuna → ustc
+
+如果构建环境无法联网（如受限 CI），prebuild 会**自动跳过**并提示用户首次启动时由内置下载器拉取。两种机制都work，不阻塞构建。
+
+跳过打包：`SKIP_PREBUILD=1 npm run build`
+
+#### 方式 B：手动放置
 
 到 https://dl.gitea.com/gitea/ 下载 Windows amd64 版：
 ```
-https://dl.gitea.com/gitea/1.22.0/gitea-1.22.0-windows-4.0-amd64.exe
+https://dl.gitea.com/gitea/1.24.0/gitea-1.24.0-windows-4.0-amd64.exe
 ```
-重命名为 `gitea.exe` 放到 `resources/` 目录。
+重命名为 `gitea.exe` 放到 `resources/` 目录。下次 build 时会被 electron-builder 识别并打包。
 
 ### 3. 准备 PostgreSQL
 

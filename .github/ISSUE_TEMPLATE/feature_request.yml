@@ -1,0 +1,43 @@
+name: Feature Request
+description: 提议新功能 / 改进
+labels: ["enhancement"]
+body:
+  - type: input
+    id: title
+    attributes:
+      label: 功能简述
+      placeholder: Gitea 配置项增加 OAuth 第三方登录
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 痛点 / 场景
+      description: 现在缺什么？什么工作流做不到？
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议方案
+      description: 你心目中的设计：UI 位置 / 字段 / 行为
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 备选方案
+      description: 其他实现思路
+    validations:
+      required: false
+
+  - type: textarea
+    id: examples
+    attributes:
+      label: 参考案例
+      description: 其他工具如何做的（链接 / 截图）
+    validations:
+      required: false

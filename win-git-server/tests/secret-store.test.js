@@ -63,8 +63,11 @@ test('unpackIn：未启用加密时整体穿透', () => {
   assert.deepEqual(out, obj);
 });
 
-test('SECRET_FIELDS 列表只包含 3 个敏感字段', () => {
-  assert.deepEqual(secret.SECRET_FIELDS.sort(), ['adminPassword', 'giteaApiToken', 'pgPassword']);
+test('SECRET_FIELDS 覆盖全部敏感字段（含 v1.2.3 新增的 pgSuperPassword）', () => {
+  // pgSuperPassword = 便携版 PG 的 postgres 超级用户口令，
+  // bootstrap 首启随机生成后持久化，必须加密落盘，不能明文
+  assert.deepEqual(secret.SECRET_FIELDS.sort(),
+    ['adminPassword', 'giteaApiToken', 'pgPassword', 'pgSuperPassword']);
 });
 
 test('isAvailable 在测试环境（无 electron）返回 false', () => {

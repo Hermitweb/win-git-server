@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Splash logo：更大、更精致 -->
+  <defs>
+    <linearGradient id="g" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#828fff"/>
+      <stop offset="100%" stop-color="#4453b8"/>
+    </linearGradient>
+  </defs>
+  <rect x="32" y="32" width="448" height="448" rx="112" ry="112" fill="url(#g)"/>
+  <path d="M 160 144 V 240 Q 160 288 208 288 H 304 Q 352 288 352 336 V 392"
+        fill="none" stroke="#ffffff" stroke-width="22" stroke-linecap="round"/>
+  <circle cx="160" cy="144" r="28" fill="#ffffff"/>
+  <circle cx="256" cy="256" r="28" fill="#ffffff"/>
+  <circle cx="352" cy="392" r="28" fill="#ffffff"/>
+</svg>

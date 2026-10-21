@@ -1,6 +1,6 @@
 {
   "name": "win-git-server",
-  "version": "1.0.1",
+  "version": "1.2.4",
   "description": "Windows 原生图形化代码仓库（Gitea 后端 + PG + NAS + GitHub 镜像 + 内置 MCP）",
   "main": "src/main/main.js",
   "author": "Your Team",
@@ -8,10 +8,11 @@
   "scripts": {
     "dev": "electron . --dev",
     "build:mcp": "cd mcp-server && npm install && npm run build && cd ../toolbox-mcp && npm install && npm run build",
+    "prebuild": "node scripts/prebuild.js",
     "build": "npm run build:mcp && electron-builder --win",
     "build:dir": "npm run build:mcp && electron-builder --win --dir",
     "start": "electron .",
-    "test": "node --test tests/*.test.js tests/integration/*.test.js"
+    "test": "node --test tests/*.test.js tests/integration/*.test.js scripts/audit.js"
   },
   "dependencies": {
     "archiver": "^7.0.1",
@@ -23,7 +24,9 @@
   },
   "devDependencies": {
     "electron": "^30.0.0",
-    "electron-builder": "^24.13.3"
+    "electron-builder": "^24.13.3",
+    "png-to-ico": "^3.0.2",
+    "sharp": "^0.35.5"
   },
   "build": {
     "appId": "com.yourteam.wingitserver",
@@ -37,12 +40,40 @@
     ],
     "extraResources": [
       {
+        "from": "build/icon.ico",
+        "to": "build/icon.ico"
+      },
+      {
+        "from": "build/icon.png",
+        "to": "build/icon.png"
+      },
+      {
+        "from": "build/tray-16.png",
+        "to": "build/tray-16.png"
+      },
+      {
+        "from": "build/tray-24.png",
+        "to": "build/tray-24.png"
+      },
+      {
+        "from": "build/tray-32.png",
+        "to": "build/tray-32.png"
+      },
+      {
+        "from": "build/splash-256.png",
+        "to": "build/splash-256.png"
+      },
+      {
+        "from": "build/splash-512.png",
+        "to": "build/splash-512.png"
+      },
+      {
         "from": "resources/gitea.exe",
         "to": "gitea.exe"
       },
       {
-        "from": "resources/postgresql/",
-        "to": "postgresql/"
+        "from": "resources/pgsql/",
+        "to": "pgsql/"
       },
       {
         "from": "mcp-server/build",

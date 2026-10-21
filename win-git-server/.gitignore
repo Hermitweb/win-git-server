@@ -20,6 +20,7 @@ toolbox-mcp/build/
 *.tmp
 tmp/
 .cache/
+_test2/
 
 # Editor / OS
 .vscode/
@@ -31,9 +32,22 @@ Thumbs.db
 # Secrets (user must place these themselves)
 resources/gitea.exe
 resources/postgresql/
+resources/pgsql/
+resources/*.bak
+resources/_*.bak
 .env
 .env.local
 
 # Test coverage
 coverage/
 .nyc_output/
+
+# 发布临时产物（GitHub API 脚本用）
+args-*.json
+release-notes*.md
+win-git-server-source-*.zip
+build-push-args.js
+make-source-zip.js
+file-list.txt
+*.exe
+!build/**/*.exe

@@ -14,9 +14,14 @@ const schema = {
   pgHost:         { type: 'string', default: '127.0.0.1' },
   pgPort:         { type: 'number', default: 5432 },
   pgUser:         { type: 'string', default: 'gitea' },
+  // 留空 → bootstrap.ensureSecrets() 首启生成随机密码（开箱即用，不写死弱口令）
   pgPassword:     { type: 'string', default: '' },
   pgDatabase:     { type: 'string', default: 'gitea' },
   pgBinPath:      { type: 'string', default: '' },
+  pgInitialized:  { type: 'boolean', default: false },
+  // 便携版 PG 的 postgres 超级用户口令（bootstrap 首启随机生成，之后复用）
+  pgSuperPassword: { type: 'string', default: '' },
+  bootstrapAt:    { type: 'string', default: '' },
 
   // 仓库存储（NAS 路径）
   repoRoot:       { type: 'string', default: 'Z:\\git-data\\repositories' },
@@ -30,6 +35,7 @@ const schema = {
 
   // 管理员
   adminUser:      { type: 'string', default: 'admin' },
+  // 同上：留空 → 首启随机生成
   adminPassword:  { type: 'string', default: '' },
 
   // Tavily API Key

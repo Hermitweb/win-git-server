@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- 托盘图标（小）：单色 line art + 节点 -->
+  <rect x="2" y="2" width="28" height="28" rx="6" fill="none" stroke="currentColor" stroke-width="2"/>
+  <path d="M 11 9 V 16 Q 11 19 14 19 H 19 Q 22 19 22 22 V 25"
+        fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="11" cy="9" r="2.2" fill="currentColor"/>
+  <circle cx="16" cy="16" r="2.2" fill="currentColor"/>
+  <circle cx="22" cy="25" r="2.2" fill="currentColor"/>
+</svg>

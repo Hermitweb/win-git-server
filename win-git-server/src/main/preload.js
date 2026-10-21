@@ -2,10 +2,15 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 // 统一包装 invoke：所有错误都返回 {ok:false, error} 形态，绝不抛
+// v1.2.3：兼容裸对象（spread 到顶层 + data 字段保留原对象；非对象保留原始 data 包装）
 async function invoke(channel, ...args) {
   try {
     const r = await ipcRenderer.invoke(channel, ...args);
-    if (r && typeof r === 'object' && 'ok' in r) return r;
+    if (r && typeof r === 'object' && !Array.isArray(r) && 'ok' in r) return r;
+    if (r && typeof r === 'object' && !Array.isArray(r)) {
+      // 裸对象：spread 到顶层（renderer 可直接 a.name 访问），data 字段保留原对象
+      try { return { ok: true, ...r, data: r }; } catch { return { ok: true, data: r }; }
+    }
     return { ok: true, data: r };
   } catch (e) {
     console.error(`[preload invoke ${channel}]`, e);
@@ -20,6 +25,53 @@ const api = {
   status:   () => invoke('gitea:status'),
   getLogs:  () => invoke('gitea:logs'),
   clearLogs:() => invoke('gitea:logs:clear'),
+
+  // ===== 首次运行引导（开箱即用） =====
+  bootstrapCredentials: () => invoke('bootstrap:credentials'),
+  bootstrapPrepare:    () => invoke('bootstrap:prepare'),
+  bootstrapFinish:     () => invoke('bootstrap:finish'),
+
+  // ===== Gitea 二进制安装 =====
+  giteaInstallStatus:    () => invoke('gitea:install:status'),
+  giteaInstallOpenDir:   () => invoke('gitea:install:openDir'),
+  giteaInstallDownload:  () => invoke('gitea:install:download'),
+  giteaInstallUseLocal:  (p) => invoke('gitea:install:useLocal', p),
+  giteaInstallPick:      () => invoke('gitea:install:pickFile'),
+  onGiteaInstallEvent:   (cb) => {
+    const handler = (_e, payload) => cb(payload);
+    ipcRenderer.on('gitea:install:event', handler);
+    return () => ipcRenderer.removeListener('gitea:install:event', handler);
+  },
+
+  // ===== Gitea 配置项管理 =====
+  giteaConfigSchema:  () => invoke('gitea:config:schema'),
+  giteaConfigRead:    () => invoke('gitea:config:read'),
+  giteaConfigWrite:   (values, restart) => invoke('gitea:config:write', { values, restart }),
+  giteaRestart:       () => invoke('gitea:restart'),
+
+  // ===== Gitea 二进制安装增强 =====
+  giteaInstallUpgrade:    (v) => invoke('gitea:install:upgrade', v),
+  giteaInstallRollback:   () => invoke('gitea:install:rollback'),
+  giteaInstallDetectVer:  () => invoke('gitea:install:detectVer'),
+
+  // ===== PostgreSQL 安装 =====
+  pgInstallStatus:    () => invoke('pg:install:status'),
+  pgInstallOpenDir:   () => invoke('pg:install:openDir'),
+  pgInstallDownload:  (opts) => invoke('pg:install:download', opts),
+  pgInstallPick:      () => invoke('pg:install:pickFile'),
+  pgInstallInitStart: () => invoke('pg:install:initAndStart'),
+  pgInstallUseLocal:  (p) => invoke('pg:install:useLocal', p),
+  onPgInstallEvent:   (cb) => {
+    const h = (_e, payload) => cb(payload);
+    ipcRenderer.on('pg:install:event', h);
+    return () => ipcRenderer.removeListener('pg:install:event', h);
+  },
+
+  // ===== 版本检测 =====
+  versionCheckAll:    (opts) => invoke('version:checkAll', opts),
+
+  // ===== About 信息 =====
+  about: () => invoke('app:about'),
 
   // ===== 窗口控制（无边框模式） =====
   winMinimize:    () => invoke('win:minimize'),
@@ -71,6 +123,19 @@ const api = {
     ipcRenderer.on('updater:event', handler);
     return () => ipcRenderer.removeListener('updater:event', handler);
   },
+
+  // ===== 托盘 =====
+  trayHide:        () => invoke('tray:hide'),
+  trayShow:        () => invoke('tray:show'),
+  trayIsVisible:   () => invoke('tray:isVisible'),
+  trayRebuildMenu: () => invoke('tray:rebuild'),
+  trayQuit:        () => invoke('tray:quit'),
+
+  // ===== 系统信息 =====
+  winInfo:           () => invoke('system:winInfo'),
+  winDetail:         () => invoke('system:winDetail'),
+  schedulerStatus:   () => invoke('system:schedulerStatus'),
+  nasCompatibility:  (path) => invoke('system:nasCompatibility', path),
 
   // ===== 元数据 =====
   platform: process.platform,

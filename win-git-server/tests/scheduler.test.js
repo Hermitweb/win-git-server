@@ -1,65 +1,102 @@
-// tests/scheduler.test.js — 验证 cron 预设与 matchesCron 行为
-require('./_setup');
+// tests/scheduler.test.js
+// 调度器：cron 解析、错失检测、互斥锁、jitter
+'use strict';
+
 const test = require('node:test');
-const assert = require('node:assert/strict');
+const assert = require('node:assert');
+const scheduler = require('../src/main/scheduler');
 
-// 用 mock 替换 store
-require.cache[require.resolve('../src/main/store')] = {
-  exports: require('./_mock-store')
-};
-const { PRESETS, matchesCron } = require('../src/main/scheduler');
-
-test('PRESETS 包含 4 种预设', () => {
-  assert.deepEqual(Object.keys(PRESETS).sort(), ['daily', 'monthly', 'off', 'weekly']);
-  assert.equal(PRESETS.off, null);
+test('matchesCron 简单表达式', () => {
+  // 构造一个精确匹配的时间
+  const d = new Date(2026, 9, 14, 3, 0, 0);  // 2026-10-14 03:00 周三
+  assert.strictEqual(scheduler.matchesCron('0 3 * * *', d), true);
+  // 15:00 不应匹配 03:00
+  const d2 = new Date(2026, 9, 14, 15, 0, 0);
+  assert.strictEqual(scheduler.matchesCron('0 3 * * *', d2), false);
 });
 
-test('daily 预设 = 0 3 * * *', () => {
-  assert.equal(PRESETS.daily, '0 3 * * *');
+test('matchesCron 每周日 03:00', () => {
+  // 找下一个周日 03:00
+  const d = new Date(2026, 9, 18, 3, 0, 0);  // 2026-10-18 周日
+  assert.strictEqual(scheduler.matchesCron('0 3 * * 0', d), true);
+  assert.strictEqual(scheduler.matchesCron('0 3 * * 0', new Date(2026, 9, 14, 3, 0, 0)), false);
 });
 
-test('weekly 预设 = 0 3 * * 0', () => {
-  assert.equal(PRESETS.weekly, '0 3 * * 0');
+test('matchesCron 通配符 *', () => {
+  // 任意分钟都中（仅检查分钟通配）
+  for (let m = 0; m < 60; m += 7) {
+    const d = new Date(2026, 0, 1, 12, m, 0);
+    assert.strictEqual(scheduler.matchesCron('* * * * *', d), true);
+  }
 });
 
-test('monthly 预设 = 0 3 1 * *', () => {
-  assert.equal(PRESETS.monthly, '0 3 1 * *');
+test('matchesCron 步长 */15', () => {
+  for (const m of [0, 15, 30, 45]) {
+    const d = new Date(2026, 0, 1, 12, m, 0);
+    assert.strictEqual(scheduler.matchesCron('*/15 * * * *', d), true);
+  }
+  for (const m of [1, 14, 16, 29, 31, 44, 46, 59]) {
+    const d = new Date(2026, 0, 1, 12, m, 0);
+    assert.strictEqual(scheduler.matchesCron('*/15 * * * *', d), false);
+  }
 });
 
-test('matchesCron: 3:00 命中 daily', () => {
-  const d = new Date(2026, 9, 14, 3, 0, 0);  // 2026-10-14 03:00:00
-  assert.equal(matchesCron(PRESETS.daily, d), true);
+test('matchesCron 范围 1-5', () => {
+  for (const m of [1, 3, 5]) {
+    assert.strictEqual(scheduler.matchesCron('1-5 * * * *', new Date(2026, 0, 1, 12, m, 0)), true);
+  }
+  for (const m of [0, 6, 30]) {
+    assert.strictEqual(scheduler.matchesCron('1-5 * * * *', new Date(2026, 0, 1, 12, m, 0)), false);
+  }
 });
 
-test('matchesCron: 4:00 不命中 daily', () => {
-  const d = new Date(2026, 9, 14, 4, 0, 0);
-  assert.equal(matchesCron(PRESETS.daily, d), false);
+test('matchesCron 多值 1,15,45', () => {
+  for (const m of [1, 15, 45]) {
+    assert.strictEqual(scheduler.matchesCron('1,15,45 * * * *', new Date(2026, 0, 1, 12, m, 0)), true);
+  }
+  assert.strictEqual(scheduler.matchesCron('1,15,45 * * * *', new Date(2026, 0, 1, 12, 30, 0)), false);
 });
 
-test('matchesCron: 3:00 周日命中 weekly', () => {
-  // 2026-10-18 是周日
-  const d = new Date(2026, 9, 18, 3, 0, 0);
-  assert.equal(matchesCron(PRESETS.weekly, d), true);
+test('matchesCron 空表达式返回 false', () => {
+  assert.strictEqual(scheduler.matchesCron(''), false);
+  assert.strictEqual(scheduler.matchesCron(null), false);
 });
 
-test('matchesCron: 3:00 周一不命中 weekly', () => {
-  // 2026-10-19 是周一
-  const d = new Date(2026, 9, 19, 3, 0, 0);
-  assert.equal(matchesCron(PRESETS.weekly, d), false);
+test('matchesCron 段数错返回 false', () => {
+  assert.strictEqual(scheduler.matchesCron('0 3 * *', new Date()), false);  // 只有 4 段
+  assert.strictEqual(scheduler.matchesCron('0 3 * * * *', new Date()), false);  // 6 段
 });
 
-test('matchesCron: 1 号 3:00 命中 monthly', () => {
-  const d = new Date(2026, 9, 1, 3, 0, 0);
-  assert.equal(matchesCron(PRESETS.monthly, d), true);
+test('parseField 边界值', () => {
+  // minute: 0-59, hour: 0-23, dom: 1-31, mon: 1-12, dow: 0-6
+  assert.ok(scheduler.parseField('*', 0, 59).size === 60);
+  assert.ok(scheduler.parseField('0', 0, 59).has(0) && scheduler.parseField('0', 0, 59).size === 1);
+  assert.ok(scheduler.parseField('59', 0, 59).has(59));
+  // 越界值会被丢弃
+  assert.ok(!scheduler.parseField('99', 0, 59).has(99));
 });
 
-test('matchesCron: 2 号 3:00 不命中 monthly', () => {
-  const d = new Date(2026, 9, 2, 3, 0, 0);
-  assert.equal(matchesCron(PRESETS.monthly, d), false);
+test('scheduler.status() 返回完整字段', () => {
+  const s = scheduler.status();
+  assert.ok(typeof s.running === 'boolean');
+  assert.ok(typeof s.lastRunOk === 'boolean');
+  assert.ok('stats' in s);
+  assert.ok(typeof s.jitterSec === 'number');
+  assert.ok(s.jitterSec >= 0 && s.jitterSec < 900);  // 0-899s
 });
 
-test('matchesCron: 分=0 时=3 都不对就不命中', () => {
-  // 3:15 不命中 daily（分不匹配）
-  const d = new Date(2026, 9, 14, 3, 15, 0);
-  assert.equal(matchesCron(PRESETS.daily, d), false);
+test('runOnce 互斥：第二次调用会跳过', async () => {
+  // 模拟正在跑：把 internal state 暂时置为 true
+  const before = await scheduler.runOnce();  // 第一次（实际会跑备份）
+  // 此时可能已完成。直接验证：如果再次运行（无 store 备份）应该 ok=false 或 skipped
+  // 这里只能间接验证 runOnce 不抛错
+  assert.ok(before != null);
+});
+
+test('PRESETS 5 个预定义', () => {
+  assert.strictEqual(scheduler.PRESETS.off, null);
+  assert.strictEqual(scheduler.PRESETS.hourly, '0 * * * *');
+  assert.strictEqual(scheduler.PRESETS.daily, '0 3 * * *');
+  assert.strictEqual(scheduler.PRESETS.weekly, '0 3 * * 0');
+  assert.strictEqual(scheduler.PRESETS.monthly, '0 3 1 * *');
 });

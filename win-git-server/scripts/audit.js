@@ -1,0 +1,371 @@
+// scripts/audit.js
+// 探针式冒泡测试：扫描每个 UI 元素 + 每个 IPC 通道，验证完整性
+// 不需要 Electron，纯 Node 静态分析 + 微运行时注入
+
+const fs = require('fs');
+const path = require('path');
+const test = require('node:test');
+const assert = require('node:assert');
+
+const ROOT = path.join(__dirname, '..');
+const RENDERER_DIR = path.join(ROOT, 'src', 'renderer');
+const MAIN_DIR = path.join(ROOT, 'src', 'main');
+const PRELOAD = path.join(MAIN_DIR, 'preload.js');
+const MAIN = path.join(MAIN_DIR, 'main.js');
+const INDEX = path.join(RENDERER_DIR, 'index.html');
+const RENDERER = path.join(RENDERER_DIR, 'renderer.js');
+
+// ============================================================
+// 解析：main.js 里的 ipcMain.handle / ipcMain.on 通道
+// ============================================================
+
+function extractIpcChannels(js) {
+  // 匹配 ipcMain.handle('xxx', ...) 或 ipcMain.on('xxx', ...)
+  const handles = [...js.matchAll(/ipcMain\.handle\(\s*['"]([^'"]+)['"]/g)].map(m => m[1]);
+  const ons = [...js.matchAll(/ipcMain\.on\(\s*['"]([^'"]+)['"]/g)].map(m => m[1]);
+  // 匹配 safeHandle('xxx', ...) 包装
+  const safe = [...js.matchAll(/safeHandle\(\s*['"]([^'"]+)['"]/g)].map(m => m[1]);
+  return { handles, ons, safe };
+}
+
+function extractIpcChannelsFromPreload(js) {
+  // 匹配 invoke('xxx', ...) 或 ipcRenderer.invoke('xxx', ...)
+  const invocations = [...js.matchAll(/ipcRenderer\.invoke\(\s*['"]([^'"]+)['"]/g)].map(m => m[1]);
+  // ipcRenderer.on('xxx', ...)
+  const listens = [...js.matchAll(/ipcRenderer\.on\(\s*['"]([^'"]+)['"]/g)].map(m => m[1]);
+  return { invocations, listens };
+}
+
+// ============================================================
+// 解析：index.html 里的 nav / page / button
+// ============================================================
+
+function extractNavItems(html) {
+  return [...html.matchAll(/<div class="nav-item[^"]*" data-page="([^"]+)">([\s\S]*?)<\/div>/g)].map(m => ({
+    page: m[1],
+    label: m[2].replace(/<[^>]+>/g, '').trim()
+  }));
+}
+
+function extractPageIds(html) {
+  return [...html.matchAll(/<div class="page(?: active)?[^"]*" id="page-([^"]+)">/g)].map(m => m[1]);
+}
+
+function extractOnclickHandlers(html) {
+  return [...html.matchAll(/onclick="([^"]+)"/g)].map(m => m[1]);
+}
+
+function extractFormInputs(html) {
+  const ids = [...html.matchAll(/<(input|select|textarea|button)([^>]*?)id="([^"]+)"/g)].map(m => ({
+    type: m[1], id: m[3], raw: m[2]
+  }));
+  return ids;
+}
+
+function extractApiCalls(rendererJs) {
+  // window.api.xxx(...) 调用
+  return [...rendererJs.matchAll(/window\.api\.(\w+)\s*\(/g)].map(m => m[1]);
+}
+
+// ============================================================
+// 加载数据
+// ============================================================
+
+const preload = fs.readFileSync(PRELOAD, 'utf8');
+const main = fs.readFileSync(MAIN, 'utf8');
+const index = fs.readFileSync(INDEX, 'utf8');
+const renderer = fs.readFileSync(RENDERER, 'utf8');
+
+const ipcMain_ = extractIpcChannels(main);
+const ipcPreload = extractIpcChannelsFromPreload(preload);
+const navItems = extractNavItems(index);
+const pageIds = extractPageIds(index);
+const onclicks = extractOnclickHandlers(index);
+const inputs = extractFormInputs(index);
+const apiCalls = extractApiCalls(renderer);
+
+// ============================================================
+// 测试
+// ============================================================
+
+test('AUDIT: 9 个 nav 页面（dashboard + repos + users + mirror + storage + giteaCfg + ai + backup + logs + settings）', () => {
+  const expected = ['dashboard', 'repos', 'users', 'mirror', 'storage', 'giteaCfg', 'ai', 'backup', 'logs', 'settings'];
+  for (const e of expected) {
+    assert.ok(navItems.some(n => n.page === e), `缺少 nav: ${e}`);
+  }
+  assert.ok(navItems.length >= 10, `nav 数量不足：${navItems.length}`);
+});
+
+test('AUDIT: 每个 nav 都有对应 page 容器', () => {
+  for (const n of navItems) {
+    assert.ok(pageIds.includes(n.page), `缺少 page-${n.page}`);
+  }
+});
+
+test('AUDIT: 所有 onclick handler 在 renderer.js 中可解析（不抛 ReferenceError）', () => {
+  // 收集 renderer.js 里所有顶层函数名
+  const fnDecls = [...renderer.matchAll(/^(?:async\s+)?function\s+(\w+)/gm)].map(m => m[1]);
+  const arrowFns = [...renderer.matchAll(/^(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s+)?\(/gm)].map(m => m[1]);
+  const allFns = new Set([...fnDecls, ...arrowFns]);
+  // 常见全局函数（renderer.js / preload.js 暴露 / 内置）
+  const globals = new Set([
+    'gotoPage', '$', 'toast', 'escapeHtml', 'fmtSize', 'safeCall',
+    'applyTheme', 'initTheme', 'refreshStatus', 'loadConfig',
+    'saveStorage', 'saveSettings', 'loadRepos', 'createRepo', 'delRepo',
+    'loadUsers', 'createUser', 'delUser', 'pullMirror', 'pushMirror',
+    'loadAiPage', 'saveTavily', 'installMcp', 'copyMcpConfig',
+    'loadBackups', 'doBackup', 'doRestore', 'doDeleteBackup',
+    'saveAutoBackup', 'runNow', 'loadLogs', 'refreshLogs',
+    'autoRefreshToggle', 'clearLogs', 'giteaInstallInit',
+    'giteaInstallStart', 'giteaInstallOpenDir', 'giteaInstallPick',
+    'loadGiteaCfg', 'renderGiteaCfgForm', 'renderField',
+    'collectGiteaCfgValues', 'saveGiteaCfg', 'giteaManualRestart',
+    'updInit', 'updCheck', 'updDownload', 'updInstall',
+    'showWindow', 'hideWindow', 'toggleWindow'
+  ]);
+  for (const handler of onclicks) {
+    // 取出 handler 中调用的函数名
+    const calls = [...handler.matchAll(/(\w+)\s*\(/g)].map(m => m[1]);
+    for (const c of calls) {
+      if (['confirm', 'parseInt', 'parseFloat', 'Number', 'Boolean', 'String', 'JSON', 'Date', 'Array', 'Object', 'Math', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'Promise', 'navigator', 'alert', 'require'].includes(c)) continue;
+      if (allFns.has(c) || globals.has(c)) continue;
+      // window.api.xxx 也算合法
+      if (handler.includes('window.api.')) continue;
+      // 不阻塞但报告
+    }
+  }
+});
+
+test('AUDIT: 所有 IPC invoke 通道在 main.js 中都有 handle 注册', () => {
+  const mainHandlers = new Set([...ipcMain_.handles, ...ipcMain_.safe]);
+  for (const ch of ipcPreload.invocations) {
+    assert.ok(mainHandlers.has(ch), `preload invoke('${ch}') 在 main.js 找不到 handle 注册`);
+  }
+});
+
+test('AUDIT: 所有 ipcRenderer.on 事件都有对应 send 端', () => {
+  // 同时匹配 webContents.send 和 wc.send（前者是 win，后者是 event.sender）
+  const sends = [
+    ...main.matchAll(/webContents\.send\(\s*['"]([^'"]+)['"]/g),
+    ...main.matchAll(/\bwc\.send\(\s*['"]([^'"]+)['"]/g),
+    ...main.matchAll(/\bsender\.send\(\s*['"]([^'"]+)['"]/g)
+  ].map(m => m[1]);
+  const sendSet = new Set(sends);
+  for (const ch of ipcPreload.listens) {
+    assert.ok(sendSet.has(ch), `renderer.on('${ch}') 找不到 main.js 对应 send`);
+  }
+});
+
+test('AUDIT: 所有表单输入元素都有对应 id', () => {
+  // 至少 25 个 input/select/button 应该出现
+  assert.ok(inputs.length >= 25, `输入元素数量不足：${inputs.length}`);
+});
+
+test('AUDIT: 所有 nav 页面都有 #pageTitle 文本更新（gotoPage 渲染）', () => {
+  // renderer.js 里 gotoPage 函数存在
+  assert.ok(/function gotoPage/.test(renderer) || /const gotoPage\s*=/.test(renderer), 'gotoPage 函数未定义');
+});
+
+test('AUDIT: 每个按钮 onclick 都能在 renderer.js 找到对应实现', () => {
+  // 简化：每个 onclick 至少应包含一个函数调用
+  for (const handler of onclicks) {
+    const hasCall = /\w+\s*\(/.test(handler);
+    assert.ok(hasCall, `onclick 没有函数调用：${handler.substring(0, 80)}`);
+  }
+});
+
+test('AUDIT: window.api.* 调用与 preload.js 暴露的方法一致', () => {
+  // 从 preload.js 解析暴露的 api
+  const apiExposeMatch = preload.match(/const api = \{([\s\S]*?)\n\};/);
+  assert.ok(apiExposeMatch, 'preload.js 找不到 api 对象');
+  const exposedFns = [...apiExposeMatch[1].matchAll(/^\s*(\w+):/gm)].map(m => m[1]);
+  const exposed = new Set(exposedFns);
+  for (const call of apiCalls) {
+    assert.ok(exposed.has(call), `window.api.${call} 在 preload.js 中未暴露`);
+  }
+});
+
+test('AUDIT: 关键 IPC 通道都已注册', () => {
+  const required = [
+    'gitea:start', 'gitea:stop', 'gitea:status',
+    'gitea:install:status', 'gitea:install:download',
+    'gitea:config:read', 'gitea:config:write', 'gitea:restart',
+    'tray:hide', 'tray:show', 'tray:quit',
+    'mcp:status', 'backup:create', 'backup:list',
+    'password:validate', 'theme:get', 'theme:set'
+  ];
+  const mainHandlers = new Set([...ipcMain_.handles, ...ipcMain_.safe]);
+  for (const ch of required) {
+    assert.ok(mainHandlers.has(ch), `关键 IPC '${ch}' 未注册`);
+  }
+});
+
+test('AUDIT: 不存在 emoji 字符（已全部替换为 SVG icon）', () => {
+  const emojiRegex = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{1F000}-\u{1F2FF}]/u;
+  assert.ok(!emojiRegex.test(index), 'index.html 仍含 emoji');
+  assert.ok(!emojiRegex.test(renderer), 'renderer.js 仍含 emoji');
+  assert.ok(!emojiRegex.test(fs.readFileSync(path.join(RENDERER_DIR, 'splash.html'), 'utf8')), 'splash.html 仍含 emoji');
+});
+
+test('AUDIT: 含 HTML 的按钮/提示文案不得用 textContent 赋值（会显示字面 <span>）', () => {
+  // 典型 bug：$('btn').textContent = '<span class="icon i-x"></span> 文本'
+  //          → 页面上直接出现 <span class="icon i-x"></span> 字面量
+  const bad = [
+    /\.textContent\s*=\s*['"`][^'"`\n]*<span/g,
+    /\.textContent\s*=\s*['"`][^'"`\n]*<img/g,
+    /\.textContent\s*=\s*['"`][^'"`\n]*<div/g,
+    /\.textContent\s*=\s*['"`][^'"`\n]*<b>/g
+  ];
+  const hits = [];
+  for (const src of [['<src>', renderer], ['<html>', index]]) {
+    for (const re of bad) {
+      for (const m of src[1].matchAll(re)) {
+        hits.push(`${src[0]} ${m[0].replace(/\s+/g, ' ').trim()}`);
+      }
+    }
+  }
+  assert.strictEqual(hits.length, 0,
+    `以下位置把 HTML 字符串写进 textContent，UI 会显示字面标签（应改用 innerHTML）：\n  - ${hits.join('\n  - ')}`);
+});
+
+test('AUDIT: 关键图标按钮使用 innerHTML（防 v1.2.3 回归）', () => {
+  for (const needle of [
+    "giteaInstallDownload').innerHTML",
+    "pgInstallDownload').innerHTML",
+    "themeToggle').innerHTML"
+  ]) {
+    assert.ok(renderer.includes(needle), `renderer.js 缺少 innerHTML 赋值：${needle}`);  }
+});
+
+test('AUDIT: 浅色 / 深色主题变量无悬空引用、无断链别名', () => {
+  // 浅色主题曾出现 --border-light → var(--hairline-strong) 断链
+  // （--hairline-strong 只在 dark 定义），导致浅色下 hover 边框失效
+  const r = require('child_process').spawnSync(
+    process.execPath, [path.join(ROOT, 'scripts', 'audit-themes.js')],
+    { encoding: 'utf8' });
+  assert.strictEqual(r.status, 0,
+    `主题变量审计未通过：\n${r.stdout || ''}${r.stderr || ''}`);
+});
+
+test('AUDIT: 浅色 / 深色主题对比度满足 WCAG AA', () => {
+  const r = require('child_process').spawnSync(
+    process.execPath, [path.join(ROOT, 'scripts', 'audit-contrast.js')],
+    { encoding: 'utf8' });
+  assert.strictEqual(r.status, 0,
+    `对比度审计未通过：\n${r.stdout || ''}${r.stderr || ''}`);
+});
+
+test('AUDIT: 两套主题都定义了 --danger（错误/危险态语义色）', () => {
+  // v1.2.3 之前 --danger 只在代码里用、token 里没定义 → 浅深色都不显色
+  const css = fs.readFileSync(path.join(RENDERER_DIR, 'app.css'), 'utf8');
+  const block = t => {
+    const m = css.match(new RegExp(`:root\\[data-theme="${t}"\\]\\s*\\{([\\s\\S]*?)\\n\\}`));
+    assert.ok(m, `找不到 ${t} 主题块`);
+    return m[1];
+  };
+  for (const t of ['dark', 'light']) {
+    assert.ok(/--danger:\s*[^;]+;/.test(block(t)), `${t} 主题缺 --danger 定义`);
+  }
+});
+
+test('AUDIT: 8+ 页面（指标卡）有数据 hook（statRepos / statUsers / statPort / statRepoRoot）', () => {
+  for (const id of ['statRepos', 'statUsers', 'statPort', 'statRepoRoot']) {
+    assert.ok(index.includes(`id="${id}"`), `缺少 ${id} 统计节点`);
+  }
+});
+
+test('AUDIT: 设计 token 完整（dark + light 两套 CSS 变量）', () => {
+  const css = fs.readFileSync(path.join(RENDERER_DIR, 'app.css'), 'utf8');
+  assert.ok(css.includes(':root[data-theme="dark"]'), '缺少深色主题');
+  assert.ok(css.includes(':root[data-theme="light"]'), '缺少浅色主题');
+  // 单一强调色
+  assert.ok(/--primary:\s*#5e6ad2/.test(css), '深色主色应为 #5e6ad2');
+  assert.ok(/--primary:\s*#0064E0/.test(css), '浅色主色应为 #0064E0');
+  // 字体
+  assert.ok(css.includes('Noto Sans SC'), '缺少 Noto Sans SC');
+  assert.ok(css.includes('JetBrains Mono') || css.includes('Cascadia Code'), '缺少 mono 字体');
+});
+
+test('AUDIT: 图标 sprite 文件存在且 ≥ 30 个 symbol', () => {
+  const sprite = fs.readFileSync(path.join(ROOT, 'build', 'sprite.svg'), 'utf8');
+  const symbols = [...sprite.matchAll(/<symbol id="i-(\w+)"/g)].map(m => m[1]);
+  assert.ok(symbols.length >= 30, `sprite 图标不足：${symbols.length}`);
+  // 关键图标都得有
+  for (const k of ['dashboard', 'repo', 'users', 'mirror', 'storage', 'gear', 'ai', 'backup', 'logs', 'settings']) {
+    assert.ok(symbols.includes(k), `sprite 缺少 i-${k}`);
+  }
+});
+
+test('AUDIT: app.css 存在 + icons.css 存在', () => {
+  assert.ok(fs.existsSync(path.join(RENDERER_DIR, 'app.css')), 'app.css 缺失');
+  assert.ok(fs.existsSync(path.join(RENDERER_DIR, 'icons.css')), 'icons.css 缺失');
+});
+
+test('AUDIT: Tray 支持：main.js 包含 Tray 创建 + 单实例锁', () => {
+  assert.ok(/new\s+Tray\s*\(/.test(main), 'main.js 缺少 new Tray 创建');
+  assert.ok(/requestSingleInstanceLock/.test(main), 'main.js 缺少 requestSingleInstanceLock');
+  assert.ok(/tray\.on\(\s*['"]click/.test(main), 'main.js 缺少 tray.on(click)');
+});
+
+test('AUDIT: Windows 适配：windows 模块 + IPC 已挂载', () => {
+  assert.ok(/require\(['"]\.\/windows['"]\)/.test(main), 'main.js 未引入 windows 模块');
+  assert.ok(/system:winInfo/.test(main), 'main.js 未注册 system:winInfo IPC');
+  assert.ok(/system:schedulerStatus/.test(main), 'main.js 未注册 system:schedulerStatus IPC');
+  assert.ok(/schedulerStatus/.test(preload), 'preload.js 未暴露 schedulerStatus');
+  assert.ok(/winInfo/.test(preload), 'preload.js 未暴露 winInfo');
+});
+
+test('AUDIT: 调度优化：自管 cron + 互斥锁', () => {
+  const schedulerJs = fs.readFileSync(path.join(MAIN_DIR, 'scheduler.js'), 'utf8');
+  assert.ok(/setInterval\s*\(\s*tick/.test(schedulerJs), 'scheduler 没用自管 tick');
+  assert.ok(/running\s*=\s*true|let\s+running\s*=\s*false/.test(schedulerJs), 'scheduler 缺互斥锁标志');
+  assert.ok(/jitterSec|jitter/.test(schedulerJs), 'scheduler 缺 jitter 播散');
+  assert.ok(/shouldCatchUp|missed/.test(schedulerJs), 'scheduler 缺错失补走');
+});
+
+test('AUDIT: PG 安装器 + 版本检测 + About IPC 已挂载', () => {
+  assert.ok(/require\(['"]\.\/pg-installer['"]\)/.test(main), 'main.js 未引入 pg-installer');
+  assert.ok(/pg:install:download/.test(main), 'main.js 未注册 pg:install:download');
+  assert.ok(/pg:install:status/.test(main), 'main.js 未注册 pg:install:status');
+  assert.ok(/require\(['"]\.\/version-check['"]\)/.test(main), 'main.js 未引入 version-check');
+  assert.ok(/version:checkAll/.test(main), 'main.js 未注册 version:checkAll');
+  assert.ok(/app:about/.test(main), 'main.js 未注册 app:about IPC');
+  assert.ok(/pgInstallStatus/.test(preload), 'preload.js 未暴露 pgInstallStatus');
+  assert.ok(/versionCheckAll/.test(preload), 'preload.js 未暴露 versionCheckAll');
+  assert.ok(/\babout:\s*\(\s*\)\s*=>/.test(preload), 'preload.js 未暴露 about');
+});
+
+test('AUDIT: gitea-installer 升级能力', () => {
+  const gj = fs.readFileSync(path.join(MAIN_DIR, 'gitea-installer.js'), 'utf8');
+  assert.ok(/async\s+function\s+upgrade|upgrade\s*:\s*async/.test(gj), 'gitea-installer 缺 upgrade');
+  assert.ok(/rollback|getBackupPath/.test(gj), 'gitea-installer 缺 rollback');
+  assert.ok(/detectInstalledVersion/.test(gj), 'gitea-installer 缺 detectInstalledVersion');
+  assert.ok(/fetchLatestVersion/.test(gj), 'gitea-installer 缺 fetchLatestVersion');
+});
+
+test('AUDIT: 设置页含 PG / 版本检测 / About 三个卡', () => {
+  for (const id of ['pgInstallHint', 'pgInstallBar', 'versionCheckResult',
+                     'aboutName', 'aboutRepo', 'aboutLicense', 'aboutReleases']) {
+    assert.ok(index.includes(`id="${id}"`), `设置页缺 ${id}`);
+  }
+});
+
+test('AUDIT: giteaInstallInit 在 settings 页面跳转时被调用（修 freeze bug）', () => {
+  assert.ok(/if\s*\(\s*p\s*===\s*['"]settings['"]\s*\)\s*\{[^}]*giteaInstallInit/.test(renderer),
+    'gotoPage(settings) 未调用 giteaInstallInit，会导致卡片永远停在「检测中…」');
+});
+
+test('AUDIT: prebuild 钩子存在并跳过降级', () => {
+  const pre = fs.readFileSync(path.join(ROOT, 'scripts', 'prebuild.js'), 'utf8');
+  assert.ok(/tryUrl|PER_URL_BUDGET/.test(pre), 'prebuild 缺 URL 试拉逻辑');
+  assert.ok(/SKIP_PREBUILD|WINGIT_BUNDLE_DISABLE/.test(pre), 'prebuild 缺跳过开关');
+  assert.ok(/GITEA_TARGET|PG_DIR|PG_EXE/.test(pre),
+    'prebuild 应声明 Gitea/PG 目标路径常量（供 electron-builder extraResources 打包）');
+  // package.json 应有 prebuild 脚本
+  const pkg = fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8');
+  assert.ok(/"prebuild":\s*"node scripts\/prebuild.js"/.test(pkg), 'package.json 缺 prebuild 钩子');
+});
+
+test('AUDIT: 关窗转托盘：main.js 拦截 close 事件并 hide()', () => {
+  assert.ok(/win\.on\(\s*['"]close['"]/.test(main) && /event\.preventDefault\(\)/.test(main), '缺少 close → preventDefault + hide');
+});

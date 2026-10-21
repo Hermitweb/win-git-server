@@ -33,7 +33,7 @@ function toast(msg, ok = true) {
   if (!c) return;
   const t = document.createElement('div');
   t.className = 'toast ' + (ok === true ? 'ok' : ok === 'warn' ? 'warn' : 'err');
-  t.innerHTML = `<span>${escapeHtml(String(msg))}</span><span class="close" title="关闭">✕</span>`;
+  t.innerHTML = `<span>${escapeHtml(String(msg))}</span><span class="close" title="关闭"><span class="icon i-close"></span></span>`;
   t.querySelector('.close').onclick = () => t.remove();
   c.appendChild(t);
   setTimeout(() => t.remove(), 3000);
@@ -54,7 +54,7 @@ function fmtSize(bytes) {
 function applyTheme(theme) {
   currentTheme = theme;
   document.documentElement.dataset.theme = theme;
-  $('themeToggle').textContent = theme === 'dark' ? '☀️' : '🌓';
+  $('themeToggle').innerHTML = theme === 'dark' ? '<span class="icon i-sun"></span>️' : '<span class="icon i-moon"></span>';
 }
 
 async function initTheme() {
@@ -95,6 +95,49 @@ function gotoPage(p) {
   if (p === 'ai') loadAiPage();
   if (p === 'backup') loadBackups();
   if (p === 'logs') loadLogs();
+  if (p === 'giteaCfg') loadGiteaCfg();
+  if (p === 'settings') { loadSystemInfo(); giteaInstallInit(); pgInstallInit(); loadAbout(); loadBootstrapCard(); }
+}
+
+// ============== 开箱即用凭据卡 ==============
+let bootstrapDismissed = false;
+
+async function loadBootstrapCard() {
+  const card = $('bootstrapCard');
+  if (!card || bootstrapDismissed) return;
+  const c = await window.api.bootstrapCredentials();
+  if (!c || !c.adminUser) return;
+  $('bsUrl').textContent = c.giteaUrl;
+  $('bsUrl').href = c.giteaUrl;
+  $('bsAdminUser').textContent = c.adminUser;
+  $('bsAdminPwd').textContent = c.adminPassword || '(未设置)';
+  $('bsDb').textContent = `PostgreSQL ${c.pgUser}@${c.pgHost}:${c.pgPort} / ${c.pgDatabase}`;
+  $('bootstrapHint').innerHTML = '<span class="icon i-check"></span> 已自动生成';
+  card.style.display = '';
+}
+
+function hideBootstrapCard() {
+  bootstrapDismissed = true;
+  const card = $('bootstrapCard');
+  if (card) card.style.display = 'none';
+}
+
+async function copyBootstrapPwd() {
+  const c = await window.api.bootstrapCredentials();
+  if (!c?.adminPassword) return toast('无密码可复制', false);
+  try {
+    await navigator.clipboard.writeText(c.adminPassword);
+    toast('管理员密码已复制', true);
+  } catch {
+    toast('复制失败，请手动选中', false);
+  }
+}
+
+async function regenBootstrapPwd() {
+  if (!confirm('重置管理员密码？需要在系统设置里保存后重启 Gitea 才会生效。')) return;
+  await window.api.setConfig({ adminPassword: '' });
+  toast('已标记重置，下次启动 Gitea 时会生成新密码');
+  await loadBootstrapCard();
 }
 
 // ============== 服务启停 ==============
@@ -282,9 +325,9 @@ async function loadAiPage() {
   $('cfgTavily').value = config.tavilyKey || '';
   const st = await window.api.mcpStatus();
   if (st) {
-    $('stGiteaMcp').textContent   = st.giteaMcpExists   ? '✅ 就绪' : '❌ 未构建（npm run build:mcp）';
+    $('stGiteaMcp').textContent   = st.giteaMcpExists   ? '<span class="icon i-check"></span> 就绪' : '<span class="icon i-close"></span> 未构建（npm run build:mcp）';
     $('stGiteaMcp').style.color   = st.giteaMcpExists   ? 'var(--success)' : 'var(--danger)';
-    $('stToolboxMcp').textContent = st.toolboxMcpExists ? '✅ 就绪' : '❌ 未构建（npm run build:mcp）';
+    $('stToolboxMcp').textContent = st.toolboxMcpExists ? '<span class="icon i-check"></span> 就绪' : '<span class="icon i-close"></span> 未构建（npm run build:mcp）';
     $('stToolboxMcp').style.color = st.toolboxMcpExists ? 'var(--success)' : 'var(--danger)';
   }
   const cfg = await window.api.mcpConfig();
@@ -302,10 +345,10 @@ async function installMcp(client) {
   const r = await window.api.mcpInstall(client);
   if (r.ok) {
     const name = client === 'claude' ? 'Claude Desktop' : client === 'cursor' ? 'Cursor' : 'Windsurf';
-    $('mcpInstallResult').innerHTML = `✅ 已写入：<code>${escapeHtml(r.path)}</code><br/>请重启 ${name}`;
+    $('mcpInstallResult').innerHTML = `<span class="icon i-check"></span> 已写入：<code>${escapeHtml(r.path)}</code><br/>请重启 ${name}`;
     toast('安装成功');
   } else {
-    $('mcpInstallResult').textContent = '❌ ' + (r.error || '');
+    $('mcpInstallResult').innerHTML = '<span class="icon i-close"></span> ' + (r.error || '');
     toast('安装失败：' + (r.error || ''), false);
   }
 }
@@ -328,7 +371,7 @@ async function loadBackups() {
   $('cfgCopyPath').value = config.backupCopyPath || '';
   $('cfgCopyKeep').value = config.backupCopyKeep || 12;
   if (config.lastAutoBackupAt) {
-    const ok = config.lastAutoBackupOk ? '✅ 成功' : '❌ 失败';
+    const ok = config.lastAutoBackupOk ? '<span class="icon i-check"></span> 成功' : '<span class="icon i-close"></span> 失败';
     $('lastAutoBackup').textContent = `上次自动备份：${new Date(config.lastAutoBackupAt).toLocaleString()}（${ok}）`;
   } else {
     $('lastAutoBackup').textContent = '尚未执行过自动备份';
@@ -440,6 +483,297 @@ async function clearLogs() {
   else toast('清空失败', false);
 }
 
+// ============== Gitea 二进制安装 ==============
+let giteaInstallListenerRegistered = false;
+async function giteaInstallInit() {
+  const s = await window.api.giteaInstallStatus();
+  if (!s) return;
+  $('giteaInstallPath').textContent = '目标路径：' + s.finalPath;
+  if (s.installed) {
+    $('giteaInstallHint').innerHTML = '<span class="icon i-check"></span> 已就绪';
+    $('giteaInstallHint').style.color = 'var(--success)';
+    $('giteaInstallDesc').innerHTML = `Gitea v${s.installedVersion || s.defaultVersion} 已就绪（${fmtSize(s.finalSize)}）。可升级到最新版本。`;
+    $('giteaInstallDownload').disabled = false;
+    $('giteaInstallDownload').innerHTML = '<span class="icon i-download"></span> 重新下载';
+    // 启用升级按钮
+    const upgradeBtn = $('giteaInstallUpgrade');
+    if (upgradeBtn) upgradeBtn.disabled = false;
+  } else {
+    $('giteaInstallHint').innerHTML = '<span class="icon i-close"></span> 缺失';
+    $('giteaInstallHint').style.color = 'var(--danger)';
+    $('giteaInstallDesc').innerHTML = `首次启动需要 Gitea v${s.defaultVersion} 二进制。点「一键下载」自动从国内镜像下载（约 100 MB），或「选择本地 gitea.exe」用你已下载的文件。`;
+    $('giteaInstallDownload').disabled = false;
+    $('giteaInstallDownload').innerHTML = '<span class="icon i-download"></span> 一键下载';
+  }
+
+  // 注册事件订阅（只注册一次，避免重复累积）
+  if (!giteaInstallListenerRegistered) {
+    giteaInstallListenerRegistered = true;
+    window.api.onGiteaInstallEvent(({ event, payload }) => {
+      switch (event) {
+        case 'mirror-trying':
+          $('giteaInstallStatus').textContent = `尝试镜像 ${payload.index + 1}/${payload.total}: ${payload.label}…`;
+          $('giteaInstallBar').style.width = '0%';
+          break;
+        case 'mirror-failed':
+          $('giteaInstallStatus').textContent = `${payload.label} 失败: ${payload.error}，切换下一个…`;
+          break;
+        case 'warn':
+          $('giteaInstallStatus').textContent = payload.msg;
+          break;
+        case 'progress':
+          $('giteaInstallBar').style.width = (payload.percent || 0) + '%';
+          $('giteaInstallStatus').textContent =
+            `[${payload.mirror || ''}] ${payload.percent || 0}% · ${fmtSize(payload.downloaded)} / ${fmtSize(payload.total)}`;
+          break;
+        case 'done':
+          $('giteaInstallBar').style.width = '100%';
+          $('giteaInstallStatus').innerHTML = `<span class="icon i-check"></span> 下载完成 (${fmtSize(payload.size)})`;
+          $('giteaInstallProgress').style.display = 'none';
+          $('giteaInstallDownload').disabled = false;
+          $('giteaInstallDownload').innerHTML = '<span class="icon i-check"></span> 已安装';
+          toast('Gitea 已就绪，可启动服务', true);
+          setTimeout(giteaInstallInit, 800);
+          break;
+        case 'upgrade-start':
+          toast(`开始升级 Gitea (${payload.from} → ${payload.to})`, 'warn');
+          break;
+        case 'upgrade-done':
+          toast(`升级完成：${payload.from} → ${payload.to}`, true);
+          setTimeout(giteaInstallInit, 800);
+          break;
+      }
+    });
+  }
+}
+
+async function giteaInstallStart() {
+  $('giteaInstallDownload').disabled = true;
+  $('giteaInstallDownload').textContent = '下载中…';
+  $('giteaInstallProgress').style.display = 'block';
+  $('giteaInstallBar').style.width = '0%';
+  $('giteaInstallStatus').textContent = '准备下载…';
+  try {
+    const r = await window.api.giteaInstallDownload();
+    if (!r?.ok) {
+      toast('下载失败：' + (r?.error || '未知错误'), false);
+      $('giteaInstallDownload').disabled = false;
+      $('giteaInstallDownload').textContent = '⬇ 重试下载';
+    }
+  } catch (e) {
+    toast('下载异常：' + e.message, false);
+    $('giteaInstallDownload').disabled = false;
+    $('giteaInstallDownload').textContent = '⬇ 重试下载';
+  }
+}
+
+async function giteaInstallOpenDir() {
+  await window.api.giteaInstallOpenDir();
+}
+
+async function giteaInstallPick() {
+  const r = await window.api.giteaInstallPick();
+  if (r?.ok) {
+    toast('已选用本地 gitea.exe', true);
+    setTimeout(giteaInstallInit, 500);
+  } else if (!r?.canceled) {
+    toast('选用失败：' + (r?.error || ''), false);
+  }
+}
+
+// 渲染端进度更新：监听 download 内部进度时由主进程 emit 一个虚拟事件
+// 我们这里额外做一个轮询方式，简单点用 main 的 onProgress 走 IPC
+// 改进：直接订阅主进程 emit 出来的 progress（已在 installer 中做）
+// 补：让 installStart 走进度轮询
+// （实现已包含在 giteaInstallStart 中；进度条由主进程 emit 触发）
+
+// ============== PostgreSQL 安装 ==============
+let pgInstallListenerRegistered = false;
+async function pgInstallInit() {
+  const s = await window.api.pgInstallStatus();
+  if (!s) return;
+  $('pgInstallPath').textContent = 'PG 数据目录：' + s.pgDir;
+  if (s.installed) {
+    $('pgInstallHint').innerHTML = '<span class="icon i-check"></span> 已就绪';
+    $('pgInstallHint').style.color = 'var(--success)';
+    $('pgInstallDesc').innerHTML = `PostgreSQL ${s.installedVersion} 已就绪（${fmtSize(s.installedSize)}）。`;
+    $('pgInstallDownload').disabled = false;
+    $('pgInstallDownload').innerHTML = '<span class="icon i-download"></span> 重新下载';
+    // 暴露"一键启动 PG"按钮
+    const startBtn = $('pgInstallStart');
+    if (startBtn) {
+      startBtn.style.display = '';
+      startBtn.disabled = false;
+      startBtn.innerHTML = '<span class="icon i-play"></span> 启动 PG 服务 + 初始化数据';
+    }
+  } else {
+    $('pgInstallHint').innerHTML = '<span class="icon i-close"></span> 未安装便携版';
+    $('pgInstallHint').style.color = 'var(--text-mute)';
+    $('pgInstallDesc').innerHTML = `需要便携版 PostgreSQL 时可下载（约 180 MB），或在「系统设置」里配置已有 PG 服务地址。下载完成后会解压到 resources/pgsql/。`;
+    $('pgInstallDownload').disabled = false;
+    $('pgInstallDownload').innerHTML = '<span class="icon i-download"></span> 一键下载';
+  }
+  if (!pgInstallListenerRegistered) {
+    pgInstallListenerRegistered = true;
+    window.api.onPgInstallEvent(({ event, payload }) => {
+      switch (event) {
+        case 'mirror-trying':
+          $('pgInstallStatus').textContent = `尝试镜像 ${payload.index + 1}/${payload.total}: ${payload.label}…`;
+          $('pgInstallBar').style.width = '0%';
+          break;
+        case 'mirror-failed':
+          $('pgInstallStatus').textContent = `${payload.label} 失败: ${payload.error}，切换下一个…`;
+          break;
+        case 'warn':
+          $('pgInstallStatus').textContent = payload.msg;
+          break;
+        case 'progress':
+          $('pgInstallBar').style.width = (payload.percent || 0) + '%';
+          $('pgInstallStatus').textContent =
+            `[${payload.mirror || ''}] ${payload.percent || 0}% · ${fmtSize(payload.downloaded)} / ${fmtSize(payload.total)}`;
+          break;
+        case 'zip-done':
+          toast('下载完成，正在解压…', 'warn');
+          $('pgInstallStatus').textContent = '解压中…';
+          break;
+        case 'done':
+          $('pgInstallBar').style.width = '100%';
+          $('pgInstallStatus').innerHTML = `<span class="icon i-check"></span> 安装完成`;
+          $('pgInstallProgress').style.display = 'none';
+          $('pgInstallDownload').disabled = false;
+          $('pgInstallDownload').innerHTML = '<span class="icon i-check"></span> 已就绪';
+          toast('PostgreSQL 便携版已就绪', true);
+          setTimeout(pgInstallInit, 800);
+          break;
+      }
+    });
+  }
+}
+
+async function pgInstallStart() {
+  $('pgInstallDownload').disabled = true;
+  $('pgInstallDownload').textContent = '下载中…';
+  $('pgInstallProgress').style.display = 'block';
+  $('pgInstallBar').style.width = '0%';
+  $('pgInstallStatus').textContent = '准备下载…';
+  try {
+    const r = await window.api.pgInstallDownload();
+    if (!r?.ok) {
+      toast('下载失败：' + (r?.error || '未知错误'), false);
+      $('pgInstallDownload').disabled = false;
+      $('pgInstallDownload').innerHTML = '<span class="icon i-download"></span> 重试下载';
+    }
+  } catch (e) {
+    toast('下载异常：' + e.message, false);
+    $('pgInstallDownload').disabled = false;
+    $('pgInstallDownload').innerHTML = '<span class="icon i-download"></span> 重试下载';
+  }
+}
+
+// 一键启动 PG（initdb + pg_ctl start + 创建 gitea 库）
+async function pgInstallInitStart() {
+  const startBtn = $('pgInstallStart');
+  if (startBtn) {
+    startBtn.disabled = true;
+    startBtn.innerHTML = '<span class="icon i-loading"></span> 初始化中…';
+  }
+  const r = await window.api.pgInstallInitStart();
+  if (r?.ok) {
+    toast('PG 已启动并完成初始化', true);
+    if (startBtn) {
+      startBtn.innerHTML = '<span class="icon i-check"></span> 已启动';
+      startBtn.style.color = 'var(--success)';
+    }
+  } else {
+    toast('PG 启动失败：' + (r?.error || '未知错误'), false);
+    if (startBtn) {
+      startBtn.disabled = false;
+      startBtn.innerHTML = '<span class="icon i-play"></span> 重试启动 PG';
+    }
+  }
+}
+
+async function pgInstallPick() {
+  const r = await window.api.pgInstallPick();
+  if (r?.ok) {
+    toast('已选用本地 ZIP', true);
+    setTimeout(pgInstallInit, 500);
+  } else if (!r?.canceled) {
+    toast('选用失败：' + (r?.error || ''), false);
+  }
+}
+
+async function pgInstallOpenDir() {
+  await window.api.pgInstallOpenDir();
+}
+
+async function giteaInstallUpgrade() {
+  if (!confirm('升级 Gitea 会重启服务，并保留旧版本为 .bak。是否继续？')) return;
+  const st = await window.api.giteaInstallStatus();
+  if (!st?.installed) return toast('未安装 Gitea，无法升级', false);
+  const target = prompt(`目标版本（默认 ${st.defaultVersion}）：`, st.defaultVersion);
+  if (!target) return;
+  toast('开始升级…', 'warn');
+  const r = await window.api.giteaInstallUpgrade(target);
+  if (r?.ok) {
+    toast(`已升级到 ${target}`, true);
+    setTimeout(giteaInstallInit, 800);
+  } else {
+    toast('升级失败：' + (r?.error || ''), false);
+  }
+}
+
+async function giteaInstallRollback() {
+  if (!confirm('回滚会恢复 .bak 版本，是否继续？')) return;
+  const r = await window.api.giteaInstallRollback();
+  if (r?.ok) {
+    toast('已回滚', true);
+    setTimeout(giteaInstallInit, 800);
+  } else {
+    toast('回滚失败：' + (r?.error || ''), false);
+  }
+}
+
+// ============== 版本检测 ==============
+async function checkAllVersions() {
+  const st = await window.api.giteaInstallStatus();
+  const pgSt = await window.api.pgInstallStatus();
+  const r = await window.api.versionCheckAll({
+    giteaCurrent: st?.installedVersion || null,
+    pgCurrent: pgSt?.installedVersion || null
+  });
+  const out = $('versionCheckResult');
+  if (!out) return;
+  const items = [];
+  if (r.gitea.latest) {
+    const tag = r.gitea.hasUpdate ? '<span class="pill warn">有新版本</span>' : '<span class="pill ok">已是最新</span>';
+    items.push(`<tr><td>Gitea</td><td>当前 ${r.gitea.current || '未安装'}</td><td>最新 ${r.gitea.latest}</td><td>${tag}</td></tr>`);
+  }
+  if (r.postgres.latest) {
+    const tag = r.postgres.hasUpdate ? '<span class="pill warn">有新版本</span>' : '<span class="pill ok">已是最新</span>';
+    items.push(`<tr><td>PostgreSQL</td><td>当前 ${r.postgres.current || '未安装'}</td><td>最新 ${r.postgres.latest}</td><td>${tag}</td></tr>`);
+  }
+  out.innerHTML = items.join('') || '<tr><td colspan="4">暂未获取到版本信息</td></tr>';
+  return r;
+}
+
+// ============== About 卡片 ==============
+async function loadAbout() {
+  const a = await window.api.about();
+  if (!a) return;
+  $('aboutName').textContent = a.name;
+  $('aboutVersion').textContent = a.version;
+  $('aboutDescription').textContent = a.description;
+  $('aboutLicense').textContent = a.license;
+  $('aboutRepo').innerHTML = `<a href="${a.repository}" target="_blank">${a.repository}</a>`;
+  $('aboutReleases').innerHTML = `<a href="${a.releases}" target="_blank">查看 Release 历史</a>`;
+  $('aboutDocs').innerHTML = `<a href="${a.docs}" target="_blank">在线文档</a>`;
+  $('aboutIssues').innerHTML = `<a href="${a.issues}" target="_blank">报告问题</a>`;
+  $('aboutElectron').textContent = `${a.electronVersion} · Node ${a.nodeVersion} · Chrome ${a.chromeVersion}`;
+  $('aboutPlatform').textContent = `${a.platform} · ${a.locale}`;
+  $('aboutUptime').textContent = `已运行 ${Math.floor(a.uptime / 60)} 分钟`;
+}
+
 // ============== 自动更新 ==============
 async function updInit() {
   const s = await window.api.updaterStatus();
@@ -482,12 +816,202 @@ async function updInstall() {
   if (!r?.ok) toast('安装失败：' + (r?.error || ''), false);
 }
 
-// ============== 初始化 ==============
+// ============== Gitea 配置项管理 ==============
+let giteaCfgSchema = null;
+let giteaCfgValues = null;
+
+async function loadGiteaCfg() {
+  const loading = $('giteaCfgLoading');
+  const form = $('giteaCfgForm');
+  loading.textContent = '加载 schema…';
+  loading.style.display = 'block';
+  form.style.display = 'none';
+
+  const [schemaR, readR] = await Promise.all([
+    window.api.giteaConfigSchema(),
+    window.api.giteaConfigRead(),
+  ]);
+
+  if (!schemaR?.ok || !readR?.ok) {
+    loading.textContent = '加载失败：' + (schemaR?.error || readR?.error || '未知错误');
+    loading.style.color = 'var(--danger)';
+    return;
+  }
+
+  giteaCfgSchema = schemaR.schema;
+  giteaCfgValues = readR.values || {};
+  loading.style.display = 'none';
+  form.style.display = 'block';
+  form.innerHTML = renderGiteaCfgForm(giteaCfgSchema, giteaCfgValues);
+  $('giteaCfgStatus').textContent = `路径：${readR.path || '-'}`;
+}
+
+function renderGiteaCfgForm(schema, values) {
+  // 分组排序：常用 → 安全 → 服务 → 高级
+  const sectionOrder = ['server', 'service', 'mailer', 'webhook', 'attachment', 'lfs', 'session', 'picture', 'api', 'log', 'security', 'other'];
+  const html = [];
+  for (const section of sectionOrder) {
+    const keys = schema[section];
+    if (!keys) continue;
+    html.push(`<fieldset style="border-top:1px dashed var(--border);padding-top:12px;margin-top:12px">`);
+    html.push(`<legend style="font-weight:600;color:var(--text);padding:0 6px">[${escapeHtml(section)}]</legend>`);
+    for (const [key, meta] of Object.entries(keys)) {
+      const v = (values[section] && values[section][key] !== undefined) ? values[section][key] : meta.default;
+      html.push(renderField(section, key, meta, v));
+    }
+    html.push(`</fieldset>`);
+  }
+  return html.join('');
+}
+
+function renderField(section, key, meta, value) {
+  const id = `cfg_${section}_${key}`;
+  const desc = meta.desc ? `<div style="font-size:11px;color:var(--text-soft);margin-top:2px">${escapeHtml(meta.desc)}</div>` : '';
+  const ro = meta.readOnly ? 'readonly disabled' : '';
+  const label = `<label for="${id}" style="display:inline-block;min-width:140px">${escapeHtml(meta.label || key)}</label>`;
+  let input;
+  switch (meta.type) {
+    case 'bool':
+      input = `<input type="checkbox" id="${id}" ${value ? 'checked' : ''} ${ro} />`;
+      break;
+    case 'int':
+      input = `<input type="number" id="${id}" value="${escapeHtml(String(value ?? ''))}" ${meta.min !== undefined ? `min="${meta.min}"` : ''} ${meta.max !== undefined ? `max="${meta.max}"` : ''} ${ro} style="width:160px" />`;
+      break;
+    case 'select':
+      input = `<select id="${id}" ${ro}>${(meta.options || []).map(o => `<option value="${escapeHtml(o)}" ${o === value ? 'selected' : ''}>${escapeHtml(o)}</option>`).join('')}</select>`;
+      break;
+    case 'secret':
+      input = `<input type="password" id="${id}" value="${escapeHtml(String(value ?? ''))}" ${ro} placeholder="${escapeHtml(meta.placeholder || '')}" autocomplete="off" />`;
+      break;
+    case 'string':
+    default:
+      input = `<input type="text" id="${id}" value="${escapeHtml(String(value ?? ''))}" ${ro} placeholder="${escapeHtml(meta.placeholder || '')}" />`;
+  }
+  return `<div class="form-row" style="display:flex;align-items:flex-start;gap:8px;margin:6px 0">${label}<div style="flex:1">${input}${desc}</div></div>`;
+}
+
+function collectGiteaCfgValues(schema) {
+  const out = {};
+  for (const [section, keys] of Object.entries(schema)) {
+    out[section] = {};
+    for (const key of Object.keys(keys)) {
+      const el = $('cfg_' + section + '_' + key);
+      if (!el) continue;
+      const meta = keys[key];
+      if (meta.readOnly) continue;
+      let v;
+      switch (meta.type) {
+        case 'bool':
+          v = el.checked; break;
+        case 'int':
+          v = parseInt(el.value, 10);
+          v = Number.isFinite(v) ? v : 0;
+          break;
+        case 'select':
+        case 'string':
+        case 'secret':
+        default:
+          v = el.value;
+      }
+      out[section][key] = v;
+    }
+  }
+  return out;
+}
+
+async function saveGiteaCfg() {
+  if (!giteaCfgSchema) return toast('配置未加载', false);
+  const btn = $('btnGiteaCfgSave');
+  btn.disabled = true;
+  btn.textContent = '保存中…';
+  const values = collectGiteaCfgValues(giteaCfgSchema);
+  const doRestart = $('giteaCfgRestart').checked;
+  const r = await window.api.giteaConfigWrite(values, doRestart);
+  if (!r?.ok) {
+    toast('保存失败：' + (r?.error || r?.validationErrors?.join('; ') || '未知错误'), false);
+    btn.disabled = false;
+    btn.textContent = '保存并重启';
+    return;
+  }
+  toast(`已应用 ${r.applied} 项配置`, true);
+  $('giteaCfgStatus').textContent = `已写入：${r.path}`;
+  if (doRestart) {
+    btn.textContent = '重启中…';
+    if (r.restart && r.restart.ok) {
+      toast('Gitea 已重启', true);
+      $('giteaCfgStatus').textContent += '（Gitea 已重启并健康）';
+    } else if (r.restart && !r.restart.ok) {
+      toast('重启失败：' + (r.restart.error || r.restart.msg || ''), false);
+      $('giteaCfgStatus').textContent += '（重启失败，请手动启动）';
+    } else {
+      $('giteaCfgStatus').textContent += '（Gitea 未运行，无需重启）';
+    }
+    await refreshStatus();
+  }
+  btn.disabled = false;
+  btn.textContent = '保存并重启';
+  await loadGiteaCfg();
+}
+
+async function giteaManualRestart() {
+  if (!confirm('立即重启 Gitea？运行中的 SSH / Web 连接会短暂中断')) return;
+  $('giteaCfgStatus').textContent = '重启中…';
+  const r = await window.api.giteaRestart();
+  if (r?.ok) {
+    toast('重启完成', true);
+    $('giteaCfgStatus').textContent = 'Gitea 已重启';
+    await refreshStatus();
+  } else {
+    toast('重启失败：' + (r?.error || r?.msg || ''), false);
+    $('giteaCfgStatus').textContent = '重启失败：' + (r?.error || r?.msg || '');
+  }
+}
+
+// ============== 系统信息卡（Windows 版本 + 调度状态） ==============
+async function loadSystemInfo() {
+  const [winDescRaw, winDetail, sched] = await Promise.all([
+    window.api.winInfo(),
+    window.api.winDetail(),
+    window.api.schedulerStatus()
+  ]);
+  // 兼容 preload 包装层：可能是 {ok:true, data: str} 或裸字符串/对象
+  const winDesc = (winDescRaw && typeof winDescRaw === 'object' && 'data' in winDescRaw) ? winDescRaw.data : winDescRaw;
+  $('sysWinInfo').textContent = (winDesc && typeof winDesc === 'string') ? winDesc : '-';
+  if (winDetail?.features) {
+    const f = winDetail.features;
+    const parts = [];
+    if (f.tls13) parts.push('TLS 1.3');
+    else if (f.tls12) parts.push('TLS 1.2');
+    if (f.hasSmb3) parts.push('SMB 3');
+    $('sysWinFeat').textContent = parts.join(' · ') || '受限';
+  }
+  // 调度状态
+  if (sched) {
+    const s = sched.stats || {};
+    $('sysScheduler').textContent =
+      `${sched.expr || '未启用'} · 已跑 ${s.totalRuns || 0} 次 · 跳过 ${s.skipped || 0} · 补走 ${s.missed || 0} · jitter ${sched.jitterSec || 0}s`;
+  }
+  // 上次自动备份
+  if (config.lastAutoBackupAt) {
+    const ok = config.lastAutoBackupOk ? '<span class="pill ok">成功</span>' : '<span class="pill err">失败</span>';
+    $('sysLastBackup').innerHTML = `${new Date(config.lastAutoBackupAt).toLocaleString()} ${ok}`;
+  } else {
+    $('sysLastBackup').textContent = '尚未执行';
+  }
+  // 适配建议
+  if (winDetail?.notes?.length) {
+    $('sysNotes').innerHTML = '<b style="color:var(--text-soft)">适配建议：</b><br/>' +
+      winDetail.notes.map(n => `<span class="pill warn" style="margin:2px 2px 0 0">${n}</span>`).join('');
+  } else {
+    $('sysNotes').textContent = '';
+  }
+}
 (async () => {
   try {
     await initTheme();
     await loadConfig();
     await refreshStatus();
+    await loadSystemInfo();
     await updInit();
     if (!config.installed) {
       setTimeout(() => gotoPage('settings'), 500);

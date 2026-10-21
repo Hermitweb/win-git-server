@@ -1,0 +1,17 @@
+# ---- 发布流程临时产物（GitHub API 脚本用，不入库）----
+args-*.json
+build-push-args.js
+make-source-zip.js
+file-list.txt
+win-git-server-source-*.zip
+*.exe
+
+# ---- 归档的 release notes（已移入 docs/releases/）----
+release-notes*.md
+
+# ---- 通用 ----
+node_modules/
+dist/
+*.log
+.DS_Store
+Thumbs.db

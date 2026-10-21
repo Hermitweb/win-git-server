@@ -1,0 +1,453 @@
+// src/main/pg-installer.js — PostgreSQL 便携版下载 / 升级 / 多路径探测
+//
+// 用途：可选 — 如果不想用系统 PG，可以下载便携版到 resources/postgresql/
+// PostgreSQL Windows ZIP 约 180 MB，国内镜像较少，主要用 dl.postgresql.org 或 npmmirror
+// 设计类似 gitea-installer，但支持 ZIP 解压流程
+
+const fs = require('fs');
+const path = require('path');
+const https = require('https');
+const os = require('os');
+const crypto = require('crypto');
+const { URL } = require('url');
+
+const DEFAULT_VERSION = '16.4';     // PostgreSQL 16 长期支持版（生产最广）
+const KNOWN_VERSIONS = ['17.2', '16.4', '15.8'];  // 从新到旧
+const MIN_ZIP_SIZE = 100 * 1024 * 1024;   // PG zip 约 180-200MB
+const MIN_PG_DIR_SIZE = 100 * 1024 * 1024;   // 解压后 pgsql/ 约 250-350MB
+
+const MIRRORS = [
+  { name: 'npmmirror-postgres', label: '淘宝 npmmirror (国内)',
+    url: (v) => `https://registry.npmmirror.com/-/binary/postgresql/v${v}/postgresql-${v}-1-windows-x64-binaries.zip` },
+  { name: 'tuna-postgres', label: '清华 TUNA',
+    url: (v) => `https://mirrors.tuna.tsinghua.edu.cn/postgresql/v${v}/postgresql-${v}-1-windows-x64-binaries.zip` },
+  { name: 'ustc-postgres', label: '中科大 USTC',
+    url: (v) => `https://mirrors.ustc.edu.cn/postgresql/v${v}/postgresql-${v}-1-windows-x64-binaries.zip` },
+  { name: 'enterprisedb', label: 'EnterpriseDB (官方)',
+    url: (v) => `https://get.enterprisedb.com/postgresql/postgresql-${v}-1-windows-x64-binaries.zip` },
+  { name: 'postgresql-official', label: 'postgresql.org (官方)',
+    url: (v) => `https://get.postgresql.org/postgresql/v${v}/postgresql-${v}-1-windows-x64-binaries.zip` }
+];
+
+let listeners = [];
+function emit(event, payload) {
+  for (const cb of listeners) {
+    try { cb({ event, payload }); } catch (e) { console.error('[pg-installer] listener error:', e); }
+  }
+}
+function onEvent(cb) { listeners.push(cb); return () => { listeners = listeners.filter(x => x !== cb); }; }
+
+function getPgDir() {
+  // 默认目录名 pgsql（PG 官方 zip 解压后的根目录名）
+  if (process.resourcesPath) return path.join(process.resourcesPath, 'pgsql');
+  return path.join(__dirname, '..', '..', 'resources', 'pgsql');
+}
+function getPgExePath() {
+  return path.join(getPgDir(), 'bin', 'postgres.exe');
+}
+function getPartialPath() { return path.join(getPgDir(), 'pg.zip.partial'); }
+function getZipPath() { return path.join(getPgDir(), 'pg.zip'); }
+function getBackupDir() { return getPgDir() + '.bak'; }
+
+function isInstalled() {
+  try {
+    const p = getPgExePath();
+    if (!fs.existsSync(p)) return false;
+    const stat = fs.statSync(p);
+    return stat.size > 1024 * 1024;   // 至少 1MB
+  } catch { return false; }
+}
+
+function getInstalledVersion() {
+  const store = require('./store');
+  const stored = store.get('pgInstalledVersion');
+  if (stored) return stored;
+  return isInstalled() ? DEFAULT_VERSION : null;
+}
+
+function getStatus() {
+  let dirSize = 0;
+  try {
+    if (isInstalled()) {
+      // 递归计算 pgsql/ 目录大小
+      function dirSizeOf(p) {
+        let total = 0;
+        const items = fs.readdirSync(p, { withFileTypes: true });
+        for (const it of items) {
+          const full = path.join(p, it.name);
+          if (it.isDirectory()) total += dirSizeOf(full);
+          else total += fs.statSync(full).size;
+        }
+        return total;
+      }
+      dirSize = dirSizeOf(getPgDir());
+    }
+  } catch (e) { /* 忽略 */ }
+  return {
+    installed: isInstalled(),
+    pgDir: getPgDir(),
+    pgExePath: getPgExePath(),
+    installedSize: isInstalled() ? fs.statSync(getPgExePath()).size : 0,
+    pgDirSize: dirSize,
+    installedVersion: getInstalledVersion(),
+    defaultVersion: DEFAULT_VERSION,
+    knownVersions: KNOWN_VERSIONS,
+    zipSize: fs.existsSync(getZipPath()) ? fs.statSync(getZipPath()).size : 0,
+    partialSize: fs.existsSync(getPartialPath()) ? fs.statSync(getPartialPath()).size : 0,
+    mirrors: MIRRORS.map(m => ({ name: m.name, label: m.label }))
+  };
+}
+
+async function download({ version = DEFAULT_VERSION, onProgress = null, mirrorIndex = 0 } = {}) {
+  fs.mkdirSync(getPgDir(), { recursive: true });
+  const partialPath = getPartialPath();
+  const zipPath = getZipPath();
+
+  if (isInstalled() && mirrorIndex === 0) {
+    return { ok: true, path: getPgExePath(), skipped: true };
+  }
+
+  if (fs.existsSync(partialPath)) {
+    try { fs.unlinkSync(partialPath); } catch {}
+  }
+
+  for (let i = mirrorIndex; i < MIRRORS.length; i++) {
+    const m = MIRRORS[i];
+    const url = m.url(version);
+    emit('mirror-trying', { name: m.name, label: m.label, index: i, total: MIRRORS.length, version });
+    try {
+      const internalProgress = (p) => { if (onProgress) onProgress(p); emit('progress', { ...p, mirror: m.name, version }); };
+      const result = await downloadOne(url, m, partialPath, internalProgress);
+      if (result.ok) {
+        const stat = fs.statSync(partialPath);
+        if (stat.size < MIN_ZIP_SIZE) {
+          emit('warn', { mirror: m.name, msg: `文件太小 (${(stat.size/1024/1024).toFixed(1)} MB)，疑似错误` });
+          try { fs.unlinkSync(partialPath); } catch {}
+          continue;
+        }
+        fs.renameSync(partialPath, zipPath);
+        emit('zip-done', { mirror: m.name, path: zipPath, size: stat.size, version });
+        // 解压（如果装了 adm-zip 或 unzip）
+        const unzipResult = await extractZip(zipPath);
+        if (!unzipResult.ok) {
+          return { ok: false, error: `下载完成但解压失败：${unzipResult.error}` };
+        }
+        const store = require('./store');
+        store.set('pgInstalledVersion', version);
+        emit('done', { mirror: m.name, version, path: getPgExePath() });
+        return { ok: true, path: getPgExePath(), mirror: m.name, version };
+      }
+    } catch (e) {
+      emit('mirror-failed', { name: m.name, label: m.label, error: e.message });
+    }
+  }
+  return { ok: false, error: '所有镜像源都失败' };
+}
+
+// 用 Node 内置 unzip via PowerShell 调用 Expand-Archive（Windows 平台）
+async function extractZip(zipPath) {
+  return new Promise((resolve) => {
+    const { spawn } = require('child_process');
+    const extractRoot = path.join(require('os').tmpdir(), 'wgs-pg-extract-' + Date.now());
+    const ps = spawn('powershell.exe', [
+      '-NoProfile', '-NonInteractive',
+      '-Command', `Expand-Archive -Path '${zipPath}' -DestinationPath '${extractRoot}' -Force`
+    ], { timeout: 60000 });
+    let err = '';
+    ps.stderr.on('data', d => { err += d.toString(); });
+    ps.on('exit', (code) => {
+      if (code !== 0) return resolve({ ok: false, error: err || `exit ${code}` });
+      // 找到解压出的 pgsql 目录
+      const found = findDir(extractRoot, 'pgsql');
+      if (!found) return resolve({ ok: false, error: '解压后找不到 pgsql 目录' });
+      // 移动到目标位置
+      try {
+        fs.ensureDirSync(path.dirname(getPgDir()));
+        try { fs.rmSync(getPgDir(), { recursive: true, force: true }); } catch {}
+        fs.renameSync(found, getPgDir());
+        // 清理临时
+        try { fs.rmSync(extractRoot, { recursive: true, force: true }); } catch {}
+        try { fs.unlinkSync(zipPath); } catch {}
+        resolve({ ok: true });
+      } catch (e) {
+        resolve({ ok: false, error: e.message });
+      }
+    });
+    ps.on('error', (e) => resolve({ ok: false, error: e.message }));
+  });
+}
+
+function findDir(start, name) {
+  if (!fs.existsSync(start)) return null;
+  const items = fs.readdirSync(start);
+  for (const it of items) {
+    const p = path.join(start, it);
+    if (fs.statSync(p).isDirectory()) {
+      if (it === name) return p;
+      const found = findDir(p, name);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+function downloadOne(url, mirror, destPath, onProgress) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(url);
+    const req = https.get(u, {
+      timeout: 30000,           // PG zip 更大，超时放宽到 30s
+      headers: { 'User-Agent': 'WinGitServer-Installer/1.2' }
+    }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        res.resume();
+        return resolve(downloadOne(new URL(res.headers.location, url).toString(), mirror, destPath, onProgress));
+      }
+      if (res.statusCode !== 200) {
+        res.resume();
+        return reject(new Error(`HTTP ${res.statusCode}`));
+      }
+      const total = parseInt(res.headers['content-length'] || '0', 10);
+      const file = fs.createWriteStream(destPath);
+      let downloaded = 0;
+      let lastReport = 0;
+      res.on('data', (chunk) => {
+        downloaded += chunk.length;
+        const now = Date.now();
+        if (onProgress && (now - lastReport > 100 || downloaded === total)) {
+          lastReport = now;
+          onProgress({ downloaded, total, percent: total > 0 ? Math.floor(downloaded * 100 / total) : 0, mirror: mirror.name });
+        }
+      });
+      res.pipe(file);
+      file.on('finish', () => file.close(() => resolve({ ok: true })));
+      file.on('error', (e) => { try { fs.unlinkSync(destPath); } catch {} reject(e); });
+    });
+    req.on('timeout', () => { req.destroy(new Error('连接超时（30s）')); });
+    req.on('error', reject);
+  });
+}
+
+async function useLocalZip(srcPath) {
+  if (!fs.existsSync(srcPath)) return { ok: false, error: '文件不存在' };
+  const stat = fs.statSync(srcPath);
+  if (stat.size < MIN_ZIP_SIZE) return { ok: false, error: `文件过小 (${(stat.size/1024/1024).toFixed(1)} MB)` };
+  fs.mkdirSync(getPgDir(), { recursive: true });
+  fs.copyFileSync(srcPath, getZipPath());
+  const r = await extractZip(getZipPath());
+  if (!r.ok) return r;
+  return { ok: true, path: getPgExePath() };
+}
+
+// ============== PG 自启动 + 初始化数据目录 ==============
+// 自动 initdb + 启动 + 创建 gitea 用户 + 创建 gitea 数据库
+// 让"装完即用"：用户点启动 Gitea 时如果 PG 没起来，调用 ensureRunning() 自动拉起
+function getDataDir() {
+  // 优先用 store.pgBinPath 同级 data；否则放 userData/wingit-pgdata
+  const store = require('./store');
+  const custom = store.get('pgBinPath');
+  if (custom) return path.join(path.dirname(custom), 'data');
+  // 放 %APPDATA%\WinGitServer\pgdata
+  const appData = process.env.APPDATA || process.env.USERPROFILE || os.tmpdir();
+  return path.join(appData, 'WinGitServer', 'pgdata');
+}
+
+function getBinDir() { return path.join(getPgDir(), 'bin'); }
+function getInitDb() { return path.join(getBinDir(), 'initdb.exe'); }
+function getPgCtl() { return path.join(getBinDir(), 'pg_ctl.exe'); }
+function getPsql() { return path.join(getBinDir(), 'psql.exe'); }
+function getCreateUser() { return path.join(getBinDir(), 'createuser.exe'); }
+function getCreatedb() { return path.join(getBinDir(), 'createdb.exe'); }
+
+function dataDirExists() {
+  const d = getDataDir();
+  return fs.existsSync(path.join(d, 'PG_VERSION'));
+}
+
+function runExe(exe, args, opts = {}) {
+  return new Promise((resolve) => {
+    const { spawn } = require('child_process');
+    const ps = spawn(exe, args, { windowsHide: true, ...opts });
+    let out = '', err = '';
+    ps.stdout.on('data', d => { out += d.toString(); });
+    ps.stderr.on('data', d => { err += d.toString(); });
+    ps.on('exit', code => resolve({ code, out, err }));
+    ps.on('error', e => resolve({ code: -1, out, err: e.message }));
+  });
+}
+
+async function isPortOpen(host, port, timeoutMs = 800) {
+  const net = require('net');
+  return new Promise((resolve) => {
+    const socket = new net.Socket();
+    let done = false;
+    const finish = (ok) => { if (!done) { done = true; try { socket.destroy(); } catch {} resolve(ok); } };
+    socket.setTimeout(timeoutMs);
+    socket.once('connect', () => finish(true));
+    socket.once('timeout', () => finish(false));
+    socket.once('error', () => finish(false));
+    socket.connect(port, host);
+  });
+}
+
+/**
+ * 完整自启动流程：
+ *   1) 若 data 目录不存在 → initdb（设置 postgres 超级用户密码为 store.pgPassword）
+ *   2) pg_ctl start（后台）
+ *   3) 等端口可连接
+ *   4) 若 gitea 用户不存在 → createuser
+ *   5) 若 gitea 数据库不存在 → createdb -O gitea
+ * 完成后 store.pgInitialized = true，下次启动直接走快路径
+ */
+async function initDataAndStart() {
+  if (!isInstalled()) {
+    return { ok: false, error: '便携版 PG 未安装（resources/pgsql/bin/postgres.exe 缺失），请先在 PG 安装面板一键下载' };
+  }
+  const store = require('./store');
+  const host = store.get('pgHost') || '127.0.0.1';
+  const port = store.get('pgPort') || 5432;
+  const dbUser = store.get('pgUser') || 'gitea';
+  const dbPass = store.get('pgPassword') || '';
+  const dbName = store.get('pgDatabase') || 'gitea';
+  if (!dbPass) {
+    return { ok: false, error: 'pgPassword 为空，请先执行 bootstrap 生成凭据' };
+  }
+
+  // 超级用户口令：跟 gitea 业务账号不同，避免撞库
+  // 首次随机生成后持久化，之后每次启动复用（否则重启后 psql 认证会失败）
+  let superPass = store.get('pgSuperPassword');
+  if (!superPass) {
+    superPass = crypto.randomBytes(18).toString('base64url');
+    store.set('pgSuperPassword', superPass);
+  }
+
+  // 快速路径：data 已存在 + 端口已开 → 直接返回
+  if (dataDirExists() && await isPortOpen(host, port, 600)) {
+    return { ok: true, msg: 'PG 已在运行', port, host };
+  }
+
+  // 1) 首次：initdb
+  //    实测：--auth=md5 时必须同时给超级用户口令，否则
+  //    "must specify a password for the superuser to enable password authentication"
+  //    官方做法是 --pwfile（避免口令进命令行 / 进日志）
+  if (!dataDirExists()) {
+    const dataDir = getDataDir();
+    fs.ensureDirSync(dataDir);
+    emit('warn', { msg: '正在初始化 PG 数据目录（首次约 10-20s）...' });
+
+    const pwFile = path.join(os.tmpdir(), `wgs-pg-init-${Date.now()}.pw`);
+    fs.writeFileSync(pwFile, superPass, { encoding: 'utf8', mode: 0o600 });
+    let r;
+    try {
+      // --locale=C：Windows 中文 locale 下不指定会报
+      // "could not find suitable text search configuration for locale"
+      // --pwfile 必须指向 PGDATA 之外的路径，否则 initdb 认为目录非空
+      r = await runExe(getInitDb(),
+        ['-D', dataDir, '-U', 'postgres',
+          '--auth-local=trust', '--auth-host=md5',
+          '--pwfile', pwFile,
+          '--encoding=UTF8', '--locale=C'],
+        { env: { ...process.env, PGDATA: dataDir } });
+    } finally {
+      try { fs.unlinkSync(pwFile); } catch {}
+    }
+    if (r.code !== 0) {
+      return { ok: false, error: `initdb 失败 (exit ${r.code}): ${(r.err || r.out || '').trim()}` };
+    }
+  }
+
+  // 2) 启动 PG
+  if (!await isPortOpen(host, port, 500)) {
+    emit('warn', { msg: '正在启动 PG 服务...' });
+    const logFile = path.join(getDataDir(), 'pglog.log');
+    const r = await runExe(getPgCtl(),
+      ['-D', getDataDir(), '-l', logFile, '-o', `"-p ${port}"`, '-w', 'start'],
+      { env: { ...process.env, PGDATA: getDataDir() } });
+    if (r.code !== 0) {
+      let logTail = '';
+      try { logTail = fs.readFileSync(logFile, 'utf8').trim().split('\n').slice(-5).join('\n'); } catch {}
+      return { ok: false, error: `pg_ctl start 失败 (exit ${r.code}): ${(r.err || r.out || logTail).trim()}` };
+    }
+    for (let i = 0; i < 40; i++) {
+      if (await isPortOpen(host, port, 600)) break;
+      await new Promise(r => setTimeout(r, 500));
+    }
+    if (!await isPortOpen(host, port, 600)) {
+      let logTail = '';
+      try { logTail = fs.readFileSync(logFile, 'utf8').trim().split('\n').slice(-5).join('\n'); } catch {}
+      return { ok: false, error: `PG 启动后端口 ${host}:${port} 未就绪\n${logTail}` };
+    }
+  }
+
+  // 3) 以超级用户建角色 + 建库
+  //    host 连接走 pg_hba 的 md5，所以用 initdb 时设的 superPass 认证
+  const psqlEnv = { ...process.env, PGPASSWORD: superPass };
+  emit('warn', { msg: '创建 gitea 角色和数据库...' });
+
+  // 标识符不能带引号注入：只允许字母数字下划线
+  const identOk = /^[A-Za-z_][A-Za-z0-9_]*$/;
+  if (!identOk.test(dbUser) || !identOk.test(dbName)) {
+    return { ok: false, error: `pgUser / pgDatabase 只能含字母数字下划线（当前 ${dbUser} / ${dbName}）` };
+  }
+
+  const roleSql =
+    `DO $$ BEGIN
+       IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = '${dbUser}') THEN
+         CREATE ROLE ${dbUser} LOGIN PASSWORD '${dbPass}';
+       ELSE
+         ALTER ROLE ${dbUser} WITH LOGIN PASSWORD '${dbPass}';
+       END IF;
+     END $$;`;
+  const r1 = await runExe(getPsql(),
+    ['-h', host, '-p', String(port), '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-c', roleSql],
+    psqlEnv);
+  if (r1.code !== 0) {
+    return { ok: false, error: `创建角色 ${dbUser} 失败: ${(r1.err || r1.out).trim()}` };
+  }
+
+  // CREATE DATABASE 不能在事务/DO 块里跑，\gexec 又是 psql 元命令（-c 传进去不执行），
+  // 所以：先查 pg_catalog，不存在才调 createdb.exe
+  const r2 = await runExe(getPsql(),
+    ['-h', host, '-p', String(port), '-U', 'postgres', '-d', 'postgres', '-tAc',
+      `SELECT 1 FROM pg_database WHERE datname = '${dbName}';`],
+    psqlEnv);
+  if (r2.code !== 0) {
+    return { ok: false, error: `查询数据库 ${dbName} 失败: ${(r2.err || r2.out).trim()}` };
+  }
+  if (r2.out.trim() !== '1') {
+    const r3 = await runExe(getCreatedb(),
+      ['-h', host, '-p', String(port), '-U', 'postgres', '-O', dbUser, '-E', 'UTF8', dbName],
+      psqlEnv);
+    if (r3.code !== 0) {
+      return { ok: false, error: `创建数据库 ${dbName} 失败: ${(r3.err || r3.out).trim()}` };
+    }
+  }
+
+  store.set('pgInitialized', true);
+  emit('done', { mirror: 'local', version: DEFAULT_VERSION, path: getPgExePath() });
+  return { ok: true, msg: 'PG 已自启并初始化', port, host, user: dbUser, db: dbName };
+}
+
+function stopPgServer() {
+  return new Promise((resolve) => {
+    if (!dataDirExists()) return resolve({ ok: true, msg: 'PG data 不存在，跳过' });
+    const ps = spawn(getPgCtl(), ['-D', getDataDir(), '-m', 'fast', 'stop'], { windowsHide: true });
+    ps.on('exit', code => resolve({ ok: code === 0, code }));
+    ps.on('error', e => resolve({ ok: false, error: e.message }));
+  });
+}
+
+module.exports = {
+  DEFAULT_VERSION,
+  KNOWN_VERSIONS,
+  MIRRORS,
+  isInstalled,
+  download,
+  useLocalZip,
+  getStatus,
+  getPgDir,
+  getPgExePath,
+  getInstalledVersion,
+  initDataAndStart,
+  stopPgServer,
+  onEvent
+};

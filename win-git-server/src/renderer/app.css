@@ -1,0 +1,449 @@
+/* ============================================================
+   设计系统 — 依据 设计风格规范.md
+   深色：Linear 风（canvas #010102 + lavender #5e6ad2）
+   浅色：Meta 风（canvas #F1F4F7 + cobalt #0064E0）
+   ============================================================ */
+
+/* ---- WebFont：CDN，离线降级系统字体 ---- */
+@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+
+:root[data-theme="dark"] {
+  /* Linear 风深色 token */
+  --canvas: #010102;
+  --surface-1: #0f1011;
+  --surface-2: #141516;
+  --surface-3: #18191a;
+  --surface-4: #191a1b;
+  /* 与浅色主题同名的层级别名，保证 var(--surface-N) / var(--ink-*) 在两套主题都不断链 */
+  --surface-card: #0f1011;
+  --surface-soft: #18191a;
+  --charcoal: #d0d6e0;
+  --steel: #8a8f98;
+  --stone: #62666d;
+  --hairline: #23252a;
+  --hairline-soft: #1c1e21;
+  --hairline-strong: #34343a;
+  --ink: #f7f8f8;
+  --ink-muted: #d0d6e0;
+  --ink-subtle: #8a8f98;
+  --ink-tertiary: #62666d;
+  --primary: #5e6ad2;
+  --primary-hover: #828fff;
+  --primary-focus: #5e69d1;
+  --primary-soft: rgba(94, 106, 210, 0.16);
+  --success: #27a644;
+  --error: #eb5757;
+  --danger: #eb5757;
+  --warning: #d29922;
+  --warning-ink: #1f1f1f;
+  /* toast 底色：需能承载白字（≥4.5:1），与 pill 文字色分开 */
+  --success-solid: #1E7D38;
+  --error-solid: #C93A3A;
+  --warning-solid: #8A6100;
+  --toast-ink: #FFFFFF;
+  --success-soft: rgba(39, 166, 68, 0.16);
+  --error-soft: rgba(235, 87, 87, 0.16);
+  --warning-soft: rgba(210, 153, 34, 0.16);
+
+  /* 别名（保留旧组件引用） */
+  --bg: var(--canvas);
+  --bg-soft: var(--surface-1);
+  --bg-card: var(--surface-1);
+  --bg-hover: var(--surface-3);
+  --border: var(--hairline);
+  --border-light: var(--hairline-strong);
+  --text: var(--ink);
+  --text-soft: var(--ink-muted);
+  --text-mute: var(--ink-subtle);
+  --shadow: none;
+  --shadow-soft: none;
+
+  /* 圆角：深色走 8px 直角 */
+  --radius-btn: 8px;
+  --radius-card: 12px;
+  --radius-pill: 8px;
+
+  --font: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", "Consolas", monospace;
+}
+
+:root[data-theme="light"] {
+  /* Meta 风浅色 token */
+  --canvas: #F1F4F7;
+  --surface-card: #FFFFFF;
+  --surface-soft: #FAFBFC;
+  --hairline: #CED0D4;
+  --hairline-soft: #DEE3E9;
+  --hairline-strong: #B4BCC6;
+  --ink-deep: #0A1317;
+  --ink: #1C1E21;
+  --charcoal: #444950;
+  --steel: #5D6C7B;
+  --stone: #8595A4;
+  /* 与深色主题同名的层级别名，保证 var(--surface-N) / var(--ink-*) 在两套主题都不断链 */
+  --surface-1: #FFFFFF;
+  --surface-2: #FAFBFC;
+  --surface-3: #F1F4F7;
+  --surface-4: #E9EDF2;
+  --ink-muted: #444950;
+  --ink-subtle: #5D6C7B;
+  --ink-tertiary: #8595A4;
+  --primary: #0064E0;
+  --primary-deep: #0457CB;
+  --primary-hover: #1876F2;
+  --primary-focus: #0457CB;
+  --primary-soft: #E7F0FE;
+  /* #31A24C 在浅色画布(#F1F4F7)上只有 2.97:1，低于 3:1 下限；
+     调深到 #2A8F44 → 3.32:1，在白卡片上也有 3.66:1 */
+  --success: #1F7A3D;
+  --error: #C41E3A;
+  --danger: #C41E3A;
+  /* 浅色画布上 #d29922 只有 2.21:1，12px 小字远不够读；
+     改用深琥珀 #8A6100 → 4.70:1（AA 正文线） */
+  --warning: #8A6100;
+  --warning-ink: #FFFFFF;
+  /* 浅色下 success/error 也需压深，才能同时满足 pill 文字 + toast 底色两条线 */
+  --success-solid: #1F7A3D;
+  --error-solid: #C41E3A;
+  --warning-solid: #8A6100;
+  --toast-ink: #FFFFFF;
+  --success-soft: rgba(31, 122, 61, 0.12);
+  --error-soft: rgba(196, 30, 58, 0.10);
+  --warning-soft: rgba(138, 97, 0, 0.12);
+  /* 浅色主题的强描边（--border-light 别名指向它） */
+  --hairline-strong: #B4BCC6;
+
+  --bg: var(--canvas);
+  --bg-soft: var(--surface-card);
+  --bg-card: var(--surface-card);
+  --bg-hover: var(--surface-soft);
+  --border: var(--hairline);
+  --border-light: var(--hairline-strong);
+  --text: var(--ink);
+  --text-soft: var(--charcoal);
+  --text-mute: var(--steel);
+  --shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.04);
+
+  /* 浅色全部胶囊 */
+  --radius-btn: 100px;
+  --radius-card: 12px;
+  --radius-pill: 100px;
+
+  --font: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", "Consolas", monospace;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; }
+
+body {
+  font-family: var(--font);
+  background: var(--bg);
+  color: var(--text);
+  display: flex; flex-direction: column;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-feature-settings: "tnum" 1;
+}
+
+/* ============ 自绘标题栏（无边框 + drag） ============ */
+.titlebar {
+  height: 38px;
+  background: var(--bg-soft);
+  border-bottom: 1px solid var(--border);
+  display: flex; align-items: center;
+  -webkit-app-region: drag;
+  user-select: none;
+  flex-shrink: 0;
+}
+.titlebar .brand {
+  display: flex; align-items: center; gap: 10px;
+  padding: 0 14px;
+  font-size: 12px; font-weight: 500;
+  color: var(--text-soft);
+}
+.titlebar .brand-icon {
+  width: 22px; height: 22px;
+  display: flex; align-items: center; justify-content: center;
+}
+.titlebar .brand-icon svg, .titlebar .brand-icon img { width: 22px; height: 22px; }
+.titlebar .title { color: var(--text); font-weight: 600; letter-spacing: 0.2px; }
+.titlebar .spacer { flex: 1; }
+.titlebar .winbtns { display: flex; -webkit-app-region: no-drag; }
+.titlebar .winbtn {
+  width: 44px; height: 38px; border: none; background: transparent;
+  color: var(--text-soft); cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  transition: background 0.12s, color 0.12s;
+}
+.titlebar .winbtn:hover { background: var(--bg-hover); color: var(--text); }
+.titlebar .winbtn.close:hover { background: var(--error); color: white; }
+.titlebar .winbtn svg, .titlebar .winbtn .icon { width: 14px; height: 14px; }
+
+/* ============ 主布局 ============ */
+.app { display: flex; flex: 1; overflow: hidden; }
+
+/* ============ 侧边栏（240px 设计规范） ============ */
+.sidebar {
+  width: 240px;
+  background: var(--bg-soft);
+  border-right: 1px solid var(--border);
+  flex-shrink: 0;
+  display: flex; flex-direction: column;
+}
+.sidebar .nav { flex: 1; padding: 12px 8px; overflow-y: auto; }
+.nav-item {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 12px; margin: 1px 0;
+  border-radius: 6px; cursor: pointer;
+  color: var(--text-soft); font-size: 13px;
+  transition: background 0.12s, color 0.12s;
+  -webkit-app-region: no-drag;
+}
+.nav-item:hover { background: var(--bg-hover); color: var(--text); }
+.nav-item.active {
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 500;
+}
+.nav-item .icon {
+  width: 16px; height: 16px;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.status-bar {
+  padding: 14px 16px; border-top: 1px solid var(--border);
+  font-size: 12px;
+}
+.status-bar .row { display: flex; align-items: center; gap: 6px; color: var(--text-soft); }
+.dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.dot.on  { background: var(--success); box-shadow: 0 0 6px var(--success); }
+.dot.off { background: var(--error); }
+
+/* ============ 主区 ============ */
+.main { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+.header {
+  background: var(--bg-soft);
+  border-bottom: 1px solid var(--border);
+  padding: 16px 28px;
+  display: flex; justify-content: space-between; align-items: center;
+  flex-shrink: 0;
+}
+.header h1 { font-size: 16px; font-weight: 600; letter-spacing: -0.1px; }
+.header-actions { display: flex; gap: 8px; align-items: center; }
+.content { flex: 1; padding: 24px 28px; overflow-y: auto; }
+
+/* ============ 卡片 ============ */
+.card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  padding: 22px 24px;
+  margin-bottom: 16px;
+  box-shadow: var(--shadow-soft);
+}
+.card h2 {
+  font-size: 14px; font-weight: 600; margin-bottom: 16px;
+  color: var(--text);
+  display: flex; align-items: center; gap: 8px;
+  letter-spacing: 0.1px;
+}
+.card h2 .hint { font-weight: 400; font-size: 12px; color: var(--text-mute); }
+
+/* ============ 统计卡 ============ */
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
+.stat-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  padding: 18px 20px;
+  transition: border-color 0.12s, transform 0.12s, box-shadow 0.12s;
+}
+.stat-card:hover {
+  border-color: var(--border-light);
+  transform: translateY(-1px);
+  box-shadow: var(--shadow);
+}
+.stat-card .num { font-size: 26px; font-weight: 700; color: var(--primary); letter-spacing: -0.5px; font-family: var(--font); }
+.stat-card .label { font-size: 12px; color: var(--text-soft); margin-top: 4px; font-weight: 500; }
+
+/* ============ 表单 ============ */
+.form-row { display: flex; align-items: center; margin-bottom: 12px; gap: 12px; }
+.form-row label {
+  width: 130px; font-size: 13px; color: var(--text-soft);
+  flex-shrink: 0;
+  font-weight: 500;
+}
+.form-row input,
+.form-row select,
+.form-row textarea {
+  flex: 1; padding: 8px 12px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 13px;
+  font-family: inherit;
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+.form-row input:focus,
+.form-row select:focus,
+.form-row textarea:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+.form-row input::placeholder { color: var(--text-mute); }
+.form-row input[type="checkbox"] { width: auto; flex: 0; }
+
+/* ============ 按钮 ============ */
+.btn {
+  padding: 8px 16px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-btn);
+  cursor: pointer;
+  font-size: 13px;
+  font-family: inherit;
+  font-weight: 500;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+  user-select: none;
+  display: inline-flex; align-items: center; gap: 6px;
+  line-height: 1.2;
+}
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-primary {
+  background: var(--primary); color: white; border-color: var(--primary);
+  font-weight: 600;
+}
+.btn-primary:hover:not(:disabled) {
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
+}
+.btn-default {
+  background: var(--bg-card); color: var(--text); border-color: var(--border);
+}
+.btn-default:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--border-light);
+}
+.btn-danger {
+  background: var(--error); color: white; border-color: var(--error);
+}
+.btn-danger:hover:not(:disabled) {
+  background: var(--error);
+  filter: brightness(0.9);
+}
+.btn-ghost {
+  background: transparent;
+  color: var(--text-soft);
+  border-color: transparent;
+}
+.btn-ghost:hover { background: var(--bg-hover); color: var(--text); }
+.btn-sm { padding: 5px 12px; font-size: 12px; }
+.btn-icon { padding: 6px; }
+.btn .icon { width: 14px; height: 14px; }
+
+/* ============ 表格 ============ */
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+th {
+  background: var(--bg-hover);
+  font-weight: 600; color: var(--text-soft);
+  font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px;
+}
+tr:hover td { background: var(--bg-hover); }
+code, .mono {
+  font-family: var(--font-mono);
+  background: var(--bg-hover);
+  padding: 1px 6px; border-radius: 3px; font-size: 12px;
+  color: var(--primary);
+}
+
+/* ============ 页面切换 ============ */
+.page { display: none; }
+.page.active { display: block; animation: fadeIn 0.2s; }
+@keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+/* ============ 提示 ============ */
+.empty { text-align: center; padding: 40px; color: var(--text-mute); }
+.toast-container {
+  position: fixed; top: 50px; right: 20px; z-index: 9999;
+  display: flex; flex-direction: column; gap: 8px; max-width: 400px;
+}
+.toast {
+  padding: 10px 16px; border-radius: 8px;
+  color: white; font-size: 13px;
+  box-shadow: var(--shadow);
+  animation: slideIn 0.2s, fadeOut 0.3s 2.7s forwards;
+  display: flex; align-items: center; gap: 8px;
+}
+.toast.ok { background: var(--success-solid); color: var(--toast-ink); }
+.toast.err { background: var(--error-solid); color: var(--toast-ink); }
+.toast.warn { background: var(--warning-solid); color: var(--toast-ink); }
+.toast .close { cursor: pointer; opacity: 0.7; padding: 0 4px; }
+.toast .close:hover { opacity: 1; }
+.toast .icon { width: 14px; height: 14px; }
+@keyframes slideIn { from { transform: translateX(100%); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes fadeOut { to { opacity: 0; transform: translateX(50px); } }
+
+/* ============ 进度条 / 状态条 ============ */
+.progress {
+  height: 6px; background: var(--border); border-radius: 3px; overflow: hidden;
+}
+.progress-bar {
+  height: 100%; background: var(--primary);
+  transition: width 0.3s;
+}
+
+/* ============ 特殊元素 ============ */
+.log-view {
+  background: #010409; color: #c9d1d9;
+  padding: 12px 14px; border-radius: 8px;
+  font-family: var(--font-mono);
+  font-size: 12px; line-height: 1.5;
+  height: 460px; overflow-y: auto;
+  white-space: pre-wrap; word-break: break-all;
+  border: 1px solid var(--border);
+}
+.log-view .err { color: #ff7b72; }
+.log-view .ts  { color: #6e7681; margin-right: 6px; }
+
+/* 滚动条 */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: 5px; }
+::-webkit-scrollbar-thumb:hover { background: var(--border-light); }
+
+/* ============ 状态 Pill ============ */
+.pill {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 11px; font-weight: 500;
+  background: var(--bg-hover);
+  color: var(--text-soft);
+}
+.pill.ok { background: var(--success-soft); color: var(--success); }
+.pill.err { background: var(--error-soft); color: var(--error); }
+.pill.warn { background: var(--warning-soft); color: var(--warning); }
+
+/* 按钮带 SVG 图标 */
+.btn svg, .btn .icon { flex-shrink: 0; }
+
+/* Gitea 配置 fieldset 美化 */
+fieldset {
+  border-top: 1px dashed var(--border);
+  padding-top: 12px;
+  margin-top: 12px;
+}
+fieldset legend {
+  font-weight: 600;
+  color: var(--text);
+  padding: 0 6px;
+  font-size: 12px;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+}

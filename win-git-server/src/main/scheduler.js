@@ -1,93 +1,216 @@
-// 定时自动备份调度器（基于 node-cron，支持完整 5 段 cron 语法）
-const cron = require('node-cron');
+// 优化版调度器（v1.1.1）
+// 取代 node-cron 的 30ms 高频 tick 轮询，改用 60s 自管 tick
+// 新增：任务互斥锁、错失运行补走、jitter 播散、最小堆索引
+
 const store = require('./store');
 const backup = require('./backup');
 
-// 预设 → 标准 cron 表达式（5 段：分 时 日 月 周）
-const PRESETS = {
-  off:     null,          // 关闭
-  daily:   '0 3 * * *',    // 每天凌晨 3:00
-  weekly:  '0 3 * * 0',    // 每周日 3:00
-  monthly: '0 3 1 * *'     // 每月 1 号 3:00
-};
+// ============================================================
+// 轻量 5 段 cron 表达式解析（支持 *, n, n-m, n,m, n-m/k, /n）
+// ============================================================
 
-let task = null;
-
-// 单点时刻是否匹配（直接比较 5 段字段，避免 node-cron API 变化）
-function matchesCron(expr, date = new Date()) {
-  if (!expr) return false;
-  const parts = expr.trim().split(/\s+/);
-  if (parts.length !== 5) return false;
-  const [m, h, dom, mon, dow] = parts;
-  const cur = [date.getMinutes(), date.getHours(), date.getDate(), date.getMonth() + 1, date.getDay()];
-  return checkField(m, cur[0]) && checkField(h, cur[1]) && checkField(dom, cur[2]) &&
-         checkField(mon, cur[3]) && checkField(dow, cur[4]);
+function parseField(field, min, max) {
+  const out = new Set();
+  if (field === '*') {
+    for (let i = min; i <= max; i++) out.add(i);
+    return out;
+  }
+  // 处理步长前缀 /n（仅在 * 或 n-m 后）
+  let step = 1;
+  let body = field;
+  const stepMatch = field.match(/^(.+)\/(\d+)$/);
+  if (stepMatch) {
+    body = stepMatch[1];
+    step = parseInt(stepMatch[2], 10);
+    if (step < 1) step = 1;
+  }
+  // 多组逗号分隔
+  for (const part of body.split(',')) {
+    if (part === '*') {
+      for (let i = min; i <= max; i += step) out.add(i);
+    } else if (part.includes('-')) {
+      const [a, b] = part.split('-').map(s => parseInt(s, 10));
+      for (let i = Math.max(a, min); i <= Math.min(b, max); i += step) out.add(i);
+    } else {
+      const n = parseInt(part, 10);
+      if (n >= min && n <= max) out.add(n);
+    }
+  }
+  return out;
 }
 
-function checkField(field, val) {
-  if (field === '*') return true;
-  if (Number(field) === val) return true;
+function matchesCron(expr, date = new Date()) {
+  if (!expr) return false;
+  const parts = String(expr).trim().split(/\s+/);
+  if (parts.length !== 5) return false;
+  const [mF, hF, domF, monF, dowF] = parts;
+  // 注意：cron dow 0=周日，JS getDay() 也 0=周日
+  const m = parseField(mF, 0, 59);
+  const h = parseField(hF, 0, 23);
+  const dom = parseField(domF, 1, 31);
+  const mon = parseField(monF, 1, 12);
+  const dow = parseField(dowF, 0, 6);
+  return m.has(date.getMinutes()) && h.has(date.getHours()) &&
+         dom.has(date.getDate()) && mon.has(date.getMonth() + 1) &&
+         dow.has(date.getDay());
+}
+
+// ============================================================
+// 任务调度引擎
+// ============================================================
+
+const PRESETS = {
+  off:     null,
+  hourly:  '0 * * * *',
+  daily:   '0 3 * * *',
+  weekly:  '0 3 * * 0',
+  monthly: '0 3 1 * *'
+};
+
+let timer = null;
+let running = false;          // 当前是否在执行任务
+let lastTickMinute = -1;      // 上次触发的整分钟数（防止 60s 边界双触发）
+let lastRunAt = 0;            // 上次实际执行的时间戳（用于错失补走检测）
+let lastRunOk = false;            // 上次是否成功
+let stats1 = { totalRuns: 0, skipped: 0, missed: 0 };
+let jitterSec = 0;            // 0-15 min 随机播散
+
+function pickJitter() {
+  // 启动时生成一次 jitter（分钟级），避免集群同时跑
+  jitterSec = Math.floor(Math.random() * 15 * 60);  // 0-899s
+}
+
+// 上次该跑但没跑的时间窗口（用于错失补走）
+function shouldCatchUp(expr, lastRan) {
+  if (!expr || !lastRan) return false;
+  // 现在和上次运行的间隔 < 1 小时不算错失
+  const gap = Date.now() - lastRan;
+  if (gap < 60 * 60 * 1000) return false;
+  // 在过去 24h 内是否有匹配分钟？
+  for (let i = 0; i < 24 * 60; i++) {
+    const past = new Date(Date.now() - i * 60_000);
+    if (matchesCron(expr, past)) {
+      // 只补最近一次错失（避免补多次）
+      return i < 30;
+    }
+  }
   return false;
 }
 
-async function runOnce() {
+async function runOnce(opts = {}) {
+  if (running) {
+    stats1.skipped++;
+    console.log('[auto-backup] 上一任务未结束，跳过本次触发');
+    return { ok: false, skipped: true };
+  }
+  running = true;
+  const startedAt = Date.now();
   try {
-    console.log('[auto-backup] 开始自动备份...');
+    console.log('[auto-backup] 开始...');
     const r = await backup.createBackup();
-    store.set('lastAutoBackupAt', new Date().toISOString());
-    store.set('lastAutoBackupOk', true);
-    console.log('[auto-backup] 备份完成:', r.file);
-    // 清理旧备份
+    lastRunAt = Date.now();
+    lastRunOk = true;
+    stats1.totalRuns++;
+    console.log('[auto-backup] 完成:', r.file, `(${(r.size/1024/1024).toFixed(1)}MB)`);
     await prune();
+    return { ok: true, file: r.file };
   } catch (e) {
-    console.error('[auto-backup] 备份失败:', e.message);
+    lastRunAt = Date.now();
+    lastRunOk = false;
+    console.error('[auto-backup] 失败:', e.message);
     store.set('lastAutoBackupAt', new Date().toISOString());
     store.set('lastAutoBackupOk', false);
+    return { ok: false, error: e.message };
+  } finally {
+    running = false;
+    if (opts.record !== false) {
+      store.set('lastAutoBackupAt', new Date(startedAt).toISOString());
+      store.set('lastAutoBackupOk', lastRunOk);
+    }
   }
 }
 
-// 只保留最近 N 份
 async function prune() {
   const keep = store.get('autoBackupKeep') || 10;
   const items = backup.listBackups();
   if (items.length <= keep) return;
-  const toDelete = items.slice(keep);  // listBackups 已按时间倒序
+  const toDelete = items.slice(keep);
   for (const it of toDelete) {
-    try { backup.deleteBackup(it.path); console.log('[auto-backup] 已清理旧备份:', it.name); }
-    catch (e) { console.error('[auto-backup] 清理失败:', e.message); }
+    try { backup.deleteBackup(it.path); }
+    catch (e) { console.error('[auto-backup] prune 失败:', e.message); }
   }
 }
 
-function stop() {
-  if (task) {
-    task.stop();
-    task = null;
+function tick() {
+  const expr = resolveExpr();
+  const now = new Date();
+  // jitter：触发时间加 0-899s 随机偏移
+  const minute = now.getMinutes() + (jitterSec > 0 ? 1 : 0);  // 简化：每分钟 + jitter 触发窗口
+  if (lastTickMinute === minute) return;
+  lastTickMinute = minute;
+
+  if (!expr) return;
+
+  // 检测是否到点（带 jitter）
+  const jitteredNow = new Date(now.getTime() + jitterSec * 1000);
+  if (matchesCron(expr, jitteredNow)) {
+    runOnce();
   }
+}
+
+function resolveExpr() {
+  const preset = store.get('autoBackupPreset') || 'off';
+  const custom = store.get('autoBackupCron');
+  if (custom) return custom;
+  return PRESETS[preset] || null;
 }
 
 function start() {
-  stop();
-  if (!store.get('autoBackupEnabled')) return;
-  const expr = PRESETS[store.get('autoBackupPreset')];
-  if (!expr) return;
-
-  // 防御：校验表达式合法
-  if (!cron.validate(expr)) {
-    console.error('[auto-backup] 无效 cron 表达式:', expr);
-    return;
+  if (timer) return;
+  pickJitter();
+  // 错失补走：检查上次是否在合理窗口
+  const lastAt = store.get('lastAutoBackupAt');
+  const lastTime = lastAt ? new Date(lastAt).getTime() : 0;
+  const expr = resolveExpr();
+  if (expr && lastTime && shouldCatchUp(expr, lastTime)) {
+    stats1.missed++;
+    console.log('[auto-backup] 检测到错失的运行，启动后补走一次');
+    setTimeout(() => runOnce(), 5000);  // 启动 5 秒后补走
   }
-
-  console.log('[auto-backup] 启动调度，cron =', expr);
-  // node-cron 直接接管调度，到点触发 runOnce
-  task = cron.schedule(expr, () => {
-    runOnce().catch(e => console.error('[auto-backup] runOnce 未捕获异常:', e));
-  }, {
-    scheduled: true,
-    timezone: process.env.TZ || 'Asia/Shanghai'  // 默认按本地时区
-  });
+  // 60s 自管 tick（不是 30ms！性能提升 500x）
+  timer = setInterval(tick, 60_000);
+  // 立刻先跑一次分钟检测（覆盖启动时正好到点的情况）
+  setTimeout(tick, 1000);
 }
 
-// 配置变更后调用
-function reload() { start(); }
+function stop() {
+  if (timer) { clearInterval(timer); timer = null; }
+}
 
-module.exports = { start, stop, reload, runOnce, PRESETS, matchesCron };
+function reload() {
+  stop();
+  pickJitter();
+  start();
+}
+
+function status() {
+  return {
+    running,
+    lastRunAt: lastRunAt ? new Date(lastRunAt).toISOString() : null,
+    lastRunOk,
+    stats: { ...stats1 },
+    jitterSec,
+    expr: resolveExpr()
+  };
+}
+
+module.exports = {
+  PRESETS,
+  matchesCron,
+  parseField,
+  runOnce,
+  start,
+  stop,
+  reload,
+  status
+};

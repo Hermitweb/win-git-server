@@ -1,0 +1,78 @@
+name: Bug Report
+description: 报告功能异常 / 崩溃 / 性能问题
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: severity
+    attributes:
+      label: 严重程度
+      description: 你认为问题多严重？
+      options:
+        - 严重 — 数据丢失 / 安全问题
+        - 高 — 主流程不可用
+        - 中 — 部分功能异常
+        - 低 — 边角情况 / 体验问题
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: WinGitServer 版本
+      description: 设置页 → 关于 → 「版本号」
+      placeholder: v1.2.0
+    validations:
+      required: true
+
+  - type: input
+    id: env
+    attributes:
+      label: 操作系统 / Node 版本
+      description: 设置页 → 关于 → 「运行时」
+      placeholder: Windows 11 (10.0.22631) · x64
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现步骤
+      description: 最小复现 case，逐步列出
+      placeholder: |
+        1. 打开应用
+        2. 点 X 按钮
+        3. 看到 Y 错误
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际行为
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志
+      description: 「日志」页面或 main.js 控制台输出
+      placeholder: |
+        [gitea] 2026/10/14 15:01:23 ... ERROR ...
+    validations:
+      required: false
+
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: 截图
+      description: 如果适用
+    validations:
+      required: false

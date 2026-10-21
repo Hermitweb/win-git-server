@@ -1,9 +1,8 @@
-# 关闭空 issue，强制选模板
 blank_issues_enabled: false
 contact_links:
-  - name: 💬 社区讨论
-    url: https://github.com/Hermitweb/win-git-server/discussions
-    about: 提问、分享使用经验、讨论功能
-  - name: 🔒 安全问题
-    url: mailto:security@example.com
-    about: 私下报告安全问题（不要开公开 issue）
+  - name: 文档中心
+    url: https://github.com/Hermitweb/win-git-server#readme
+    about: 阅读 README / CHANGELOG / 设计规范
+  - name: 安全问题
+    url: https://github.com/Hermitweb/win-git-server/security/advisories/new
+    about: 请勿在公开 issue 报告安全漏洞
