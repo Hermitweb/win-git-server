@@ -90,6 +90,7 @@ function gotoPage(p) {
   document.querySelectorAll('.page').forEach(e => e.classList.toggle('active', e.id === 'page-' + p));
   const navEl = document.querySelector(`.nav-item[data-page="${p}"]`);
   if (navEl) $('pageTitle').textContent = navEl.textContent.trim();
+  if (p === 'dashboard') loadDashboard();
   if (p === 'repos') loadRepos();
   if (p === 'users') loadUsers();
   if (p === 'mirror') loadGithub();
@@ -198,6 +199,7 @@ window.api.onBootstrapEvent?.(({ event, payload }) => {
     toast('开箱即用完成，Gitea 已就绪', true);
     refreshStatus();
     refreshLanCard();
+    loadDashboard();
     loadBootstrapCard();
   }
 });
@@ -213,9 +215,6 @@ async function refreshLanCard() {
   const connSsh = $('connSsh');
   if (connSsh) connSsh.textContent = `ssh://git@${info.domain}:${config.sshPort || 2222}/<user>/<repo>.git`;
 
-  const lanUrl = $('lanUrl');
-  if (lanUrl) lanUrl.textContent = info.lanUrl;
-
   const hint = $('lanHint');
   const fwRow = $('lanFwRow');
   const btn = $('btnFixFirewall');
@@ -227,7 +226,7 @@ async function refreshLanCard() {
     if (btn) btn.style.display = 'none';
   } else {
     hint.innerHTML = '<span class="pill warn">待放行</span>';
-    fwRow.innerHTML = 'Windows 防火墙默认拦截入站，<b>同网段的其他电脑可能连不上</b>。点右侧按钮放行（需要管理员权限）。';
+    fwRow.innerHTML = 'Windows 防火墙默认拦截入站，<b>同网段的其他电脑可能连不上</b>。点下方按钮放行（需要管理员权限）。';
     if (btn) btn.style.display = '';
   }
 }
@@ -253,12 +252,24 @@ async function openGitea() {
   if (!r?.ok) toast('打开失败', false);
 }
 
-async function copyCloneUrl() {
-  const info = await window.api.networkInfo();
-  if (!info?.ok) return toast('获取地址失败', false);
+/** 复制任意节点文本（连接地址等） */
+async function copyText(elId) {
+  const el = $(elId);
+  const text = el ? el.textContent.trim() : '';
+  if (!text || text === '-') return toast('地址还没就绪，请先启动服务', false);
   try {
-    await navigator.clipboard.writeText(info.lanUrl);
-    toast('克隆地址已复制：' + info.lanUrl, true);
+    await navigator.clipboard.writeText(text);
+    toast('已复制：' + text, true);
+  } catch {
+    toast('复制失败，请手动选中', false);
+  }
+}
+
+/** 复制仓库克隆地址（仪表盘最近仓库用） */
+async function copyRepoClone(url) {
+  try {
+    await navigator.clipboard.writeText(url);
+    toast('克隆地址已复制：' + url, true);
   } catch {
     toast('复制失败，请手动选中', false);
   }
@@ -272,6 +283,7 @@ $('btnStart').onclick = safeCall(async () => {
     const r = await window.api.start();
     if (r.ok) {
       toast(r.firstTime ? '首启初始化完成，已拉起 Gitea' : 'Gitea 启动成功', true);
+      loadDashboard();
     } else {
       toast('启动失败：' + (r.error || '未知错误'), false);
     }
@@ -313,32 +325,98 @@ async function loadConfig() {
   $('cfgDomain').value = config.domain || '';
   $('cfgAdminUser').value = config.adminUser || 'gitadmin';
   $('connHttp').textContent = `http://${config.domain || '127.0.0.1'}:${config.giteaPort || 3000}`;
-  $('statPort').textContent = config.giteaPort || 3000;
-  // 仓库存储路径：只显示路径最后一段（"repositories"）等于没信息，
-  // 改成「盘符 + 末级目录」，完整路径放 title 里
-  const repoInfo = fmtRepoRoot(config.repoRoot);
-  $('statRepoRoot').textContent = repoInfo.short;
-  $('statRepoRoot').title = repoInfo.full;
+  renderBackupStat();
 }
 
 /**
- * 仓库存储路径的紧凑展示
- * @param {string} p 完整路径
- * @returns {{short:string, full:string}}
+ * 「最近备份」指标卡：来自自动备份配置。
  */
-function fmtRepoRoot(p) {
-  const s = String(p || '').trim();
-  if (!s) return { short: '-', full: '' };
-  // 网络共享：\\server\share\...
-  if (s.startsWith('\\\\')) {
-    const seg = s.split('\\').filter(Boolean);
-    return { short: `\\\\${seg[0] || ''}\\…`, full: s };
+function renderBackupStat() {
+  const el = $('statBackup');
+  if (!el) return;
+  if (!config.autoBackupEnabled) {
+    el.textContent = '未开启';
+    el.title = '在「备份恢复」页开启自动备份';
+    return;
   }
-  const seg = s.split(/[\\/]/).filter(Boolean);
-  const leaf = seg.pop() || '';
-  const first = seg[0] || '';
-  const drive = /^[A-Za-z]:$/.test(first) ? first + '\\' : '';
-  return { short: drive ? `${drive}…\\${leaf}` : (leaf || s), full: s };
+  if (!config.lastAutoBackupAt) {
+    el.textContent = '等待首次备份';
+    el.title = '自动备份已开启，尚未到计划时间';
+    return;
+  }
+  const d = new Date(config.lastAutoBackupAt);
+  const ok = config.lastAutoBackupOk !== false;
+  el.textContent = fmtDate(d);
+  el.title = `${ok ? '成功' : '失败'} · ${d.toLocaleString()}（计划：${config.autoBackupPreset === 'daily' ? '每天' : config.autoBackupPreset === 'weekly' ? '每周' : config.autoBackupPreset}）`;
+  if (!ok) el.innerHTML = '<span class="pill err">失败</span>';
+}
+
+function fmtDate(d) {
+  if (!d || isNaN(d)) return '-';
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+// ============== 仪表盘 ==============
+async function loadDashboard() {
+  await Promise.all([loadDashboardStats(), loadRecentRepos()]);
+}
+
+/**
+ * 指标卡：仓库数 / 用户数 / 最近推送。
+ * 服务未启动时 Gitea API 调用会失败——保持「-」占位，不报错刷屏。
+ */
+async function loadDashboardStats() {
+  const reposR = await window.api.call('GET', '/api/v1/repos/search?limit=50');
+  const repos = reposR?.ok ? (reposR.data?.data || []) : [];
+  const statRepos = $('statRepos');
+  if (statRepos) statRepos.textContent = reposR?.ok ? repos.length : '-';
+
+  const statLastPush = $('statLastPush');
+  if (statLastPush) {
+    const last = repos
+      .filter(x => x.updated_at)
+      .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))[0];
+    if (last) {
+      statLastPush.textContent = `${last.name} · ${fmtDate(new Date(last.updated_at))}`;
+      statLastPush.title = `${last.full_name} · ${new Date(last.updated_at).toLocaleString()}`;
+    } else {
+      statLastPush.textContent = reposR?.ok ? '暂无推送' : '-';
+      statLastPush.title = '';
+    }
+  }
+
+  const usersR = await window.api.call('GET', '/api/v1/admin/users');
+  const statUsers = $('statUsers');
+  if (statUsers) statUsers.textContent = usersR?.ok ? (usersR.data?.data?.length ?? '-') : '-';
+
+  renderBackupStat();
+}
+
+/** 最近更新的 5 个仓库 + 一键复制克隆地址 */
+async function loadRecentRepos() {
+  const tbody = $('recentRepoTable');
+  if (!tbody) return;
+  const r = await window.api.call('GET', '/api/v1/repos/search?limit=50');
+  if (!r?.ok) {
+    tbody.innerHTML = '<tr><td colspan="4" class="empty">服务未启动，启动后显示仓库</td></tr>';
+    return;
+  }
+  const repos = (r.data?.data || [])
+    .slice()
+    .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))
+    .slice(0, 5);
+  if (!repos.length) {
+    tbody.innerHTML = '<tr><td colspan="4" class="empty">还没有仓库 — 在下方「快速操作」里创建第一个</td></tr>';
+    return;
+  }
+  tbody.innerHTML = repos.map(x => `
+    <tr>
+      <td><strong>${escapeHtml(x.full_name)}</strong></td>
+      <td>${x.private ? '<span class="pill warn">私有</span>' : '<span class="pill ok">公开</span>'}</td>
+      <td>${x.updated_at ? fmtDate(new Date(x.updated_at)) : '—'}</td>
+      <td><button class="btn btn-default btn-sm" onclick="copyRepoClone('${ghEsc(x.clone_url || '')}')"><span class="icon i-copy"></span> 复制克隆</button></td>
+    </tr>`).join('');
 }
 
 async function saveStorage() {
@@ -1357,6 +1435,7 @@ async function loadSystemInfo() {
     await loadSystemInfo();
     await updInit();
     await refreshLanCard();
+    await loadDashboard();
     if (!config.installed) {
       // 首次运行：主进程会自动跑完开箱即用流程，这里只展示进度卡片
       const card = $('firstRunCard');

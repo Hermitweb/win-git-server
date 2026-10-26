@@ -413,8 +413,8 @@ test('AUDIT: 两套主题都定义了 --danger（错误/危险态语义色）', 
   }
 });
 
-test('AUDIT: 8+ 页面（指标卡）有数据 hook（statRepos / statUsers / statPort / statRepoRoot）', () => {
-  for (const id of ['statRepos', 'statUsers', 'statPort', 'statRepoRoot']) {
+test('AUDIT: 8+ 页面（指标卡）有数据 hook（statRepos / statUsers / statLastPush / statBackup）', () => {
+  for (const id of ['statRepos', 'statUsers', 'statLastPush', 'statBackup']) {
     assert.ok(index.includes(`id="${id}"`), `缺少 ${id} 统计节点`);
   }
 });
