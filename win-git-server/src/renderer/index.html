@@ -139,30 +139,37 @@
     <!-- 仓库管理 -->
     <div class="page" id="page-repos">
       <div class="card">
-        <h2>新建仓库</h2>
+        <h2><span class="icon i-repo"></span> 新建仓库</h2>
         <div class="form-row"><label>仓库名</label><input id="newRepoName" placeholder="例如：my-project" /></div>
+        <div class="form-row"><label>描述（可选）</label><input id="newRepoDesc" placeholder="一句话说明这个仓库的用途" /></div>
+        <div class="gh-checks">
+          <label><input type="checkbox" id="newRepoPrivate" checked /> 私有仓库（只有授权用户可见）</label>
+        </div>
         <button class="btn btn-primary" onclick="createRepo()">创建</button>
       </div>
       <div class="card">
-        <h2>仓库列表</h2>
-        <table><thead><tr><th>名称</th><th>私有</th><th>克隆地址</th><th>操作</th></tr></thead>
-          <tbody id="repoTable"><tr><td colspan="4" class="empty">加载中...</td></tr></tbody></table>
+        <h2>仓库列表 <span class="hint"><button class="btn btn-ghost btn-sm" onclick="loadRepos()"><span class="icon i-restart"></span> 刷新</button></span></h2>
+        <div class="gh-toolbar">
+          <input id="repoFilter" placeholder="按名称筛选…" oninput="renderRepoTable()" style="max-width:260px" />
+        </div>
+        <table><thead><tr><th>名称</th><th>可见性</th><th>克隆地址</th><th>最近更新</th><th>操作</th></tr></thead>
+          <tbody id="repoTable"><tr><td colspan="5" class="empty">加载中...</td></tr></tbody></table>
       </div>
     </div>
 
     <!-- 用户管理 -->
     <div class="page" id="page-users">
       <div class="card">
-        <h2>新建用户</h2>
-        <div class="form-row"><label>用户名</label><input id="newUser" /></div>
-        <div class="form-row"><label>密码</label><input id="newPwd" type="password" /></div>
-        <div class="form-row"><label>邮箱</label><input id="newEmail" /></div>
+        <h2><span class="icon i-users"></span> 新建用户</h2>
+        <div class="form-row"><label>用户名</label><input id="newUser" placeholder="例如：zhangsan（字母开头，可含数字）" /></div>
+        <div class="form-row"><label>密码</label><input id="newPwd" type="password" placeholder="至少 8 位，需同时包含字母和数字" /></div>
+        <div class="form-row"><label>邮箱</label><input id="newEmail" placeholder="用于 Gitea 通知，例如 zhangsan@company.local" /></div>
         <button class="btn btn-primary" onclick="createUser()">创建</button>
       </div>
       <div class="card">
-        <h2>用户列表</h2>
-        <table><thead><tr><th>用户名</th><th>邮箱</th><th>管理员</th><th>操作</th></tr></thead>
-          <tbody id="userTable"><tr><td colspan="4" class="empty">加载中...</td></tr></tbody></table>
+        <h2>用户列表 <span class="hint"><button class="btn btn-ghost btn-sm" onclick="loadUsers()"><span class="icon i-restart"></span> 刷新</button></span></h2>
+        <table><thead><tr><th>用户名</th><th>邮箱</th><th>角色</th><th>创建时间</th><th>操作</th></tr></thead>
+          <tbody id="userTable"><tr><td colspan="5" class="empty">加载中...</td></tr></tbody></table>
       </div>
     </div>
 
@@ -242,9 +249,11 @@
     <!-- 存储设置 -->
     <div class="page" id="page-storage">
       <div class="card">
-        <h2>NAS 路径配置</h2>
-        <div class="form-row"><label>仓库根目录</label><input id="cfgRepoRoot" /></div>
-        <div class="form-row"><label>LFS 路径</label><input id="cfgLfs" /></div>
+        <h2><span class="icon i-storage"></span> 仓库存储路径</h2>
+        <p class="gh-hint" style="margin:0 0 12px">默认存本机 AppData；要把仓库放到 NAS / 移动硬盘，改成本机盘符路径或 <code>\\NAS\共享名\…</code> 网络路径即可。保存并重启服务后生效。</p>
+        <div class="form-row"><label>仓库根目录</label><input id="cfgRepoRoot" oninput="checkNas()" /></div>
+        <div id="nasWarn"></div>
+        <div class="form-row" style="margin-top:12px"><label>LFS 路径</label><input id="cfgLfs" /></div>
         <div class="form-row"><label>附件路径</label><input id="cfgAttach" /></div>
         <div class="form-row"><label>头像路径</label><input id="cfgAvatar" /></div>
         <button class="btn btn-primary" onclick="saveStorage()">保存</button>
@@ -254,7 +263,7 @@
     <!-- Gitea 配置项 -->
     <div class="page" id="page-giteaCfg">
       <div class="card">
-        <h2>Gitea 应用配置</h2>
+        <h2><span class="icon i-gear"></span> Gitea 应用配置</h2>
         <p style="font-size:13px;color:var(--text-soft);margin-bottom:12px">
           编辑 Gitea <code>app.ini</code> 的可配置项（白名单制）。保存后会自动重启 Gitea 使配置生效，未列出的手动键不会被覆盖。
         </p>
@@ -278,7 +287,7 @@
     <!-- AI 集成 -->
     <div class="page" id="page-ai">
       <div class="card">
-        <h2>内置 MCP 服务状态</h2>
+        <h2><span class="icon i-ai"></span> 内置 MCP 服务状态</h2>
         <table>
           <thead><tr><th>MCP 服务</th><th>状态</th><th>能力</th></tr></thead>
           <tbody>
@@ -315,7 +324,7 @@
     <!-- 备份恢复 -->
     <div class="page" id="page-backup">
       <div class="card">
-        <h2>说明</h2>
+        <h2><span class="icon i-backup"></span> 说明</h2>
         <p style="font-size:13px;color:var(--text-soft);line-height:1.8">
           备份内容：PostgreSQL 数据库（用户/仓库/Issue/PR/镜像）+ Gitea 配置文件。
           <b>不包含</b>仓库代码文件本身（它们在 NAS 上）。<br/>
@@ -323,12 +332,12 @@
         </p>
       </div>
       <div class="card">
-        <h2>立即备份</h2>
+        <h2><span class="icon i-download"></span> 立即备份</h2>
         <p style="font-size:13px;color:var(--text-mute);margin-bottom:12px">备份过程会短暂占用数据库，建议在低峰期执行。</p>
         <button class="btn btn-primary" id="btnDoBackup" onclick="doBackup()">开始备份</button>
       </div>
       <div class="card">
-        <h2>备份历史</h2>
+        <h2><span class="icon i-logs"></span> 备份历史 <span class="hint"><button class="btn btn-ghost btn-sm" onclick="loadBackups()"><span class="icon i-restart"></span> 刷新</button></span></h2>
         <table>
           <thead><tr><th>文件名</th><th>大小</th><th>时间</th><th>操作</th></tr></thead>
           <tbody id="backupTable"><tr><td colspan="4" class="empty">加载中...</td></tr></tbody></table>
@@ -373,11 +382,11 @@
     <!-- 日志 -->
     <div class="page" id="page-logs">
       <div class="card">
-        <h2>Gitea 进程日志 <span class="hint">（最近 2000 行，自动刷新）</span></h2>
+        <h2><span class="icon i-logs"></span> Gitea 进程日志 <span class="hint">（最近 2000 行，自动刷新）</span></h2>
         <div style="display:flex;gap:8px;margin-bottom:12px">
-          <button class="btn btn-default btn-sm" onclick="refreshLogs()"><span class="icon i-mirror"></span> 刷新</button>
+          <button class="btn btn-default btn-sm" onclick="refreshLogs()"><span class="icon i-restart"></span> 刷新</button>
           <button class="btn btn-default btn-sm" onclick="autoRefreshToggle()"><span id="autoRefreshLabel">开启自动刷新</span></button>
-          <button class="btn btn-ghost btn-sm" onclick="clearLogs()"><span class="icon i-trash"></span>️ 清空缓冲</button>
+          <button class="btn btn-ghost btn-sm" onclick="clearLogs()"><span class="icon i-trash"></span> 清空缓冲</button>
         </div>
         <div style="display:flex;gap:16px;font-size:12px;color:var(--text-soft);margin-bottom:6px">
           <span>stdout: <b id="logStdoutCount">-</b> 行</span>

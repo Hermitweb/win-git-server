@@ -26,7 +26,14 @@ const SHOTS = [
   { name: 'credentials-dark', theme: 'dark', page: 'settings', scrollTo: '#bootstrapCard' },
   { name: 'repos-dark', theme: 'dark', page: 'repos' },
   { name: 'github-dark', theme: 'dark', page: 'mirror' },
-  { name: 'github-light', theme: 'light', page: 'mirror' }
+  { name: 'github-light', theme: 'light', page: 'mirror' },
+  { name: 'users-dark', theme: 'dark', page: 'users' },
+  { name: 'storage-dark', theme: 'dark', page: 'storage' },
+  { name: 'giteaCfg-dark', theme: 'dark', page: 'giteaCfg' },
+  { name: 'ai-dark', theme: 'dark', page: 'ai' },
+  { name: 'backup-dark', theme: 'dark', page: 'backup' },
+  { name: 'logs-dark', theme: 'dark', page: 'logs' },
+  { name: 'settings2-dark', theme: 'dark', page: 'settings' }
 ];
 
 // stdout 可能被管道提前关闭（`| Select-Object -First N` 会立刻断流）。

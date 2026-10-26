@@ -13,7 +13,7 @@ const api = {
   start: async () => ({ ok: true, port: 3000 }),
   stop: async () => ({ ok: true }),
   status: async () => ({ running: true }),
-  getLogs: async () => ({ ok: true, stdout: '', stderr: '' }),
+  getLogs: async () => ({ ok: true, stdout: [], stderr: [] }),
   clearLogs: async () => ({ ok: true }),
 
   // ===== 首次运行引导 =====
@@ -93,6 +93,8 @@ const api = {
     pgHost: '127.0.0.1', pgPort: 5432, pgUser: 'gitea', pgPassword: 'p4ssw0rd', pgDatabase: 'gitea',
     repoRoot: 'C:\\Users\\Admin\\AppData\\Roaming\\WinGitServer\\data\\repositories',
     lfsPath: 'C:\\Users\\Admin\\AppData\\Roaming\\WinGitServer\\data\\lfs',
+    attachmentPath: 'C:\\Users\\Admin\\AppData\\Roaming\\WinGitServer\\data\\attachments',
+    avatarPath: 'C:\\Users\\Admin\\AppData\\Roaming\\WinGitServer\\data\\avatars',
     autoBackupEnabled: true, autoBackupPreset: 'weekly', autoBackupKeep: 10,
     lastAutoBackupAt: new Date(Date.now() - 86400000 * 2).toISOString(), lastAutoBackupOk: true
   }),

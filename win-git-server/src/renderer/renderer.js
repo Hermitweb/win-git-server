@@ -92,6 +92,7 @@ function gotoPage(p) {
   if (navEl) $('pageTitle').textContent = navEl.textContent.trim();
   if (p === 'dashboard') loadDashboard();
   if (p === 'repos') loadRepos();
+  if (p === 'storage') checkNas();
   if (p === 'users') loadUsers();
   if (p === 'mirror') loadGithub();
   if (p === 'ai') loadAiPage();
@@ -429,6 +430,22 @@ async function saveStorage() {
   toast('存储路径已保存（重启服务后生效）');
 }
 
+/**
+ * 仓库根目录 NAS / 网络路径兼容性检测：
+ * UNC 路径、映射盘符等场景主进程有一份适配清单，这里把告警呈现出来。
+ */
+async function checkNas() {
+  const el = $('nasWarn');
+  if (!el) return;
+  const p = $('cfgRepoRoot').value.trim();
+  if (!p) { el.innerHTML = ''; return; }
+  const r = await window.api.nasCompatibility(p);
+  const warns = (r && Array.isArray(r.warnings)) ? r.warnings : [];
+  el.innerHTML = warns.length
+    ? warns.map(w => `<div class="gh-hint gh-hint-warn" style="margin:0 0 10px 142px">${escapeHtml(w)}</div>`).join('')
+    : '';
+}
+
 async function saveSettings() {
   const adminPwd = $('cfgAdminPwd').value;
   if (adminPwd) {
@@ -452,40 +469,61 @@ async function saveSettings() {
 }
 
 // ============== 仓库 ==============
+let repoCache = [];
+
 async function loadRepos() {
   const r = await window.api.call('GET', '/api/v1/repos/search?limit=50');
+  repoCache = r?.ok ? (r.data?.data || []) : [];
+  renderRepoTable();
+  const statRepos = $('statRepos');
+  if (statRepos) statRepos.textContent = r?.ok ? repoCache.length : '-';
+}
+
+function renderRepoTable() {
   const tbody = $('repoTable');
-  if (!r || !r.ok || !r.data?.data?.length) {
-    tbody.innerHTML = '<tr><td colspan="4" class="empty">暂无仓库（或服务未启动）</td></tr>';
+  if (!tbody) return;
+  const q = ($('repoFilter')?.value || '').trim().toLowerCase();
+  const list = q ? repoCache.filter(x => (x.full_name || '').toLowerCase().includes(q)) : repoCache;
+  if (!list.length) {
+    tbody.innerHTML = `<tr><td colspan="5" class="empty">${q ? '没有匹配的仓库' : '暂无仓库（或服务未启动）'}</td></tr>`;
     return;
   }
-  tbody.innerHTML = r.data.data.map(x => `
+  tbody.innerHTML = list.map(x => `
     <tr>
-      <td>${escapeHtml(x.full_name)}</td><td>${x.private ? '私有' : '公开'}</td>
+      <td><strong>${escapeHtml(x.full_name)}</strong>${x.description ? `<div class="gh-desc">${escapeHtml(x.description)}</div>` : ''}</td>
+      <td>${x.private ? '<span class="pill warn">私有</span>' : '<span class="pill ok">公开</span>'}</td>
       <td><code>${escapeHtml(x.clone_url)}</code></td>
-      <td><button class="btn btn-danger btn-sm" onclick="delRepo('${x.full_name}')">删除</button></td>
+      <td>${x.updated_at ? fmtDate(new Date(x.updated_at)) : '—'}</td>
+      <td><div class="gh-actions">
+        <button class="btn btn-default btn-sm" onclick="copyRepoClone('${ghEsc(x.clone_url || '')}')"><span class="icon i-copy"></span> 复制</button>
+        <button class="btn btn-danger btn-sm" onclick="delRepo('${ghEsc(x.full_name)}')">删除</button>
+      </div></td>
     </tr>`).join('');
-  $('statRepos').textContent = r.data.data.length;
 }
 
 async function createRepo() {
   const name = $('newRepoName').value.trim();
   if (!name) return toast('请输入仓库名', false);
-  const r = await window.api.call('POST', '/api/v1/user/repos', { name, private: true });
+  const r = await window.api.call('POST', '/api/v1/user/repos', {
+    name,
+    private: $('newRepoPrivate').checked,
+    description: $('newRepoDesc').value.trim()
+  });
   if (r.ok) {
     toast('仓库已创建', true);
     $('newRepoName').value = '';
+    $('newRepoDesc').value = '';
     await loadRepos();
   } else {
-    toast('失败：' + (r.error || ''), false);
+    toast('失败：' + ((r.data && r.data.message) || r.error || ''), false);
   }
 }
 
 async function delRepo(full) {
-  if (!confirm(`确认删除 ${full}？`)) return;
+  if (!confirm(`确认删除仓库 ${full}？\n\n仓库内的代码、Issue、PR 将一并永久删除，此操作不可恢复！`)) return;
   const r = await window.api.call('DELETE', `/api/v1/repos/${full}`);
   if (r.ok) { toast('已删除', true); await loadRepos(); }
-  else toast('删除失败：' + (r.error || ''), false);
+  else toast('删除失败：' + ((r.data && r.data.message) || r.error || ''), false);
 }
 
 // ============== 用户 ==============
@@ -493,12 +531,17 @@ async function loadUsers() {
   const r = await window.api.call('GET', '/api/v1/admin/users');
   const tbody = $('userTable');
   if (!r || !r.ok || !r.data?.length) {
-    tbody.innerHTML = '<tr><td colspan="4" class="empty">暂无用户（或服务未启动）</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="5" class="empty">暂无用户（或服务未启动）</td></tr>';
     return;
   }
   tbody.innerHTML = r.data.map(x => `
-    <tr><td>${escapeHtml(x.login)}</td><td>${escapeHtml(x.email)}</td><td>${x.is_admin ? '是' : '否'}</td>
-    <td><button class="btn btn-danger btn-sm" onclick="delUser('${x.login}')">删除</button></td></tr>`).join('');
+    <tr>
+      <td><strong>${escapeHtml(x.login)}</strong></td>
+      <td>${escapeHtml(x.email)}</td>
+      <td>${x.is_admin ? '<span class="pill ok">管理员</span>' : '<span class="pill">成员</span>'}</td>
+      <td>${x.created ? fmtDate(new Date(x.created)) : '—'}</td>
+      <td><button class="btn btn-danger btn-sm" onclick="delUser('${ghEsc(x.login)}')">删除</button></td>
+    </tr>`).join('');
   $('statUsers').textContent = r.data.length;
 }
 
@@ -746,9 +789,9 @@ async function loadAiPage() {
   $('cfgTavily').value = config.tavilyKey || '';
   const st = await window.api.mcpStatus();
   if (st) {
-    $('stGiteaMcp').textContent   = st.giteaMcpExists   ? '<span class="icon i-check"></span> 就绪' : '<span class="icon i-close"></span> 未构建（npm run build:mcp）';
+    $('stGiteaMcp').innerHTML   = st.giteaMcpExists   ? '<span class="icon i-check"></span> 就绪' : '<span class="icon i-close"></span> 未构建（npm run build:mcp）';
     $('stGiteaMcp').style.color   = st.giteaMcpExists   ? 'var(--success)' : 'var(--danger)';
-    $('stToolboxMcp').textContent = st.toolboxMcpExists ? '<span class="icon i-check"></span> 就绪' : '<span class="icon i-close"></span> 未构建（npm run build:mcp）';
+    $('stToolboxMcp').innerHTML = st.toolboxMcpExists ? '<span class="icon i-check"></span> 就绪' : '<span class="icon i-close"></span> 未构建（npm run build:mcp）';
     $('stToolboxMcp').style.color = st.toolboxMcpExists ? 'var(--success)' : 'var(--danger)';
   }
   const cfg = await window.api.mcpConfig();
@@ -875,17 +918,23 @@ async function refreshLogs() {
   const r = await window.api.getLogs();
   if (!r) return;
   if (!r.ok) { $('logView').textContent = '加载失败：' + (r.error || ''); return; }
+  const out = Array.isArray(r.stdout) ? r.stdout : [];
+  const err = Array.isArray(r.stderr) ? r.stderr : [];
   const lines = [];
-  r.stdout.forEach(l => lines.push({ kind: 'out', text: l }));
-  r.stderr.forEach(l => lines.push({ kind: 'err', text: l }));
+  out.forEach(l => lines.push({ kind: 'out', text: l }));
+  err.forEach(l => lines.push({ kind: 'err', text: l }));
   const view = $('logView');
-  view.innerHTML = lines.map(l =>
-    l.kind === 'err'
-      ? `<span class="err">[err]</span> ${escapeHtml(l.text)}\n`
-      : `<span>[out]</span> ${escapeHtml(l.text)}\n`
-  ).join('');
-  $('logStdoutCount').textContent = r.stdout.length;
-  $('logStderrCount').textContent = r.stderr.length;
+  if (!lines.length) {
+    view.innerHTML = '<span class="placeholder">暂无日志 —— 启动服务后，Gitea 的运行输出会实时出现在这里</span>';
+  } else {
+    view.innerHTML = lines.map(l =>
+      l.kind === 'err'
+        ? `<span class="err">[err]</span> ${escapeHtml(l.text)}\n`
+        : `<span>[out]</span> ${escapeHtml(l.text)}\n`
+    ).join('');
+  }
+  $('logStdoutCount').textContent = out.length;
+  $('logStderrCount').textContent = err.length;
   view.scrollTop = view.scrollHeight;
 }
 function autoRefreshToggle() {

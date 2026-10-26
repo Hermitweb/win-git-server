@@ -422,6 +422,7 @@ code, .mono {
   white-space: pre-wrap; word-break: break-all;
   border: 1px solid var(--border);
 }
+.log-view .placeholder { color: var(--text-mute); font-family: var(--font); }
 .log-view .err { color: #ff7b72; }
 .log-view .ts  { color: #6e7681; margin-right: 6px; }
 
