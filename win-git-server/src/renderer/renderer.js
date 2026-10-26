@@ -92,6 +92,7 @@ function gotoPage(p) {
   if (navEl) $('pageTitle').textContent = navEl.textContent.trim();
   if (p === 'repos') loadRepos();
   if (p === 'users') loadUsers();
+  if (p === 'mirror') loadGithub();
   if (p === 'ai') loadAiPage();
   if (p === 'backup') loadBackups();
   if (p === 'logs') loadLogs();
@@ -450,26 +451,216 @@ async function delUser(name) {
   else toast('删除失败：' + (r.error || ''), false);
 }
 
-// ============== 镜像 ==============
+// ============== GitHub 账号 & 仓库管理 ==============
+let ghRepos = [];
+let ghPage = 1;
+let ghHasMore = false;
+
+// onclick 属性里的字符串参数转义
+function ghEsc(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+async function loadGithub() {
+  $('ghExpiredHint').style.display = 'none';
+  const st = await window.api.githubStatus();
+  if (!st || !st.ok) {
+    $('ghLoggedOut').style.display = '';
+    $('ghLoggedIn').style.display = 'none';
+    $('ghRepoCard').style.display = 'none';
+    return toast('GitHub 状态获取失败：' + ((st && st.error) || ''), false);
+  }
+  if (st.loggedIn) {
+    renderGhAccount(st.user, st.unverified);
+    $('ghLoggedOut').style.display = 'none';
+    $('ghLoggedIn').style.display = '';
+    $('ghRepoCard').style.display = '';
+    await ghLoadRepos(1);
+  } else {
+    if (st.expired) $('ghExpiredHint').style.display = '';
+    $('ghLoggedOut').style.display = '';
+    $('ghLoggedIn').style.display = 'none';
+    $('ghRepoCard').style.display = 'none';
+  }
+}
+
+function renderGhAccount(user, unverified) {
+  $('ghAvatar').src = (user && user.avatarData) || '';
+  $('ghName').textContent = user ? (user.name || user.login) : '';
+  $('ghLoginName').textContent = user ? '@' + user.login : '';
+  $('ghUnverified').style.display = unverified ? '' : 'none';
+  const scopes = (user && user.scopes) || [];
+  const el = $('ghScopes');
+  if (!scopes.length) {
+    el.innerHTML = '<span class="pill warn" title="fine-grained Token 不回报权限范围；若私有仓库不可见，请改用 classic Token">权限未知</span>';
+  } else {
+    el.innerHTML = scopes.map(s => `<span class="pill">${ghEsc(s)}</span>`).join('') +
+      (scopes.some(s => s === 'repo' || s.startsWith('repo:')) ? '' : '<span class="pill warn" title="缺少 repo 权限，无法读写私有仓库">缺 repo</span>');
+  }
+}
+
+async function ghLogin() {
+  const token = $('ghToken').value.trim();
+  if (!token) return toast('请先粘贴 Token', false);
+  toast('正在验证 Token…');
+  const r = await window.api.githubLogin(token);
+  if (r.ok) {
+    $('ghToken').value = '';
+    toast(`已登录 GitHub：@${r.user.login}`, true);
+    await loadGithub();
+  } else {
+    toast('登录失败：' + r.error, false);
+  }
+}
+
+async function ghLogout() {
+  if (!confirm('退出 GitHub 账号？本地保存的 Token 将被清除。')) return;
+  await window.api.githubLogout();
+  toast('已退出 GitHub 账号', true);
+  await loadGithub();
+}
+
+async function ghRefresh() { await loadGithub(); }
+
+function ghNewTokenPage() {
+  window.api.githubOpen('https://github.com/settings/tokens/new?description=WinGitServer&scopes=repo,delete_repo');
+}
+
+async function ghLoadRepos(page) {
+  const tbody = $('ghRepoTable');
+  if (page === 1) tbody.innerHTML = '<tr><td colspan="6" class="empty">加载中...</td></tr>';
+  const r = await window.api.githubRepos({ page, perPage: 30 });
+  if (!r || !r.ok) {
+    tbody.innerHTML = `<tr><td colspan="6" class="empty">${ghEsc((r && r.error) || '加载失败')}</td></tr>`;
+    $('ghMoreWrap').style.display = 'none';
+    return;
+  }
+  ghRepos = page === 1 ? r.repos : ghRepos.concat(r.repos);
+  ghPage = page;
+  ghHasMore = !!r.hasMore;
+  renderGhRepos();
+}
+
+function renderGhRepos() {
+  const q = ($('ghFilter').value || '').trim().toLowerCase();
+  const list = q ? ghRepos.filter(x => x.fullName.toLowerCase().includes(q)) : ghRepos;
+  const tbody = $('ghRepoTable');
+  $('ghMoreWrap').style.display = ghHasMore && !q ? '' : 'none';
+  if (!list.length) {
+    tbody.innerHTML = `<tr><td colspan="6" class="empty">${q ? '没有匹配的仓库' : '账号下还没有仓库'}</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = list.map(x => `
+    <tr>
+      <td><strong>${ghEsc(x.fullName)}</strong>${x.description ? `<div class="gh-desc">${ghEsc(x.description)}</div>` : ''}</td>
+      <td>${x.private ? '<span class="pill warn">私有</span>' : '<span class="pill ok">公开</span>'}</td>
+      <td>${ghEsc(x.language || '—')}</td>
+      <td>${x.stars}</td>
+      <td>${x.pushedAt ? ghEsc(x.pushedAt.slice(0, 10)) : '—'}</td>
+      <td><div class="gh-actions">
+        <button class="btn btn-default btn-sm" title="备份到内网（私有仓库也支持）" onclick="ghPull('${ghEsc(x.fullName)}')">拉取</button>
+        <button class="btn btn-default btn-sm" title="内网同名仓库 → GitHub（目标不存在会自动创建）" onclick="ghPush('${ghEsc(x.fullName)}')">推送</button>
+        <button class="btn btn-default btn-sm" title="在浏览器打开" onclick="ghOpenRepo('${ghEsc(x.htmlUrl)}')"><span class="icon i-external"></span></button>
+        <button class="btn btn-danger btn-sm" onclick="ghDelete('${ghEsc(x.fullName)}')">删除</button>
+      </div></td>
+    </tr>`).join('');
+}
+
+async function ghPull(fullName) {
+  const info = ghRepos.find(x => x.fullName === fullName);
+  toast('正在创建拉取镜像…');
+  const r = await window.api.githubMirrorPull({
+    cloneUrl: info ? info.cloneUrl : `https://github.com/${fullName}.git`,
+    name: fullName.split('/')[1],
+    isPrivate: info ? info.private : true
+  });
+  if (r.ok) toast(`拉取镜像已创建：内网 ${r.repo}（每 10 分钟自动同步）`, true);
+  else toast('失败：' + r.error, false);
+}
+
+async function ghPush(fullName) {
+  toast('正在配置推送镜像…');
+  const r = await window.api.githubMirrorPush({ fullName });
+  if (r.ok) toast(`推送镜像已就绪：内网 ${r.local} → ${r.remote}（提交后自动同步）`, true);
+  else toast('失败：' + r.error, false);
+}
+
+function ghOpenRepo(url) {
+  window.api.githubOpen(url).then(r => { if (r && !r.ok) toast(r.error, false); });
+}
+
+async function ghDelete(fullName) {
+  if (!confirm(`确认删除 GitHub 上的 ${fullName}？\n\n仓库将被永久删除，此操作不可恢复！`)) return;
+  if (!confirm(`再次确认：真的要永久删除 ${fullName} 吗？`)) return;
+  const r = await window.api.githubDeleteRepo(fullName);
+  if (r.ok) { toast(`已删除 ${fullName}`, true); await ghLoadRepos(1); }
+  else toast('删除失败：' + r.error, false);
+}
+
+function ghToggleCreate() {
+  const f = $('ghCreateForm');
+  f.style.display = f.style.display === 'none' ? '' : 'none';
+}
+
+async function ghCreateRepo() {
+  const name = $('ghNewName').value.trim();
+  if (!name) return toast('请填写仓库名', false);
+  const r = await window.api.githubCreateRepo({
+    name,
+    isPrivate: $('ghNewPrivate').checked,
+    description: $('ghNewDesc').value.trim(),
+    autoInit: $('ghNewAutoInit').checked
+  });
+  if (r.ok) {
+    toast(`GitHub 仓库 ${r.repo.fullName} 已创建`, true);
+    $('ghNewName').value = '';
+    $('ghNewDesc').value = '';
+    ghToggleCreate();
+    await ghLoadRepos(1);
+  } else {
+    toast('创建失败：' + r.error, false);
+  }
+}
+
+// ============== 手动镜像（任意地址） ==============
 async function pullMirror() {
+  const src = $('mirrorSrc').value.trim();
+  if (!src) return toast('请填写源仓库地址', false);
+  const m = src.match(/^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/);
+  if (m) {
+    // GitHub 源：走主进程通道，已登录时自动带 Token（私有仓库也能拉）
+    const r = await window.api.githubMirrorPull({
+      cloneUrl: src,
+      name: $('mirrorName').value.trim() || m[2],
+      isPrivate: true
+    });
+    if (r.ok) toast(`拉取镜像已添加：内网 ${r.repo}，10 分钟内首次同步`, true);
+    else toast('失败：' + r.error, false);
+    return;
+  }
   const r = await window.api.call('POST', '/api/v1/repos/migrate', {
-    clone_addr: $('mirrorSrc').value,
+    clone_addr: src,
     repo_name: $('mirrorName').value || undefined,
     mirror: true, private: true
   });
   if (r.ok) toast('拉取镜像已添加，10 分钟内自动同步', true);
-  else toast('失败：' + (r.error || ''), false);
+  else toast('失败：' + ((r.data && r.data.message) || r.error || ''), false);
 }
 
 async function pushMirror() {
-  const [owner, repo] = $('pushTarget').value.split('/');
+  const [owner, repo] = $('pushTarget').value.split('/').map(s => s.trim());
   if (!owner || !repo) return toast('请填 owner/repo 格式', false);
-  const r = await window.api.call('POST', `/api/v1/repos/${owner}/${repo}/mirrors`, {
-    remote_address: $('pushDest').value,
-    interval: '8h', push: true
+  const dest = $('pushDest').value.trim();
+  if (!dest) return toast('请填写目标地址', false);
+  // github.com 目标且已登录时，主进程会把凭据嵌进地址（私有仓库也能推）
+  const auth = await window.api.githubAuthUrl(dest);
+  const url = (auth && auth.ok) ? auth.url : dest;
+  const r = await window.api.call('POST', `/api/v1/repos/${owner}/${repo}/push_mirrors`, {
+    interval: '8h', remote_address: url, sync_on_commit: true, push_update: true
   });
-  if (r.ok) toast('推送镜像已添加', true);
-  else toast('失败：' + (r.error || ''), false);
+  if (r.ok) toast('推送镜像已添加，提交后自动同步', true);
+  else toast('失败：' + ((r.data && r.data.message) || r.error || ''), false);
 }
 
 // ============== AI 集成 ==============

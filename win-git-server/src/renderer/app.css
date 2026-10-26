@@ -447,3 +447,22 @@ fieldset legend {
   letter-spacing: 0.4px;
   text-transform: uppercase;
 }
+
+/* ============ GitHub 账号 & 仓库管理 ============ */
+.gh-account { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.gh-avatar { width: 40px; height: 40px; border-radius: 50%; background: var(--bg-hover); flex-shrink: 0; }
+.gh-account-info { display: flex; flex-direction: column; min-width: 0; }
+.gh-account-name { font-weight: 600; color: var(--text); font-size: 14px; }
+.gh-account-login { color: var(--text-soft); font-size: 12px; }
+.gh-scopes { display: flex; gap: 6px; flex-wrap: wrap; }
+.gh-scopes .pill { font-size: 11px; padding: 2px 10px; }
+.gh-toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
+.gh-checks { display: flex; gap: 18px; margin-bottom: 12px; font-size: 13px; color: var(--text-soft); }
+.gh-checks label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.gh-checks input { accent-color: var(--primary); }
+.gh-hint { font-size: 12px; color: var(--text-soft); margin: 10px 0 0; line-height: 1.6; }
+.gh-hint code { background: var(--bg-hover); padding: 1px 6px; border-radius: 4px; font-size: 11px; }
+.gh-hint-warn { color: var(--warning); background: var(--warning-soft); padding: 8px 12px; border-radius: 8px; margin-bottom: 10px; }
+.gh-sep { border: none; border-top: 1px dashed var(--border); margin: 16px 0; }
+.gh-desc { font-size: 12px; color: var(--text-soft); font-weight: 400; margin-top: 2px; }
+.gh-actions { display: flex; gap: 6px; flex-wrap: wrap; }

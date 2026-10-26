@@ -116,6 +116,18 @@ const api = {
   // ===== Gitea API 透传 =====
   call: (method, path, body) => invoke('api:call', { method, path, body }),
 
+  // ===== GitHub 账号（PAT 登录）+ 仓库管理 =====
+  githubLogin:      (token)    => invoke('github:login', token),
+  githubStatus:     ()         => invoke('github:status'),
+  githubLogout:     ()         => invoke('github:logout'),
+  githubRepos:      (opts)     => invoke('github:repos', opts),
+  githubCreateRepo: (p)        => invoke('github:repos:create', p),
+  githubDeleteRepo: (fullName) => invoke('github:repos:delete', fullName),
+  githubMirrorPull: (p)        => invoke('github:mirror:pull', p),
+  githubMirrorPush: (p)        => invoke('github:mirror:push', p),
+  githubAuthUrl:    (url)      => invoke('github:authUrl', url),
+  githubOpen:       (url)      => invoke('github:open', url),
+
   // ===== MCP 集成 =====
   mcpStatus:  () => invoke('mcp:status'),
   mcpConfig:  () => invoke('mcp:config'),

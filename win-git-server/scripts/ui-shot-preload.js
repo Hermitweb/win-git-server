@@ -125,6 +125,26 @@ const api = {
     return { ok: true, data: {} };
   },
 
+  // ===== GitHub 账号（走查桩：已登录 + 两个仓库） =====
+  githubStatus: async () => ({
+    ok: true, loggedIn: true,
+    user: { login: 'octocat', name: 'The Octocat', avatarData: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', publicRepos: 2, scopes: ['repo', 'delete_repo'] }
+  }),
+  githubLogout: async () => ({ ok: true }),
+  githubRepos: async () => ({
+    ok: true, page: 1, hasMore: false,
+    repos: [
+      { fullName: 'octocat/win-git-server', name: 'win-git-server', private: false, description: 'Windows 桌面端图形化 Git 仓库', language: 'JavaScript', stars: 12, pushedAt: '2026-10-26T12:00:00Z', htmlUrl: 'https://github.com/octocat/win-git-server', cloneUrl: 'https://github.com/octocat/win-git-server.git', permissions: { push: true, admin: true } },
+      { fullName: 'octocat/private-notes', name: 'private-notes', private: true, description: '', language: 'Go', stars: 0, pushedAt: '2026-10-20T08:00:00Z', htmlUrl: 'https://github.com/octocat/private-notes', cloneUrl: 'https://github.com/octocat/private-notes.git', permissions: { push: true, admin: false } }
+    ]
+  }),
+  githubCreateRepo: async () => ({ ok: true }),
+  githubDeleteRepo: async () => ({ ok: true }),
+  githubMirrorPull: async () => ({ ok: true }),
+  githubMirrorPush: async () => ({ ok: true }),
+  githubAuthUrl: async () => ({ ok: true, url: '' }),
+  githubOpen: async () => ({ ok: true }),
+
   // ===== MCP =====
   mcpStatus: async () => ({ ok: true, installed: false }),
   mcpConfig: async () => ({ ok: true, config: '{}' }),

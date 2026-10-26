@@ -13,6 +13,7 @@ const mcp = require('./mcp');
 const backup = require('./backup');
 const scheduler = require('./scheduler');
 const updater = require('./updater');
+const github = require('./github');
 const api = require('../shared/api');
 
 // ============== 应用身份（去 Electron 特征） ==============
@@ -73,7 +74,7 @@ const METHOD_WHITELIST = {
     /^\/api\/v1\/user\/repos$/,                     // 创建仓库
     /^\/api\/v1\/users\/[^/]+\/tokens$/,            // 创建 token
     /^\/api\/v1\/repos\/migrate$/,                  // 拉取镜像
-    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/mirrors$/     // push 镜像
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/push_mirrors$/ // 推送镜像（Gitea 1.22 端点）
   ],
   DELETE: [
     /^\/api\/v1\/repos\/[^/]+\/[^/]+$/,             // 删除仓库
@@ -725,6 +726,25 @@ safeHandle('scheduler:runNow', () => scheduler.runOnce());
 
 // 密码策略
 ipcMain.handle('password:validate', (_e, pwd) => password.checkPassword(pwd));
+
+// GitHub 账号（PAT 登录）+ 仓库管理
+safeHandle('github:login',         (_e, token)    => github.login(token));
+safeHandle('github:status',        ()             => github.status());
+safeHandle('github:logout',        ()             => github.logout());
+safeHandle('github:repos',         (_e, opts)     => github.listRepos(opts || {}));
+safeHandle('github:repos:create',  (_e, p)        => github.createRepo(p || {}));
+safeHandle('github:repos:delete',  (_e, fullName) => github.deleteRepo(fullName));
+safeHandle('github:mirror:pull',   (_e, p)        => github.mirrorPull(p || {}));
+safeHandle('github:mirror:push',   (_e, p)        => github.mirrorPush(p || {}));
+safeHandle('github:authUrl',       (_e, url)      => ({ ok: true, url: github.authUrl(url) }));
+safeHandle('github:open', async (_e, url) => {
+  // 只放行 github.com 的页面链接（含查询参数，如预选 scope 的建 Token 页），防任意 URL 外开
+  if (!/^https:\/\/github\.com\/[A-Za-z0-9._\-/?=&%]+$/.test(String(url || ''))) {
+    return { ok: false, error: '仅允许打开 github.com 链接' };
+  }
+  await shell.openExternal(url);
+  return { ok: true };
+});
 
 // 自动更新
 safeHandle('updater:check',    () => updater.checkNow());

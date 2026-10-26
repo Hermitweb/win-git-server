@@ -24,7 +24,9 @@ const SHOTS = [
   { name: 'firstrun-dark', theme: 'dark', page: 'dashboard', firstRun: true },
   { name: 'firstrun-light', theme: 'light', page: 'dashboard', firstRun: true },
   { name: 'credentials-dark', theme: 'dark', page: 'settings', scrollTo: '#bootstrapCard' },
-  { name: 'repos-dark', theme: 'dark', page: 'repos' }
+  { name: 'repos-dark', theme: 'dark', page: 'repos' },
+  { name: 'github-dark', theme: 'dark', page: 'mirror' },
+  { name: 'github-light', theme: 'light', page: 'mirror' }
 ];
 
 // stdout 可能被管道提前关闭（`| Select-Object -First N` 会立刻断流）。
