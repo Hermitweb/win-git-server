@@ -174,6 +174,151 @@ test('AUDIT: 每个按钮 onclick 都能在 renderer.js 找到对应实现', () 
   }
 });
 
+test('AUDIT: renderer.js 里 $("id") 引用的元素在 index.html 中都存在', () => {
+  // 渲染端拿不到元素时会静默失败（首启进度条、局域网卡片都不显示），
+  // 而且往往要等到实机才看得出来 —— 这里静态拦一道
+  const htmlIds = new Set([...index.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]));
+  const referenced = new Set([...renderer.matchAll(/\$\(\s*'([^']+)'\s*\)/g)].map(m => m[1]));
+  const missing = [...referenced].filter(id => !htmlIds.has(id));
+  assert.strictEqual(missing.length, 0,
+    `renderer.js 引用了 index.html 里不存在的 id：${missing.join(', ')}`);
+});
+
+test('AUDIT: renderer.js 里 document.querySelector 的选择器在 index.html 中有对应 class/id', () => {
+  const htmlClasses = new Set(
+    [...index.matchAll(/\bclass="([^"]+)"/g)].flatMap(m => m[1].split(/\s+/)).filter(Boolean)
+  );
+  const htmlIds = new Set([...index.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]));
+  const selectors = [...renderer.matchAll(/querySelector(?:All)?\(\s*['"`]([^'"`]+)['"`]\s*\)/g)].map(m => m[1]);
+  const bad = [];
+  for (const sel of selectors) {
+    if (sel.includes('[') || sel.includes(':') || sel.includes(' ')) continue;  // 复杂选择器不静态判定
+    if (sel.startsWith('.')) {
+      const cls = sel.slice(1);
+      if (!htmlClasses.has(cls)) bad.push(sel);
+    } else if (sel.startsWith('#')) {
+      const id = sel.slice(1);
+      if (!htmlIds.has(id)) bad.push(sel);
+    }
+  }
+  assert.strictEqual(bad.length, 0,
+    `renderer.js 的选择器在 index.html 里找不到对应元素：${bad.join(', ')}`);
+});
+
+// ============================================================
+// 图标能不能显示出来 —— 两个曾经让全应用图标集体隐身的问题
+// ============================================================
+test('AUDIT: CSP 放行 data: 图片（icons.css 的图标全是 data URI，漏了全应用无图标）', () => {
+  const m = index.match(/Content-Security-Policy"\s+content="([^"]+)"/);
+  assert.ok(m, 'index.html 没有 Content-Security-Policy');
+  const csp = m[1];
+
+  const iconsCss = fs.readFileSync(path.join(RENDERER_DIR, 'icons.css'), 'utf8');
+  const usesDataUri = /url\(data:image\/svg\+xml/.test(iconsCss);
+  assert.ok(usesDataUri, 'icons.css 里的图标不是 data URI（本用例的前提变了，请同步更新）');
+
+  const imgSrc = (csp.match(/img-src\s+([^;]+)/) || [])[1];
+  assert.ok(imgSrc, `CSP 没有 img-src 指令，data: 图片会被 default-src 'self' 拦掉 → 所有图标消失`);
+  assert.ok(/data:/.test(imgSrc), `img-src 没放行 data:：${imgSrc}`);
+});
+
+test('AUDIT: icons.css 用 mask + currentColor（background-image 的 currentColor 不继承宿主颜色）', () => {
+  const iconsCss = fs.readFileSync(path.join(RENDERER_DIR, 'icons.css'), 'utf8');
+  const rules = [...iconsCss.matchAll(/\.i-[a-z0-9-]+\{([^}]*)\}/g)].map(m => m[1]);
+  assert.ok(rules.length >= 20, `图标规则太少：${rules.length}`);
+
+  for (const body of rules) {
+    assert.ok(/mask-image:/.test(body), '图标规则缺少 mask-image（会退化成固定颜色的背景图）');
+    assert.ok(/background-color:currentColor/.test(body), '图标规则缺少 background-color:currentColor');
+    assert.ok(
+      !/background:\s*url\(/.test(body),
+      '图标规则仍在用 background:url(...) —— SVG 背景图里的 currentColor 不会继承宿主颜色，图标会被画成纯黑'
+    );
+  }
+});
+
+test('AUDIT: 图标生成器与 icons.css 保持一致（重新生成不会退回 background-image）', () => {
+  const gen = fs.readFileSync(path.join(__dirname, 'build-icons.js'), 'utf8');
+  assert.ok(/mask-image/.test(gen), 'build-icons.js 生成的图标规则不是 mask 版本');
+  assert.ok(/background-color:currentColor/.test(gen), 'build-icons.js 生成的图标规则没有 currentColor');
+});
+
+// ============================================================
+// 标识图标：应用/exe/闪屏（位图派生） + 托盘/标题栏（小尺寸平版）
+// ============================================================
+test('AUDIT: 标识图标资产齐全（应用图标 / 托盘 / 闪屏）', () => {
+  const build = path.join(ROOT, 'build');
+  const required = [
+    'icon.png', 'icon.ico',
+    'tray-16.png', 'tray-24.png', 'tray-32.png',
+    'tray-light-16.png', 'tray-light-24.png', 'tray-light-32.png',
+    'splash-128.png', 'splash-256.png', 'splash-512.png'
+  ];
+  for (const f of required) {
+    const p = path.join(build, f);
+    assert.ok(fs.existsSync(p), `缺少标识资产 build/${f}`);
+    assert.ok(fs.statSync(p).size > 200, `build/${f} 太小，可能是空文件`);
+  }
+  // 运行时回退图标（BrowserWindow icon 的兜底）
+  assert.ok(fs.existsSync(path.join(ROOT, 'resources', 'icon.png')),
+    '缺 resources/icon.png（BrowserWindow 图标兜底）');
+});
+
+test('AUDIT: 托盘图标是"平版小尺寸标记"，不是 3D 渲染图缩图', () => {
+  const tray = fs.readFileSync(path.join(ROOT, 'build', 'icons', 'tray.svg'), 'utf8');
+  assert.ok(/viewBox="0 0 24 24"/.test(tray), '托盘 SVG 应使用 24×24 视口');
+  assert.ok(!/<image/.test(tray), '托盘 SVG 不该内嵌位图');
+  // 16px 下要能认出来 → 线条要粗
+  const sw = (tray.match(/stroke-width="([\d.]+)"/) || [])[1];
+  assert.ok(parseFloat(sw) >= 2.2, `托盘线条过细（stroke-width=${sw}），16px 下会糊`);
+
+  // 深浅两版形状必须一致（只有颜色不同）
+  const light = fs.readFileSync(path.join(ROOT, 'build', 'icons', 'tray-light.svg'), 'utf8');
+  const paths = (s) => (s.match(/d="[^"]+"/g) || []).join('|');
+  assert.strictEqual(paths(tray), paths(light), 'tray.svg 与 tray-light.svg 的形状不一致');
+});
+
+test('AUDIT: 标题栏 logo 与托盘图标同形（防止两处标识走样）', () => {
+  const tray = fs.readFileSync(path.join(ROOT, 'build', 'icons', 'tray.svg'), 'utf8');
+  const html = fs.readFileSync(INDEX, 'utf8');
+  const brandBlock = (html.match(/<div class="brand-icon">([\s\S]*?)<\/div>/) || [])[1];
+  assert.ok(brandBlock, 'index.html 里找不到 .brand-icon');
+  const paths = (s) => (s.match(/d="[^"]+"/g) || []).join('|');
+  assert.strictEqual(
+    paths(brandBlock), paths(tray),
+    '标题栏 logo 与托盘图标的 path 不一致 —— 两处标识会看起来不是一套'
+  );
+});
+
+test('AUDIT: 闪屏 logo 与托盘图标同形，且版本号不是写死的', () => {
+  const tray = fs.readFileSync(path.join(ROOT, 'build', 'icons', 'tray.svg'), 'utf8');
+  const splash = fs.readFileSync(path.join(RENDERER_DIR, 'splash.html'), 'utf8');
+  const logoBlock = (splash.match(/<div class="logo">([\s\S]*?)<\/div>/) || [])[1];
+  assert.ok(logoBlock, 'splash.html 里找不到 .logo');
+  const paths = (s) => (s.match(/d="[^"]+"/g) || []).join('|');
+  assert.strictEqual(paths(logoBlock), paths(tray), '闪屏 logo 与托盘图标形状不一致');
+
+  // 版本号由主进程注入，HTML 里不能写死
+  assert.ok(
+    !/v\d+\.\d+\.\d+/.test(splash.match(/id="splashVer"[^>]*>([^<]*)</)?.[1] || ''),
+    '闪屏版本号写死了 —— 应由 main.js 注入（以前一直显示 v1.0.4）'
+  );
+});
+
+test('AUDIT: 所有 HTML 入口都带 data-theme（否则主题 token 全部失效、文字变黑不可见）', () => {
+  // 主题 token 定义在 :root[data-theme="dark"|"light"] 下，
+  // <html> 缺 data-theme → var(--canvas)/var(--ink) 未定义 →
+  // 文字继承成初始黑色，在深色背景上完全隐形（闪屏踩过这个坑）
+  for (const f of fs.readdirSync(RENDERER_DIR).filter(x => x.endsWith('.html'))) {
+    const html = fs.readFileSync(path.join(RENDERER_DIR, f), 'utf8');
+    const tag = (html.match(/<html[^>]*>/) || [])[0] || '';
+    assert.ok(
+      /data-theme\s*=\s*["'](dark|light)["']/.test(tag),
+      `src/renderer/${f} 的 <html> 缺 data-theme → 主题 token 全部失效`
+    );
+  }
+});
+
 test('AUDIT: window.api.* 调用与 preload.js 暴露的方法一致', () => {
   // 从 preload.js 解析暴露的 api
   const apiExposeMatch = preload.match(/const api = \{([\s\S]*?)\n\};/);

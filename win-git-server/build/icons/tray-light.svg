@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+  <!-- 托盘图标（浅色任务栏）：与 tray.svg 同形，纯白（path 必须与 tray.svg 完全一致） -->
+  <path d="M8.8 6 L4 12 L8.8 18"/>
+  <path d="M13.6 4.6 L9.8 19.4"/>
+  <path d="M16 6 L20.4 12 L16 18"/>
+</svg>

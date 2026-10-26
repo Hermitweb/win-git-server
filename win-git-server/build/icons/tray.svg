@@ -1,9 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <!-- 托盘图标（小）：单色 line art + 节点 -->
-  <rect x="2" y="2" width="28" height="28" rx="6" fill="none" stroke="currentColor" stroke-width="2"/>
-  <path d="M 11 9 V 16 Q 11 19 14 19 H 19 Q 22 19 22 22 V 25"
-        fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-  <circle cx="11" cy="9" r="2.2" fill="currentColor"/>
-  <circle cx="16" cy="16" r="2.2" fill="currentColor"/>
-  <circle cx="22" cy="25" r="2.2" fill="currentColor"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#2f7ce8" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+  <!-- 托盘图标（深色任务栏）：新品牌图的"小尺寸变体"
+       3D 渲染图缩到 16px 会糊成一团（细节点线 + 柔边），
+       所以小尺寸用同一视觉语言的平版标记：</> 代码括号
+       注意：标题栏 logo（index.html 的 .brand-icon）必须与此图保持一致，
+       scripts/audit.js 里有门禁校验两者的 path 数据相同。 -->
+  <path d="M8.8 6 L4 12 L8.8 18"/>
+  <path d="M13.6 4.6 L9.8 19.4"/>
+  <path d="M16 6 L20.4 12 L16 18"/>
 </svg>

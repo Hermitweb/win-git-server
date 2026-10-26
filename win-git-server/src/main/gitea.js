@@ -2,10 +2,8 @@
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs-extra');
-const net = require('net');
 const store = require('./store');
 const giteaConfig = require('./gitea-config');
-const pgInstaller = require('./pg-installer');
 
 let giteaProcess = null;
 
@@ -19,6 +17,8 @@ function pushRing(buf, line) {
 }
 
 function getGiteaBin() {
+  // 便于测试注入假二进制
+  if (process.env.WGS_GITEA_BIN) return process.env.WGS_GITEA_BIN;
   // 开发模式：项目根/resources/gitea.exe；打包后：process.resourcesPath/gitea.exe
   if (process.defaultApp) {
     return path.join(__dirname, '..', '..', 'resources', 'gitea.exe');
@@ -44,21 +44,25 @@ function writeAppIni() {
   const dataDir = getDataDir();
   const iniPath = path.join(dataDir, 'app.ini');
   const s = store.store;
+  // domain 首启由 bootstrap 探测填入；兜底 127.0.0.1（仅本机可访问）
+  const domain = String(s.domain || '').trim() || '127.0.0.1';
+  // 找到 shell 就写死路径，Gitea 跑 git hooks 时不再报 SCRIPT_TYPE 告警
+  const shell = detectShell();
+  const scriptType = shell ? `\nSCRIPT_TYPE = ${shell}` : '';
 
   // 内部固定配置（来自主 store）
   const baseContent = `APP_NAME = WinGitServer
-RUN_MODE = prod
-RUN_USER = git
+RUN_MODE = prod${scriptType}
 
 [server]
 PROTOCOL = http
-DOMAIN = ${s.domain}
-ROOT_URL = http://${s.domain}:${s.giteaPort}/
+DOMAIN = ${domain}
+ROOT_URL = http://${domain}:${s.giteaPort}/
 HTTP_PORT = ${s.giteaPort}
-SSH_DOMAIN = ${s.domain}
+SSH_DOMAIN = ${domain}
 SSH_PORT = ${s.sshPort}
-SSH_LISTEN_PORT = 22
-START_SSH_SERVER = true
+SSH_LISTEN_PORT = ${s.sshPort}
+START_SSH_SERVER = ${s.startSshServer ? 'true' : 'false'}
 
 [database]
 DB_TYPE = postgres
@@ -88,6 +92,10 @@ DISABLE_GRAVATAR = true
 DISABLE_REGISTRATION = true
 ENABLE_CACHE_AVATAR = true
 
+[security]
+; 必须放在 [security] 段里（放文件顶部不生效），Gitea 才会跳过 Web 安装向导
+INSTALL_LOCK = true
+
 [cron.mirror_sync]
 SCHEDULE = @every 10m
 ENABLED = true
@@ -115,48 +123,48 @@ ROOT_PATH = ${path.join(dataDir, 'logs').replace(/\\/g, '/')}
 }
 
 /**
- * PG 端口探测：8s 内可连接即认为 PG 已就绪
+ * 找一个可用的 shell（bash / sh）。
+ *
+ * Gitea 用 SCRIPT_TYPE 跑 git hooks。Windows 上默认找 "bash"，
+ * 但 Git for Windows 装的 bash 不在 PATH 里（只在 Git\bin 下），
+ * 于是 Gitea 每次都打一条 SCRIPT_TYPE 告警，hook 也可能跑不起来。
+ * 找到就写进 app.ini，用绝对路径，告警和 hook 都一起解决。
  */
-function probePgPort(host, port, timeoutMs = 8000) {
-  return new Promise((resolve) => {
-    const deadline = Date.now() + timeoutMs;
-    const tryOnce = () => {
-      const s = new net.Socket();
-      let done = false;
-      const finish = (ok) => { if (!done) { done = true; try { s.destroy(); } catch {} resolve(ok); } };
-      s.setTimeout(800);
-      s.once('connect', () => finish(true));
-      s.once('timeout', () => finish(false));
-      s.once('error', () => finish(false));
-      s.connect(port, host);
-    };
-    tryOnce();
-    const tick = setInterval(() => {
-      if (Date.now() > deadline) { clearInterval(tick); resolve(false); }
-      else if (!done) { tryOnce(); }
-      else { clearInterval(tick); }
-    }, 1000);
-  });
+function detectShell() {
+  const candidates = [];
+  const gitRoots = [
+    process.env.GIT_INSTALL_ROOT,
+    'C:\\Program Files\\Git',
+    'C:\\Program Files (x86)\\Git',
+    path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Git')
+  ].filter(Boolean);
+  for (const root of gitRoots) {
+    candidates.push(path.join(root, 'bin', 'bash.exe'));
+    candidates.push(path.join(root, 'usr', 'bin', 'bash.exe'));
+    candidates.push(path.join(root, 'bin', 'sh.exe'));
+  }
+  for (const c of candidates) {
+    try { if (fs.existsSync(c)) return c.replace(/\\/g, '/'); } catch {}
+  }
+  return '';
 }
 
 /**
- * Gitea 启动前的 PG 拉起：PG 不可达则自动 initdb + 启动 + 建库
- * 仅在便携版 PG 已下载（pgInstaller.isInstalled()）时尝试；否则假定用户用了系统 PG
+ * 构造 gitea web 的启动参数。
+ * 抽出来是为了能单测 —— 以前这里直接内联一个未定义的 iniPath，
+ * 213 个单测全绿也照样发不出去。
  */
-async function ensurePgUp() {
-  const host = store.get('pgHost') || '127.0.0.1';
-  const port = store.get('pgPort') || 5432;
-  // 已起来就直接返回
-  if (await probePgPort(host, port, 1500)) return { ok: true, msg: 'PG 已就绪' };
-  // 便携版未下载：放弃自启，让用户用系统 PG 或先下载
-  if (!pgInstaller.isInstalled()) {
-    return { ok: false, error: `PostgreSQL 不可达 (${host}:${port})，且便携版 PG 未下载。请先在「系统设置 → PostgreSQL 安装」一键下载，或自行启动已配置的 PG 服务。` };
-  }
-  // 自动拉起便携版
-  const r = await pgInstaller.initDataAndStart();
-  return r;
+function buildStartArgs(iniPath, dataDir) {
+  return ['web', '-c', iniPath, '--work-path', dataDir];
 }
 
+/**
+ * 启动服务。
+ *
+ * PG 的拉起/初始化现在统一由 bootstrap.prepareBackend() 负责
+ * （旧实现在本文件里另有一套 ensurePgUp()，从来没被调用过，
+ *   而且里面的 done 变量用错了作用域，一旦调用就是 ReferenceError —— 已删除）。
+ */
 async function start() {
   if (giteaProcess) return { ok: true, msg: '已在运行' };
 
@@ -173,16 +181,15 @@ async function start() {
   if (!prep.ok) {
     return { ok: false, msg: prep.error || '初始化后端失败', steps: prep.steps };
   }
+  // app.ini 的真实路径由 bootstrap 写好后回传（以前这里用了未定义的 iniPath，
+  // 导致每次启动都抛 ReferenceError，Gitea 根本起不来）
+  const iniPath = prep.iniPath || path.join(dataDir, 'app.ini');
 
   // 确保 NAS 目录存在
   [store.get('repoRoot'), store.get('lfsPath'), store.get('attachmentPath')]
     .forEach(p => { try { fs.ensureDirSync(p); } catch (e) {} });
 
-  giteaProcess = spawn(bin, [
-    'web',
-    '-c', iniPath,
-    '--work-path', dataDir
-  ], {
+  giteaProcess = spawn(bin, buildStartArgs(iniPath, dataDir), {
     cwd: dataDir,
     windowsHide: true,
     env: { ...process.env, GITEA_WORK_DIR: dataDir }
@@ -204,12 +211,15 @@ async function start() {
     giteaProcess = null;
   });
 
-  // 真正的健康检查：并行探测多个端点，最快响应的优先；最多 30s
-  // 并行度从 1 端点 → 4 端点，理论上启动感知延迟降低 60-75%
+  // 真正的健康检查：并行探测多个端点，最快响应的优先
+  // 首次启动要跑数据库迁移 + 建表，慢盘上 30s 远远不够，
+  // 超时会把已经跑了一半的进程杀掉，用户永远停在"启动失败"。
   const port = store.get('giteaPort');
   const fetch = require('node-fetch');
-  const deadline = Date.now() + 30_000;
+  const timeoutMs = Number(process.env.WGS_GITEA_START_TIMEOUT) || 120_000;
+  const deadline = Date.now() + timeoutMs;
   let lastErr = null;
+  let announced = false;
   while (Date.now() < deadline) {
     // 并行探测 4 个端点，任何一个 2xx 都视为就绪
     const probes = await Promise.allSettled([
@@ -239,11 +249,15 @@ async function start() {
       if (r.status === 'rejected') lastErr = r.reason;
       else if (!r.value.ok) lastErr = new Error(`HTTP ${r.value.status}`);
     }
+    if (!announced && Date.now() > deadline - timeoutMs + 15000) {
+      announced = true;
+      console.log('[gitea] 仍在启动中（首次启动需初始化数据库，可能需要 1-2 分钟）…');
+    }
     await new Promise(r => setTimeout(r, 500));  // 间隔 1s → 500ms
   }
   // 启动超时：杀掉进程，返回错误
   stop();
-  return { ok: false, msg: `Gitea 启动超时（30s），最后一次错误: ${lastErr && lastErr.message}` };
+  return { ok: false, msg: `Gitea 启动超时（${Math.round(timeoutMs / 1000)}s），最后一次错误: ${lastErr && lastErr.message}` };
 }
 
 function stop() {
@@ -281,4 +295,4 @@ function clearLogs() {
   stderrBuf.length = 0;
 }
 
-module.exports = { start, stop, restart, isRunning, writeAppIni, getDataDir, getLogs, clearLogs };
+module.exports = { start, stop, restart, isRunning, writeAppIni, getDataDir, getLogs, clearLogs, buildStartArgs, detectShell };

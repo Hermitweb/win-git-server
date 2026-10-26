@@ -1,5 +1,11 @@
 // scripts/build-icons.js
-// 把 build/icons/ 下的 SVG 转 PNG（多尺寸）→ ICO（多分辨率），以及生成 sprite.svg
+// 图标资产总流水线：
+//   1. 托盘图标（小尺寸平版标记，SVG）
+//   2. 品牌大图（应用/exe/闪屏）—— 委托给 brand-from-raster.js 从设计稿位图派生
+//   3. UI 图标 sprite.svg + icons.css（SVG，mask + currentColor）
+//
+// 托盘为什么不用 3D 渲染图：16px 下细节点线和柔边会糊成一团，
+// 所以大图走位图、小图走平版标记（同一视觉语言）。
 
 const fs = require('fs');
 const path = require('path');
@@ -10,15 +16,11 @@ const ROOT = path.join(__dirname, '..');
 const ICONS_DIR = path.join(ROOT, 'build', 'icons');
 const UI_DIR = path.join(ICONS_DIR, 'ui');
 const BUILD_DIR = path.join(ROOT, 'build');
-const RESOURCES_DIR = path.join(ROOT, 'resources');
 
-const ICO_SIZES = [16, 24, 32, 48, 64, 128, 256];
 const TRAY_SIZES = [16, 24, 32];
-const SPLASH_SIZES = [128, 256, 512];
 
-async function svgToPngBuffer(svgPath, size) {
-  const svg = fs.readFileSync(svgPath);
-  return await sharp(svg, { density: 384 })
+function svgToPngBuffer(svgPath, size) {
+  return sharp(fs.readFileSync(svgPath), { density: 384 })
     .resize(size, size, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
     .png()
     .toBuffer();
@@ -40,49 +42,22 @@ function wrapSvg(inner, viewBox = '0 0 24 24') {
 
 async function main() {
   console.log('▸ Building icon assets…');
-  fs.mkdirSync(RESOURCES_DIR, { recursive: true });
 
-  // ---- 1. 品牌 mark PNG（多尺寸） + ICO ----
-  const brandSvg = path.join(ICONS_DIR, 'brand.svg');
-  const brandPngs = {};
-  for (const s of ICO_SIZES) {
-    brandPngs[s] = await svgToPngBuffer(brandSvg, s);
-  }
-  // 写最常用尺寸到 resources/，electron 用作 BrowserWindow icon
-  fs.writeFileSync(path.join(RESOURCES_DIR, 'icon.png'), brandPngs[256]);
-  fs.writeFileSync(path.join(BUILD_DIR, 'icon.png'), brandPngs[256]);
-
-  // ICO（多分辨率）
-  const ico = await pngToIco(Object.values(brandPngs));
-  fs.writeFileSync(path.join(BUILD_DIR, 'icon.ico'), ico);
-  console.log('  ✓ icon.ico', fs.statSync(path.join(BUILD_DIR, 'icon.ico')).size, 'bytes');
-
-  // ---- 2. 托盘图标（白色版 + 黑色版各 16/32，PNG） ----
-  const traySvg = path.join(ICONS_DIR, 'tray.svg');
+  // ---- 1. 托盘图标（深色任务栏 / 浅色任务栏两版） ----
   for (const variant of ['tray', 'tray-light']) {
+    const svg = path.join(ICONS_DIR, `${variant}.svg`);
     for (const s of TRAY_SIZES) {
-      const buf = await sharp(fs.readFileSync(traySvg), { density: 384 })
-        .resize(s, s, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
-        .png()
-        .toBuffer();
+      const buf = await svgToPngBuffer(svg, s);
       fs.writeFileSync(path.join(BUILD_DIR, `${variant}-${s}.png`), buf);
     }
   }
-  console.log('  ✓ tray icons generated (16/24/32, dark + light)');
+  console.log(`  ✓ tray icons generated (${TRAY_SIZES.join('/')}, dark + light)`);
 
-  // ---- 3. Splash logo（PNG 128/256/512） ----
-  const splashSvg = path.join(ICONS_DIR, 'splash.svg');
-  for (const s of SPLASH_SIZES) {
-    const buf = await sharp(fs.readFileSync(splashSvg), { density: 384 })
-      .resize(s, s, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
-      .png()
-      .toBuffer();
-    fs.writeFileSync(path.join(BUILD_DIR, `splash-${s}.png`), buf);
-  }
-  fs.writeFileSync(path.join(BUILD_DIR, 'splash.png'), fs.readFileSync(path.join(BUILD_DIR, 'splash-512.png')));
-  console.log('  ✓ splash logos generated (128/256/512)');
+  // ---- 2. 品牌大图（应用图标 / exe / 闪屏）—— 来自设计稿位图 ----
+  const { main: buildBrand } = require('./brand-from-raster');
+  await buildBrand();
 
-  // ---- 4. UI 图标 sprite SVG（renderer 直接内嵌用） ----
+  // ---- 3. UI 图标 sprite SVG（renderer 直接内嵌用） ----
   const uiFiles = fs.readdirSync(UI_DIR).filter(f => f.endsWith('.svg')).sort();
   const symbols = [];
   const viewBox = '0 0 24 24';
@@ -99,19 +74,33 @@ async function main() {
   fs.copyFileSync(path.join(BUILD_DIR, 'sprite.svg'), path.join(ROOT, 'src', 'renderer', 'sprite.svg'));
   console.log('  ✓ copied to src/renderer/sprite.svg');
 
-  // ---- 5. 生成 icons.css（为每个 icon 生成 .i-X 类） ----
+  // ---- 4. 生成 icons.css（为每个 icon 生成 .i-X 类） ----
+  //
+  // 用 mask 而不是 background-image：
+  // SVG 作为 background-image 时是独立文档，里面的 currentColor **不会**
+  // 继承宿主元素的 color —— 图标会被固定画成纯黑（深色主题下直接隐形，
+  // 蓝色主按钮上则是黑图标配白字）。
+  // 改成 mask-image 后，遮罩只取 alpha，颜色交给 background-color: currentColor，
+  // 图标才会跟着文字颜色走（成功态绿色、危险态红色也能自动生效）。
   const cssRules = [];
   for (const f of uiFiles) {
     const name = path.basename(f, '.svg');
     const inner = svgInner(path.join(UI_DIR, f));
-    // 编码到 data URL（fill=currentColor 自然继承主题色）
     const encoded = Buffer.from(
       `<svg xmlns='http://www.w3.org/2000/svg' viewBox='${viewBox}' fill='none' stroke='currentColor' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'>${inner}</svg>`
     ).toString('base64');
-    cssRules.push(`.i-${name}{display:inline-block;width:1em;height:1em;vertical-align:-0.15em;background:url(data:image/svg+xml;base64,${encoded}) no-repeat center/contain;}`);
+    const url = `url(data:image/svg+xml;base64,${encoded})`;
+    cssRules.push(
+      `.i-${name}{display:inline-block;width:1em;height:1em;vertical-align:-0.15em;` +
+      `background-color:currentColor;` +
+      `-webkit-mask-image:${url};mask-image:${url};` +
+      `-webkit-mask-size:contain;mask-size:contain;` +
+      `-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;` +
+      `-webkit-mask-position:center;mask-position:center;}`
+    );
   }
   fs.writeFileSync(path.join(ROOT, 'src', 'renderer', 'icons.css'), cssRules.join('\n') + '\n');
-  console.log(`  ✓ icons.css with ${uiFiles.length} classes`);
+  console.log(`  ✓ icons.css with ${uiFiles.length} classes (mask + currentColor)`);
 
   console.log('✔ All icon assets built');
 }

@@ -6,6 +6,151 @@ All notable changes to WinGitServer are documented here. Format follows
 
 ## [Unreleased]
 
+## [1.2.5] - 2026-10-24
+
+这一版的主题是**真·一键开箱即用**。上一版虽然叫「开箱即用」，
+但实机验证发现：装完之后 Gitea 根本起不来、起来也是坏的。
+本版把整条首启链路修通，并用实机脚本端到端验证过。
+
+### Fixed —— 6 个让首启彻底走不通的真 bug
+
+这批 bug 的共同特点：**单测全绿、打包正常、装上去一点反应没有**。
+全靠 `scripts/verify-e2e.js` 真正把进程拉起来才暴露出来。
+
+1. **`gitea.js` 用了未定义的 `iniPath`** —— `spawn(bin, ['web', '-c', iniPath, ...])`
+   里 `iniPath` 从来没声明过（它是同文件另一个函数里的局部变量），
+   每次启动都抛 `ReferenceError`，**Gitea 从来没能启动过一次**。
+   → 改为用 `prep.iniPath`，并抽出 `buildStartArgs()` 便于单测。
+2. **`pg-installer.js` 用普通 `fs` 调 `ensureDirSync`** —— `fs.ensureDirSync is not a function`，
+   `initDataAndStart()` 第一行就 TypeError，**PG 自动初始化整条链路从来没跑通过**。
+   → 改 `require('fs-extra')`。
+3. **`PGPASSWORD` 没进子进程 → 应用永久挂起** —— `runExe()` 把选项展开在 spawn 顶层，
+   而调用处传的是裸 env 表，`PGPASSWORD` 根本没进子进程环境，
+   `psql` 于是卡在密码提示上等输入，**界面永远停在「创建 gitea 角色和数据库」**。
+   → 改成 `{ env: {...} }`；psql/createdb 全部加 `--no-password`；
+   `runExe` 加超时兜底，任何子进程都不许把界面挂死。
+4. **`INSTALL_LOCK` 写在了文件顶部** —— Gitea 只认 **`[security]` 段**里的
+   `INSTALL_LOCK`。放错位置的后果：Gitea 以"未安装"模式启动（弹 Web 安装向导，
+   可能用向导配置覆盖我们写好的数据库设置），且所有 `gitea admin` 子命令直接 fatal：
+   `Unable to load config file for a installed Gitea instance`。
+   → 改写到 `[security]` 段，并清理历史遗留的顶层写法。
+5. **API Token 是随机伪造的** —— `ensureSecrets()` 给 `giteaApiToken` 填了个随机串，
+   Gitea 根本不认，界面上的仓库/用户列表**全部 401**。
+   → 改用 `gitea admin user generate-access-token --raw` 生成真实 Token，
+   并加 `extractToken()` 从混杂着告警的输出里挑出纯 token。
+6. **`admin` 是 Gitea 1.22 的保留用户名** —— 建管理员直接失败：
+   `Command error: CreateUser: name is reserved [name: admin]`。
+   → 默认管理员名改 `gitadmin`，并加保留字/非法字符兜底 + 自动改名重试。
+
+另外修掉的：
+
+- **首启明明成功却报「启动失败」** —— bootstrap 已用 CLI 建好管理员，
+  `runSetupInit()` 又走 HTTP API 建一次，必然 422 → 抛异常 → 误报失败。
+  两条路径合并为一条（`startService()`），首启不再重复建号。
+- **`installed` 从没被置位** —— 下次启动不会自动拉起，首启每次都重跑一遍。
+  → `finishGiteaSetup()` 成功后置位。
+- **SSH 克隆地址永远连不上** —— `app.ini` 里 `SSH_LISTEN_PORT` 写死 22，
+  `SSH_PORT` 却广播 222，两边对不上（22 还常被 OpenSSH 占着）。
+  → 两者统一为 `sshPort`，默认 2222。
+- **`probePgPort()` 里 `done` 用错作用域** —— `setInterval` 回调引用了
+  `tryOnce()` 内部的 `done`，一调用就是 `ReferenceError`（该函数是死代码，已删除）。
+- **`main.js` 的 `toast()` 没定义** —— 托盘菜单点「启动/重启 Gitea」直接报错。
+- **Gitea 首次启动 30s 超时** —— 首次要跑数据库迁移，慢盘上必然超时并被杀掉。
+  → 放宽到 120s，并在等待期间给出提示。
+
+### Fixed
+
+- **全应用图标集体隐身（CSP 把 data: 图片拦了）** —— `index.html` 的 CSP 是
+  `default-src 'self'`，没写 `img-src`，于是 `default-src` 兜底把
+  `icons.css` 里全部 `data:image/svg+xml;base64` 图标拒了。
+  **整个应用的图标一个都显示不出来**（主题切换按钮是空的、按钮只剩文字），
+  而且不报任何 JS 错误，只能靠肉眼发现。
+  → CSP 补 `img-src 'self' data: blob:`（顺带放行 Google Fonts 的 style/font，
+  之前 WebFont 也是静默失效的）。
+- **图标永远画成纯黑** —— 图标 SVG 用 `stroke='currentColor'`，但 SVG 作为
+  `background-image` 是独立文档，**currentColor 不会继承宿主元素的 color**，
+  结果深色主题下图标隐形、蓝色主按钮上是黑图标配白字。
+  → `icons.css` 全面改成 `mask-image` + `background-color: currentColor`，
+  颜色跟着文字走（成功态绿、危险态红自动生效）；`scripts/build-icons.js`
+  同步改，重新生成不会退回旧写法。
+- **首启进度重复显示同一条消息** —— hint 和 log 都写同一句话。
+  → 拆成「标题旁 = 当前步骤」「下方清单 = 已完成步骤（带 ✓ 累积）」。
+- **重复点「启动服务」会累积重复步骤** —— 进度清单没有轮次概念。
+  → 主进程新增 `bootstrap:start` 事件，渲染端收到就清空清单。
+- **KPI「仓库存储路径」只显示最后一段** —— 值是 `repositories`（等于没信息）。
+  → 改成 `C:\…\repositories` 形式，完整路径放 title。
+- **保存设置会把管理员密码清空** —— 设置表单的密码框为了避免明文暴露，
+  加载时**本来就不填**，但保存时却无条件把空值写回配置：
+  点一次「保存并重启服务」，管理员密码就被清成空串，凭据卡变成「(未设置)」。
+  → 密码框非空才写；并加 placeholder「留空 = 不修改」。
+- **stdout 管道关闭时弹「JavaScript error occurred in the main process」** ——
+  EPIPE 是流上的**异步** error 事件，`try/catch` 拦不住，
+  开发时 `npm start | Select-Object -First N` 这类写法会直接把管道关掉 →
+  主进程未捕获异常 → 弹错误框打断用户。
+  → `main.js` 与 `scripts/ui-shot.js` 都给 stdout/stderr 挂 `error` 监听，
+  `EPIPE` 直接忽略（管道被关是正常情况）。
+- **闪屏的文字一直是隐形的** —— 主题 token 定义在 `:root[data-theme="dark"|"light"]` 下，
+  而 `splash.html` **没有 `data-theme` 属性** → 所有 `var(--canvas)`/`var(--ink)` 未定义
+  → 文字继承成初始黑色，在深色背景上完全看不见（像素采样证实：文字区域没有任何亮像素）。
+  → 补上 `data-theme="dark"`，窗口底色也对齐 `--canvas`；
+  新增门禁「所有 HTML 入口都必须带 data-theme」。
+- **闪屏版本号永远显示 v1.0.4** —— HTML 里写死了，主进程没注入。
+  → 主进程启动时注入真实版本号。
+- **测试门禁有竞态会误报** —— `gitea-installer.test.js` 会把真实的
+  `resources/gitea.exe` 临时换成 60MB 假文件，而 `resources-guard.test.js`
+  与它**并行执行**，撞上就误判「资源被写坏」。
+  → `npm test` 改用 `--test-concurrency=1` 串行执行（护栏验的就是真实资源，
+  和会动真实资源的用例不能并行）。连跑 3 轮稳定通过，耗时反而更短（~14s）。
+
+### Added
+
+- **`src/main/network.js`** —— 局域网能力
+  - `getLanIPv4()` / `listIPv4()`：探测本机对外 IP（私有网段优先）
+  - `isPortFree()` / `findFreePort()`：端口占用探测与自动换端口
+  - `ensureFirewallRule()`：Windows 防火墙入站放行（非管理员时自动弹 UAC 提权）
+- **首启全自动** —— 应用启动即跑完整链路，用户不用点任何按钮；
+  仪表盘上有实时进度卡片，完成后自动打开浏览器到 Gitea
+- **局域网访问卡片**（仪表盘）—— 显示对外地址、防火墙状态，支持一键放行端口
+- **静态审计 `scripts/audit-undef.js`** —— 用 TypeScript 编译器 API 抓
+  「引用了不存在的名字 / 不存在的属性」，已接入 `npm test` 门禁
+  （就是它抓出了上面第 1 条）
+- **实机全链路验证 `scripts/verify-e2e.js`** —— 临时目录里跑
+  凭据 → 域名 → PG → app.ini → 真起 Gitea → 建管理员 → 生成真实 Token →
+  HTTP 验证 → 幂等重跑，`npm run verify:e2e`
+- **界面截图脚本 `scripts/ui-shot.js`** —— 在真实 Electron 里截深浅两套主题的
+  各页面（`npm run shots`），走查界面问题用；配 `scripts/ui-shot-preload.js` 桩
+- **探测 Git for Windows 的 bash** —— 写进 `app.ini` 的 `SCRIPT_TYPE`，
+  Gitea 的 git hooks 才能正常执行（同时消掉每次启动的 SCRIPT_TYPE 告警）
+- **audit 新增 4 项门禁** —— CSP 必须放行 `data:` 图片、icons.css 必须是
+  mask+currentColor、图标生成器与产物一致、渲染端 `$('id')` 引用的元素必须存在
+
+### Changed
+
+- **全套标识图标换成新品牌图**（3D 便签 + 蓝色 Git 分支）
+  - **应用图标 / exe / 安装包**：`build/icon.png`(256) + `build/icon.ico`(16/24/32/48/64/128/256)
+    + `resources/icon.png`，取自设计稿（裁到便签卡片，让卡片撑满画面）
+  - **闪屏**：`build/splash-{128,256,512}.png`
+  - **托盘图标**：**没有直接缩设计稿** —— 3D 渲染图在 16px 下细节点线和柔边会糊成一团，
+    所以另做了一版**小尺寸平版标记**（`</>` 代码括号，品牌蓝 `#2f7ce8`），
+    与设计稿同一视觉语言；深/浅任务栏各一版
+  - **标题栏 logo / 闪屏 logo**：与托盘同形，保证三处看起来是一套
+  - 新增 `scripts/brand-from-raster.js`：从设计稿位图自动派生应用图标/闪屏
+    （含标记自动定位：按饱和度梯度找字形核心，再按饱和度生成 alpha 保留 3D 柔边）
+  - `scripts/build-icons.js` 统一为一条流水线：托盘(SVG) → 品牌大图(位图) → UI sprite/icons.css
+  - 删除已废弃的 `build/icons/brand.svg`、`build/icons/splash.svg`
+- **默认仓库路径从 `Z:\git-data\...` 改为本机 `%APPDATA%\WinGitServer\data\...`**
+  —— 绝大多数机器没有 Z 盘，旧默认值让 Gitea 建不出仓库；
+  需要 NAS 时在「系统设置」里改回 `Z:\...` 即可
+- **默认对外域名从 `127.0.0.1` 改为自动探测的局域网 IP**
+  —— 别的机器拿到的克隆地址不能指向它自己
+- **默认管理员用户名 `admin` → `gitadmin`**（Gitea 1.22 保留字）
+
+### 测试
+
+- `npm test` —— **255/255 通过**（213 → 255：新增回归 30 + 网络模块 8 + 静态审计 1 + audit 门禁 8）
+- `npm run verify:e2e` —— 实机全链路通过（真实 gitea.exe + postgres.exe）
+- `npm run shots` —— 真实 Electron 里截深浅两套主题各页面（`docs/ui-audit/`）
+
 ## [1.2.4] - 2026-10-21
 
 ### Added

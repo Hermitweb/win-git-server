@@ -1,0 +1,187 @@
+// scripts/ui-shot-preload.js — 界面走查用的 preload 桩（真实 Electron 环境）
+//
+// 注意：contextBridge 不能传 Proxy（会报 "An object could not be cloned"），
+// 所以这里必须是一个普通对象，方法逐个列出来。
+const { contextBridge } = require('electron');
+
+const noop = async () => ({});
+const empty = async () => ({});
+const bsHandlers = [];
+
+const api = {
+  // ===== 服务 =====
+  start: async () => ({ ok: true, port: 3000 }),
+  stop: async () => ({ ok: true }),
+  status: async () => ({ running: true }),
+  getLogs: async () => ({ ok: true, stdout: '', stderr: '' }),
+  clearLogs: async () => ({ ok: true }),
+
+  // ===== 首次运行引导 =====
+  bootstrapCredentials: async () => ({
+    adminUser: 'gitadmin', adminPassword: 'K7xQm2Rb9Tn4Vz1',
+    pgHost: '127.0.0.1', pgPort: 5432, pgUser: 'gitea', pgDatabase: 'gitea',
+    domain: '192.168.15.205', giteaPort: 3000,
+    giteaUrl: 'http://192.168.15.205:3000/', lanUrl: 'http://192.168.15.205:3000/',
+    localUrl: 'http://127.0.0.1:3000/', firewallOk: true, bootstrapAt: new Date().toISOString()
+  }),
+  bootstrapPrepare: async () => ({ ok: true }),
+  bootstrapFinish: async () => ({ ok: true }),
+  // 真实走 renderer 的事件处理逻辑：截图脚本用 __emitBootstrap 触发
+  onBootstrapEvent: (cb) => { bsHandlers.push(cb); return () => {}; },
+  __emitBootstrap: (event, payload) => { bsHandlers.forEach(cb => { try { cb({ event, payload }); } catch {} }); },
+
+  // ===== Gitea 二进制 =====
+  giteaInstallStatus: async () => ({
+    installed: true, installedVersion: '1.22.0', defaultVersion: '1.22.0',
+    finalPath: 'C:\\Program Files\\WinGitServer\\resources\\gitea.exe',
+    finalSize: 215466040, partialSize: 0, backupSize: 0
+  }),
+  giteaInstallOpenDir: async () => ({ ok: true }),
+  giteaInstallDownload: async () => ({ ok: true }),
+  giteaInstallUseLocal: async () => ({ ok: true }),
+  giteaInstallPick: async () => ({ ok: true }),
+  giteaInstallUpgrade: async () => ({ ok: true }),
+  giteaInstallRollback: async () => ({ ok: true }),
+  giteaInstallDetectVer: async () => ({ ok: true }),
+  onGiteaInstallEvent: () => () => {},
+
+  // ===== Gitea 配置 =====
+  giteaConfigSchema: async () => ({ ok: true, schema: {} }),
+  giteaConfigRead: async () => ({ ok: true, path: '', values: {} }),
+  giteaConfigWrite: async () => ({ ok: true }),
+  giteaRestart: async () => ({ ok: true }),
+
+  // ===== PostgreSQL =====
+  pgInstallStatus: async () => ({
+    installed: true, installedVersion: '16.4', defaultVersion: '16.4',
+    pgDir: 'C:\\Program Files\\WinGitServer\\resources\\pgsql',
+    installedSize: 300000000, pgDataDir: 'C:\\Users\\Admin\\AppData\\Roaming\\WinGitServer\\pgdata'
+  }),
+  pgInstallOpenDir: async () => ({ ok: true }),
+  pgInstallDownload: async () => ({ ok: true }),
+  pgInstallInitStart: async () => ({ ok: true }),
+  pgInstallPick: async () => ({ ok: true }),
+  pgInstallUseLocal: async () => ({ ok: true }),
+  onPgInstallEvent: () => () => {},
+
+  // ===== 版本检测 / About =====
+  versionCheckAll: async () => ({
+    ok: true,
+    gitea: { current: '1.22.0', latest: '1.22.0', hasUpdate: false },
+    postgres: { current: '16.4', latest: '16.4', hasUpdate: false }
+  }),
+  about: async () => ({
+    ok: true, name: 'WinGitServer', version: '1.2.5', license: 'MIT',
+    electronVersion: '30.0.0', chromeVersion: '124', nodeVersion: '20.11',
+    platform: 'win32 x64', locale: 'zh-CN', uptime: 3600
+  }),
+
+  // ===== 窗口 / 主题 =====
+  winMinimize: async () => ({ ok: true }),
+  winToggleMax: async () => ({ ok: true, maximized: false }),
+  winClose: async () => ({ ok: true }),
+  winIsMaximized: async () => false,
+  onMaximizeChanged: () => () => {},
+  themeGet: async () => ({ theme: 'dark', shouldUseDark: true }),
+  themeSet: async (m) => ({ ok: true, theme: m }),
+  onToast: () => () => {},
+
+  // ===== 配置 =====
+  getConfig: async () => ({
+    installed: true, giteaPort: 3000, sshPort: 2222, domain: '192.168.15.205',
+    adminUser: 'gitadmin', adminPassword: 'K7xQm2Rb9Tn4Vz1',
+    pgHost: '127.0.0.1', pgPort: 5432, pgUser: 'gitea', pgPassword: 'p4ssw0rd', pgDatabase: 'gitea',
+    repoRoot: 'C:\\Users\\Admin\\AppData\\Roaming\\WinGitServer\\data\\repositories',
+    lfsPath: 'C:\\Users\\Admin\\AppData\\Roaming\\WinGitServer\\data\\lfs',
+    autoBackupEnabled: true, autoBackupPreset: 'weekly', autoBackupKeep: 10,
+    lastAutoBackupAt: new Date(Date.now() - 86400000 * 2).toISOString(), lastAutoBackupOk: true
+  }),
+  setConfig: async () => ({ ok: true }),
+
+  // ===== Gitea API 透传 =====
+  call: async (method, p) => {
+    if (p.startsWith('/api/v1/repos/search')) {
+      return {
+        ok: true,
+        data: {
+          data: [
+            { name: 'frontend', full_name: 'gitadmin/frontend', private: true, clone_url: 'http://192.168.15.205:3000/gitadmin/frontend.git', updated_at: '2026-10-22T10:00:00Z' },
+            { name: 'backend-api', full_name: 'gitadmin/backend-api', private: true, clone_url: 'http://192.168.15.205:3000/gitadmin/backend-api.git', updated_at: '2026-10-21T08:30:00Z' }
+          ]
+        }
+      };
+    }
+    if (p.startsWith('/api/v1/admin/users')) {
+      return {
+        ok: true,
+        data: {
+          data: [
+            { id: 1, login: 'gitadmin', email: 'gitadmin@wingitserver.local', is_admin: true, created: '2026-10-20T12:00:00Z' },
+            { id: 2, login: 'zhangsan', email: 'zhangsan@example.com', is_admin: false, created: '2026-10-22T09:00:00Z' }
+          ]
+        }
+      };
+    }
+    return { ok: true, data: {} };
+  },
+
+  // ===== MCP =====
+  mcpStatus: async () => ({ ok: true, installed: false }),
+  mcpConfig: async () => ({ ok: true, config: '{}' }),
+  mcpInstall: async () => ({ ok: true }),
+
+  // ===== 备份 =====
+  backupCreate: async () => ({ ok: true }),
+  backupList: async () => ({ ok: true, items: [], dir: '' }),
+  backupRestore: async () => ({ ok: true }),
+  backupDelete: async () => ({ ok: true }),
+  schedulerRunNow: async () => ({ ok: true }),
+
+  // ===== 密码策略 =====
+  validatePassword: async () => ({ ok: true }),
+
+  // ===== 自动更新 =====
+  updaterCheck: async () => ({ ok: true, hasUpdate: false, version: '1.2.5' }),
+  updaterStatus: async () => ({ ok: true, version: '1.2.5', checking: false, hasUpdate: false }),
+  updaterDownload: async () => ({ ok: true }),
+  updaterInstall: async () => ({ ok: true }),
+  onUpdaterEvent: () => () => {},
+
+  // ===== 托盘 =====
+  trayHide: async () => ({ ok: true }),
+  trayShow: async () => ({ ok: true }),
+  trayIsVisible: async () => ({ visible: true }),
+  trayRebuildMenu: async () => ({ ok: true }),
+  trayQuit: async () => ({ ok: true }),
+
+  // ===== 系统信息 =====
+  winInfo: async () => 'Windows 11 Pro 23H2 (x64) · 16.0 GB',
+  winDetail: async () => ({
+    version: { build: 22631, name: 'Windows 11 Pro' },
+    features: { tls12: true, tls13: true, hasSmb3: true }, notes: []
+  }),
+  schedulerStatus: async () => ({
+    enabled: true, expr: '每周一 02:00', jitterSec: 300, stats: { totalRuns: 12, skipped: 1, missed: 0 }
+  }),
+  nasCompatibility: async () => ({ warnings: [] }),
+
+  // ===== 网络 / 防火墙 =====
+  networkInfo: async () => ({
+    ok: true, lanIp: '192.168.15.205', ipv4List: ['192.168.15.205'], domain: '192.168.15.205',
+    giteaPort: 3000, lanUrl: 'http://192.168.15.205:3000/', localUrl: 'http://127.0.0.1:3000/',
+    firewall: { rule: 'WinGitServer-HTTP-3000', exists: true, ok: true, error: '' }
+  }),
+  ensureFirewall: async () => ({ ok: true }),
+  removeFirewall: async () => ({ ok: true }),
+  openGitea: async () => ({ ok: true }),
+
+  // ===== 初始化 =====
+  init: async () => ({ ok: true }),
+
+  // 平台信息
+  platform: 'win32',
+  versions: { node: '20.11', chrome: '124', electron: '30.0.0' }
+};
+
+contextBridge.exposeInMainWorld('api', api);
+void noop; void empty;

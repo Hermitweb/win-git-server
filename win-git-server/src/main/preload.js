@@ -30,6 +30,24 @@ const api = {
   bootstrapCredentials: () => invoke('bootstrap:credentials'),
   bootstrapPrepare:    () => invoke('bootstrap:prepare'),
   bootstrapFinish:     () => invoke('bootstrap:finish'),
+  onBootstrapEvent:    (cb) => {
+    const handler = (_e, payload) => cb(payload);
+    ipcRenderer.on('bootstrap:event', handler);
+    return () => ipcRenderer.removeListener('bootstrap:event', handler);
+  },
+
+  // ===== 网络 / 防火墙 =====
+  networkInfo:    () => invoke('network:info'),
+  ensureFirewall: () => invoke('firewall:ensure'),
+  removeFirewall: () => invoke('firewall:remove'),
+  openGitea:      () => invoke('app:openGitea'),
+
+  // ===== 主进程提示 =====
+  onToast: (cb) => {
+    const handler = (_e, payload) => cb(payload);
+    ipcRenderer.on('app:toast', handler);
+    return () => ipcRenderer.removeListener('app:toast', handler);
+  },
 
   // ===== Gitea 二进制安装 =====
   giteaInstallStatus:    () => invoke('gitea:install:status'),

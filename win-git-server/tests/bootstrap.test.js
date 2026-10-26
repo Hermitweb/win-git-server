@@ -34,7 +34,7 @@ test('bootstrap: 导出必要函数', () => {
   }
 });
 
-test('bootstrap: ensureInstallLock 幂等且写在 [section] 之前', () => {
+test('bootstrap: ensureInstallLock 幂等且写在 [security] 段里', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wgs-bs-'));
   const ini = path.join(dir, 'app.ini');
   fs.writeFileSync(ini, 'APP_NAME = WinGitServer\nRUN_MODE = prod\n\n[server]\nHTTP_PORT = 3000\n', 'utf8');
@@ -44,10 +44,12 @@ test('bootstrap: ensureInstallLock 幂等且写在 [section] 之前', () => {
 
   const txt1 = fs.readFileSync(ini, 'utf8');
   assert.ok(/^INSTALL_LOCK\s*=\s*true/m.test(txt1), '缺少 INSTALL_LOCK = true');
-  // 必须在第一个 [section] 之前，否则 Gitea 不认
+  // 必须落在 [security] 段里 —— 放段外 Gitea 根本不认（会当成"未安装"，
+  // 于是走 Web 安装向导，且所有 gitea admin 子命令直接 fatal）
+  const secIdx = txt1.indexOf('[security]');
   const lockIdx = txt1.indexOf('INSTALL_LOCK');
-  const firstSectionIdx = txt1.indexOf('[server]');
-  assert.ok(lockIdx < firstSectionIdx, `INSTALL_LOCK 必须在首个 section 之前（lock=${lockIdx}, section=${firstSectionIdx}）`);
+  assert.ok(secIdx > 0, 'app.ini 里没有 [security] 段');
+  assert.ok(lockIdx > secIdx, `INSTALL_LOCK 必须在 [security] 段之后（lock=${lockIdx}, security=${secIdx}）`);
 
   const patched2 = bootstrap.ensureInstallLock(ini);
   assert.strictEqual(patched2, false, '重复调用应返回 false（幂等）');

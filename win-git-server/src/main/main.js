@@ -39,6 +39,17 @@ process.on('unhandledRejection', (e) => {
   console.error('[unhandledRejection]', e);
 });
 
+// stdout/stderr 可能被关掉的管道持有（开发时 `npm start | xxx` 管道提前结束
+// 就会 EPIPE）。EPIPE 是流上的异步 error 事件，不挂监听会变成未捕获异常
+// → 弹错误框打断用户。属于"管道被关"的正常情况，直接忽略。
+for (const s of [process.stdout, process.stderr]) {
+  if (!s) continue;
+  s.on('error', (e) => {
+    if (e && e.code === 'EPIPE') return;
+    console.error('[stream error]', e);
+  });
+}
+
 let win = null;
 let splashWin = null;
 let tray = null;
@@ -76,6 +87,10 @@ function isAllowed(method, p) {
 }
 
 // ============== 首次安装：初始化管理员 + 生成 API Token ==============
+//
+// 注意：以前这里走 HTTP API 建管理员，而 bootstrap 已经用 CLI 建过同一个管理员，
+// API 再建一次必然返回 422 → 抛异常 → 明明初始化成功了却报"启动失败"。
+// 现在统一走 bootstrap（幂等，CLI 建号 + CLI 生成真实 Token）。
 async function runSetupInit() {
   try {
     // 强密码策略校验
@@ -83,44 +98,82 @@ async function runSetupInit() {
     if (!pwCheck.ok) {
       return { ok: false, error: `管理员密码不符合策略：${pwCheck.reason}` };
     }
-
-    await gitea.start();
-    // Gitea 首次启动会自动建库（PG 需已就绪）
-    api.configure(`http://127.0.0.1:${store.get('giteaPort')}`, '');
-
-    // 走 basic auth 创建第一个管理员
-    const fetch = require('node-fetch');
-    const port = store.get('giteaPort');
-    const adminUser = store.get('adminUser');
-    const adminPassword = store.get('adminPassword');
-    const res = await fetch(`http://127.0.0.1:${port}/api/v1/admin/users`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        username: adminUser,
-        password: adminPassword,
-        email: 'admin@local.local',
-        admin: true
-      })
-    });
-    if (!res.ok) throw new Error(await res.text());
-
-    // 生成 API token
-    const tokenRes = await fetch(`http://127.0.0.1:${port}/api/v1/users/${adminUser}/tokens`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Basic ' + Buffer.from(`${adminUser}:${adminPassword}`).toString('base64')
-      },
-      body: JSON.stringify({ name: 'wingitserver-ui' })
-    });
-    const tokenData = await tokenRes.json();
-    store.set('giteaApiToken', tokenData.sha1);
-    store.set('installed', true);
-    api.configure(`http://127.0.0.1:${port}`, tokenData.sha1);
-    return { ok: true };
+    const r = await gitea.start();   // 内部：prepareBackend → 起 Gitea → finishGiteaSetup
+    if (!r.ok) {
+      return { ok: false, error: r.msg || r.error || 'Gitea 启动失败', steps: r.steps };
+    }
+    api.configure(`http://127.0.0.1:${store.get('giteaPort')}`, store.get('giteaApiToken'));
+    return { ok: true, port: store.get('giteaPort'), firstTime: true };
   } catch (e) {
     return { ok: false, error: e.message };
+  }
+}
+
+// ============== 统一的启动服务流程 ==============
+// 手动点「启动服务」和首启自动引导走同一条路径，避免两套逻辑各修各的
+async function startService({ auto = false } = {}) {
+  // 新一轮初始化：通知渲染端清空上一次的步骤清单
+  emitBootstrap('start', { msg: '开始初始化' });
+
+  // 0) Gitea 二进制是否存在，不存在则返回需先安装
+  if (!giteaInstaller.isInstalled()) {
+    const st = giteaInstaller.getStatus();
+    return {
+      ok: false,
+      needInstall: true,
+      error: `Gitea 二进制缺失：${st.finalPath}\n请使用「系统设置 → Gitea 安装」一键下载，或手动放置 gitea.exe`,
+      status: st
+    };
+  }
+
+  const firstTime = !store.get('installed');
+  const r = await gitea.start();
+  if (!r.ok) {
+    return { ok: false, error: r.msg || r.error || '启动失败', steps: r.steps, firstTime };
+  }
+
+  // 用真实 Token 配置 API（bootstrap 已生成）
+  api.configure(`http://127.0.0.1:${store.get('giteaPort')}`, store.get('giteaApiToken'));
+
+  if (firstTime) {
+    await afterFirstStart({ auto });
+  }
+  return {
+    ok: true,
+    port: store.get('giteaPort'),
+    firstTime,
+    credentials: bootstrap.credentialsSummary()
+  };
+}
+
+/**
+ * 首启收尾：放行防火墙 + 打开浏览器（让用户立刻能登录用）
+ */
+async function afterFirstStart({ auto = false } = {}) {
+  // 防火墙：Windows 默认拦入站，不开规则同网段连不上
+  try {
+    emitBootstrap('progress', { msg: '正在配置 Windows 防火墙放行规则…' });
+    const fw = await bootstrap.ensureFirewall();
+    if (fw.ok) {
+      emitBootstrap('progress', { msg: '防火墙已放行 Gitea 端口，局域网可访问' });
+    } else {
+      emitBootstrap('warn', { msg: `防火墙规则未添加：${fw.error || '未知原因'}。局域网访问可能受限。` });
+    }
+  } catch (e) {
+    console.error('[main] 防火墙配置失败:', e);
+  }
+
+  // 打开浏览器：让用户直接进 Gitea 登录（开机自启 --hidden 时不打扰）
+  const silent = process.argv.includes('--hidden');
+  if (!silent && store.get('autoOpenBrowser') !== false && !store.get('openedBrowserOnce')) {
+    store.set('openedBrowserOnce', true);
+    const url = `http://127.0.0.1:${store.get('giteaPort')}/`;
+    try {
+      shell.openExternal(url);
+      emitBootstrap('progress', { msg: `已在浏览器打开 ${url}` });
+    } catch (e) {
+      console.error('[main] 打开浏览器失败:', e);
+    }
   }
 }
 
@@ -136,9 +189,33 @@ async function pingPg() {
     sock.setTimeout(3000);
     sock.once('connect', () => finish(true, 'ok'));
     sock.once('timeout', () => finish(false, `TCP 连接超时 (${host}:${port})`));
-    sock.once('error', e => finish(false, `${e.code || 'ERR'}: ${e.message}`));
+    sock.once('error', (e) => {
+      const code = (/** @type {any} */ (e)).code || 'ERR';
+      finish(false, `${code}: ${e.message}`);
+    });
     sock.connect(port, host);
   });
+}
+
+// ============== 提示（主进程） ==============
+// 托盘操作没有渲染端上下文时用原生弹窗；窗口可见时走前端 toast，不打断操作
+function toast(message, ok = true) {
+  const text = String(message ?? '');
+  console.log(`[toast]${ok ? ' OK ' : ' ERR'} ${text}`);
+  if (win && !win.isDestroyed() && win.isVisible()) {
+    try { win.webContents.send('app:toast', { message: text, ok }); } catch {}
+    return;
+  }
+  try {
+    dialog.showMessageBox({
+      type: ok ? 'info' : 'error',
+      message: text,
+      buttons: ['好'],
+      noLink: true
+    });
+  } catch (e) {
+    console.error('[toast] 弹窗失败:', e);
+  }
 }
 
 // ============== 启动 Splash 窗口 ==============
@@ -147,10 +224,21 @@ function showSplash() {
   splashWin = new BrowserWindow({
     width: 480, height: 300, frame: false, transparent: false, resizable: false,
     alwaysOnTop: true, skipTaskbar: true, show: false,
-    backgroundColor: '#0e1116',
+    backgroundColor: '#010102',   // = 深色主题的 --canvas，要和 splash.html 对齐
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true }
   });
   splashWin.loadFile(path.join(__dirname, '..', 'renderer', 'splash.html'));
+  // splash 窗口是 sandbox 且没有 preload，版本号只能由主进程注入
+  // （以前这里写死 v1.0.4，从没更新过）
+  splashWin.webContents.on('dom-ready', () => {
+    try {
+      const pkg = require('../package.json');
+      const label = `v${pkg.version} · 正在启动…`;
+      splashWin.webContents.executeJavaScript(
+        `document.getElementById('splashVer').textContent = ${JSON.stringify(label)};`
+      );
+    } catch (e) { /* 版本号取不到就算了，不影响启动 */ }
+  });
   splashWin.once('ready-to-show', () => splashWin.show());
   return splashWin;
 }
@@ -366,29 +454,8 @@ function safeHandle(channel, fn) {
 }
 
 safeHandle('gitea:start', async () => {
-  // 0) 检查 Gitea 二进制是否存在，不存在则返回需先安装
-  if (!giteaInstaller.isInstalled()) {
-    const st = giteaInstaller.getStatus();
-    return {
-      ok: false,
-      needInstall: true,
-      error: `Gitea 二进制缺失：${st.finalPath}\n请使用「系统设置 → Gitea 安装」一键下载，或手动放置 gitea.exe`,
-      status: st
-    };
-  }
-  // 1) PG 由 bootstrap 自动拉起（initdb + start + 建库），这里不再硬性预检
-  //    —— 内置 full 版首次启动时 PG 必然尚未运行，预检会误报失败
-  if (!store.get('installed')) {
-    const r = await runSetupInit();
-    if (!r.ok) return r;
-    return { ok: true, port: store.get('giteaPort'), firstTime: true };
-  }
-  // 3) 已安装，直接拉起
-  const r = await gitea.start();
-  if (r.ok) {
-    api.configure(`http://127.0.0.1:${store.get('giteaPort')}`, store.get('giteaApiToken'));
-  }
-  return r;
+  // 统一走 startService：手动点击与首启自动引导共用一条路径
+  return startService({ auto: false });
 });
 ipcMain.handle('gitea:stop', () => { gitea.stop(); return { ok: true }; });
 ipcMain.handle('gitea:status', () => ({ running: gitea.isRunning() }));
@@ -451,6 +518,10 @@ pgInstaller.onEvent(({ event, payload }) => {
   if (win && !win.isDestroyed()) {
     win.webContents.send('pg:install:event', { event, payload });
   }
+  // PG 初始化步骤也报给首启进度条（initdb / 启动 / 建角色建库）
+  if (event === 'warn' && payload && payload.msg) {
+    emitBootstrap('progress', { msg: payload.msg });
+  }
 });
 
 // ============== 版本检测 ==============
@@ -460,6 +531,57 @@ safeHandle('version:checkAll', (_e, opts) => versionCheck.checkAll(opts || {}));
 ipcMain.handle('bootstrap:credentials', () => bootstrap.credentialsSummary());
 safeHandle('bootstrap:prepare', () => bootstrap.prepareBackend());
 safeHandle('bootstrap:finish', () => bootstrap.finishGiteaSetup());
+
+// 引导进度广播到渲染端（首启自动初始化时显示每一步）
+function emitBootstrap(event, payload) {
+  if (win && !win.isDestroyed()) {
+    win.webContents.send('bootstrap:event', { event, payload });
+  }
+}
+bootstrap.onEvent(({ event, payload }) => emitBootstrap(event, payload));
+
+// ============== 网络 / 防火墙 ==============
+const network = require('./network');
+
+ipcMain.handle('network:info', async () => {
+  const port = Number(store.get('giteaPort')) || 3000;
+  const rule = network.ruleName(port);
+  const exists = await network.firewallRuleExists(rule);
+  const domain = store.get('domain') || network.getLanIPv4();
+  return {
+    ok: true,
+    lanIp: network.getLanIPv4(),
+    ipv4List: network.listIPv4(),
+    domain,
+    giteaPort: port,
+    lanUrl: `http://${domain}:${port}/`,
+    localUrl: `http://127.0.0.1:${port}/`,
+    firewall: {
+      rule,
+      exists: exists.exists,
+      ok: store.get('firewallOk'),
+      error: store.get('firewallError') || ''
+    }
+  };
+});
+
+// 手动补加防火墙规则（用户取消过 UAC 时可重试）
+safeHandle('firewall:ensure', async () => {
+  const r = await bootstrap.ensureFirewall();
+  return r;
+});
+
+safeHandle('firewall:remove', async () => {
+  const port = Number(store.get('giteaPort')) || 3000;
+  return network.removeFirewallRule(port);
+});
+
+// 打开浏览器到 Gitea
+safeHandle('app:openGitea', async () => {
+  const url = `http://127.0.0.1:${store.get('giteaPort')}/`;
+  await shell.openExternal(url);
+  return { ok: true, url };
+});
 
 // ============== About 信息 ==============
 ipcMain.handle('app:about', () => {
@@ -630,15 +752,55 @@ app.whenReady().then(() => {
   createWindow();           // 主窗口
 
   updater.init();
-  if (store.get('installed')) {
-    gitea.start().catch(e => console.error('auto-start failed:', e));
-  }
   scheduler.start();
+
+  // 自动拉起服务
+  //   已装过 → 直接起 Gitea
+  //   首次运行 → 自动跑完整开箱即用流程（用户什么都不用点）
+  setTimeout(() => { autoStartService(); }, 600);
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
 });
+
+/**
+ * 启动即用：不需要用户点任何按钮。
+ *  - 首次运行：凭据 → PG → 建库 → Gitea → 管理员 → Token → 防火墙 → 开浏览器
+ *  - 已安装：直接拉起 Gitea
+ */
+async function autoStartService() {
+  try {
+    // 二进制都没有的变体（lite）直接交给界面提示下载，别在后台刷错误
+    if (!giteaInstaller.isInstalled()) return;
+
+    if (store.get('installed')) {
+      const r = await gitea.start();
+      if (r.ok) {
+        api.configure(`http://127.0.0.1:${store.get('giteaPort')}`, store.get('giteaApiToken'));
+      } else {
+        console.error('[main] 自动拉起 Gitea 失败：', r.msg || r.error);
+      }
+      rebuildTrayMenu();
+      return;
+    }
+    // 首次运行：跑完整开箱即用流程
+    if (store.get('autoStartOnLaunch') === false) return;
+
+    emitBootstrap('progress', { msg: '首次运行：正在自动完成初始化…' });
+    const r = await startService({ auto: true });
+    if (r.ok) {
+      emitBootstrap('done', { msg: '开箱即用完成，Gitea 已就绪', credentials: r.credentials });
+      toast('开箱即用初始化完成，Gitea 已启动', true);
+    } else {
+      emitBootstrap('error', { msg: r.error || '初始化失败' });
+    }
+    rebuildTrayMenu();
+  } catch (e) {
+    console.error('[main] autoStartService 失败:', e);
+    emitBootstrap('error', { msg: e.message });
+  }
+}
 
 app.on('before-quit', () => { isQuitting = true; });
 

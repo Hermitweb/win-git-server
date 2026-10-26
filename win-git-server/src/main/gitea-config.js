@@ -325,9 +325,11 @@ function writeConfig(iniPath, updates) {
   const filtered = filterToWhitelist(updates);
   const errors = validateConfig(filtered);
   if (errors.length) {
-    const err = new Error('配置校验失败：\n' + errors.join('\n'));
-    err.code = 'VALIDATION_FAILED';
-    err.validationErrors = errors;
+    // 用 Object.assign 挂自定义字段：比直接 err.code = ... 更符合类型
+    const err = Object.assign(new Error('配置校验失败：\n' + errors.join('\n')), {
+      code: 'VALIDATION_FAILED',
+      validationErrors: errors
+    });
     throw err;
   }
 

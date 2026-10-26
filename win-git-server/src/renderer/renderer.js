@@ -140,6 +140,129 @@ async function regenBootstrapPwd() {
   await loadBootstrapCard();
 }
 
+// ============== 首次运行引导（开箱即用） ==============
+// 主进程在启动后自动跑完整条链路，这里负责把进度显示出来：
+//   firstRunStep = 当前正在做哪一步（hint 区，单行）
+//   firstRunLog  = 已经走过的步骤（累积列表，一行一条）
+let firstRunSteps = [];
+let firstRunCurrent = '';
+function renderFirstRunLog() {
+  const log = $('firstRunLog');
+  if (!log) return;
+  if (!firstRunSteps.length) { log.textContent = ''; return; }
+  log.innerHTML = firstRunSteps
+    .map(s => `<div><span class="icon i-check"></span> ${escapeHtml(s)}</div>`)
+    .join('');
+}
+
+// 主进程也可能主动弹提示（托盘操作时窗口不可见）
+window.api.onToast?.(({ message, ok }) => toast(message, ok));
+
+window.api.onBootstrapEvent?.(({ event, payload }) => {
+  const card = $('firstRunCard');
+  if (!card) return;
+  const msg = payload?.msg || '';
+
+  if (event === 'start') {
+    // 新一轮初始化：清空上一次的步骤清单
+    firstRunSteps = [];
+    firstRunCurrent = '';
+    card.style.display = '';
+    $('firstRunStep').textContent = payload?.msg || '准备中…';
+    renderFirstRunLog();
+  } else if (event === 'progress') {
+    card.style.display = '';
+    const msg = payload?.msg || '';
+    // 上一条进度进入"已完成"清单，当前这条留在标题旁（不提前打勾）
+    if (firstRunCurrent && firstRunCurrent !== msg) firstRunSteps.push(firstRunCurrent);
+    firstRunCurrent = msg;
+    $('firstRunStep').textContent = msg;
+    renderFirstRunLog();
+  } else if (event === 'warn') {
+    card.style.display = '';
+    $('firstRunStep').innerHTML = '<span class="pill warn">注意</span>';
+    if (firstRunCurrent) { firstRunSteps.push(firstRunCurrent); firstRunCurrent = ''; }
+    firstRunSteps.push(msg);
+    renderFirstRunLog();
+  } else if (event === 'error') {
+    card.style.display = '';
+    $('firstRunStep').innerHTML = '<span class="pill err">失败</span>';
+    if (firstRunCurrent) { firstRunSteps.push(firstRunCurrent); firstRunCurrent = ''; }
+    firstRunSteps.push(msg);
+    renderFirstRunLog();
+    toast('初始化失败：' + msg, false);
+  } else if (event === 'done') {
+    if (firstRunCurrent) { firstRunSteps.push(firstRunCurrent); firstRunCurrent = ''; }
+    card.style.display = 'none';
+    toast('开箱即用完成，Gitea 已就绪', true);
+    refreshStatus();
+    refreshLanCard();
+    loadBootstrapCard();
+  }
+});
+
+// ============== 局域网访问卡片 ==============
+async function refreshLanCard() {
+  const info = await window.api.networkInfo();
+  if (!info?.ok) return;
+
+  // 连接地址同步刷新（别让用户拿到 127.0.0.1 的地址去连别的机器）
+  const connHttp = $('connHttp');
+  if (connHttp) connHttp.textContent = info.lanUrl;
+  const connSsh = $('connSsh');
+  if (connSsh) connSsh.textContent = `ssh://git@${info.domain}:${config.sshPort || 2222}/<user>/<repo>.git`;
+
+  const lanUrl = $('lanUrl');
+  if (lanUrl) lanUrl.textContent = info.lanUrl;
+
+  const hint = $('lanHint');
+  const fwRow = $('lanFwRow');
+  const btn = $('btnFixFirewall');
+  if (!hint || !fwRow) return;
+
+  if (info.firewall?.exists) {
+    hint.innerHTML = '<span class="icon i-check"></span> 已放行';
+    fwRow.innerHTML = `Windows 防火墙已放行 TCP 端口 <b>${info.giteaPort}</b>，同网段可直接访问。`;
+    if (btn) btn.style.display = 'none';
+  } else {
+    hint.innerHTML = '<span class="pill warn">待放行</span>';
+    fwRow.innerHTML = 'Windows 防火墙默认拦截入站，<b>同网段的其他电脑可能连不上</b>。点右侧按钮放行（需要管理员权限）。';
+    if (btn) btn.style.display = '';
+  }
+}
+
+async function fixFirewall() {
+  const btn = $('btnFixFirewall');
+  if (btn) { btn.disabled = true; btn.textContent = '正在放行…'; }
+  try {
+    const r = await window.api.ensureFirewall();
+    if (r?.ok) {
+      toast('防火墙已放行 Gitea 端口', true);
+    } else {
+      toast('放行失败：' + (r?.error || '未知错误'), false);
+    }
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = '<span class="icon i-shield"></span> 放行防火墙端口'; }
+    await refreshLanCard();
+  }
+}
+
+async function openGitea() {
+  const r = await window.api.openGitea();
+  if (!r?.ok) toast('打开失败', false);
+}
+
+async function copyCloneUrl() {
+  const info = await window.api.networkInfo();
+  if (!info?.ok) return toast('获取地址失败', false);
+  try {
+    await navigator.clipboard.writeText(info.lanUrl);
+    toast('克隆地址已复制：' + info.lanUrl, true);
+  } catch {
+    toast('复制失败，请手动选中', false);
+  }
+}
+
 // ============== 服务启停 ==============
 $('btnStart').onclick = safeCall(async () => {
   $('btnStart').disabled = true;
@@ -185,12 +308,36 @@ async function loadConfig() {
   $('cfgPgPwd').value = config.pgPassword || '';
   $('cfgPgDb').value = config.pgDatabase || '';
   $('cfgHttpPort').value = config.giteaPort || 3000;
-  $('cfgSshPort').value = config.sshPort || 222;
+  $('cfgSshPort').value = config.sshPort || 2222;
   $('cfgDomain').value = config.domain || '';
-  $('cfgAdminUser').value = config.adminUser || 'admin';
+  $('cfgAdminUser').value = config.adminUser || 'gitadmin';
   $('connHttp').textContent = `http://${config.domain || '127.0.0.1'}:${config.giteaPort || 3000}`;
   $('statPort').textContent = config.giteaPort || 3000;
-  $('statRepoRoot').textContent = (config.repoRoot || '').split('\\').pop() || '-';
+  // 仓库存储路径：只显示路径最后一段（"repositories"）等于没信息，
+  // 改成「盘符 + 末级目录」，完整路径放 title 里
+  const repoInfo = fmtRepoRoot(config.repoRoot);
+  $('statRepoRoot').textContent = repoInfo.short;
+  $('statRepoRoot').title = repoInfo.full;
+}
+
+/**
+ * 仓库存储路径的紧凑展示
+ * @param {string} p 完整路径
+ * @returns {{short:string, full:string}}
+ */
+function fmtRepoRoot(p) {
+  const s = String(p || '').trim();
+  if (!s) return { short: '-', full: '' };
+  // 网络共享：\\server\share\...
+  if (s.startsWith('\\\\')) {
+    const seg = s.split('\\').filter(Boolean);
+    return { short: `\\\\${seg[0] || ''}\\…`, full: s };
+  }
+  const seg = s.split(/[\\/]/).filter(Boolean);
+  const leaf = seg.pop() || '';
+  const first = seg[0] || '';
+  const drive = /^[A-Za-z]:$/.test(first) ? first + '\\' : '';
+  return { short: drive ? `${drive}…\\${leaf}` : (leaf || s), full: s };
 }
 
 async function saveStorage() {
@@ -209,14 +356,19 @@ async function saveSettings() {
     const c = await window.api.validatePassword(adminPwd);
     if (!c.ok) return toast('管理员密码不符合策略：' + c.reason, false);
   }
-  await window.api.setConfig({
+  const patch = {
     pgHost: $('cfgPgHost').value, pgPort: +$('cfgPgPort').value,
     pgUser: $('cfgPgUser').value, pgPassword: $('cfgPgPwd').value, pgDatabase: $('cfgPgDb').value,
     giteaPort: +$('cfgHttpPort').value, sshPort: +$('cfgSshPort').value,
     domain: $('cfgDomain').value,
-    adminUser: $('cfgAdminUser').value, adminPassword: adminPwd
-  });
-  toast('配置已保存，请手动重启服务');
+    adminUser: $('cfgAdminUser').value
+  };
+  // 密码框默认不显示已有密码（见 loadConfig），所以留空 = 保持不变，
+  // 直接写进去会把管理员密码清成空串（凭据卡变成"未设置"）。
+  if (adminPwd) patch.adminPassword = adminPwd;
+
+  await window.api.setConfig(patch);
+  toast(adminPwd ? '配置已保存，请手动重启服务' : '配置已保存（管理员密码未改动），请手动重启服务');
   await loadConfig();
 }
 
@@ -1013,9 +1165,13 @@ async function loadSystemInfo() {
     await refreshStatus();
     await loadSystemInfo();
     await updInit();
+    await refreshLanCard();
     if (!config.installed) {
-      setTimeout(() => gotoPage('settings'), 500);
-      toast('首次使用：请在系统设置中配置 PostgreSQL 和 NAS 路径，然后点启动', 'warn');
+      // 首次运行：主进程会自动跑完开箱即用流程，这里只展示进度卡片
+      const card = $('firstRunCard');
+      if (card) card.style.display = '';
+      const step = $('firstRunStep');
+      if (step) step.textContent = '正在自动初始化…';
     }
   } catch (e) {
     console.error('[init]', e);

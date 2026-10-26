@@ -65,8 +65,12 @@ function compareVersions(a, b) {
   return 0;
 }
 
-// 整体检查：返回 Gitea 与 PostgreSQL 的最新版本
-async function checkAll({ giteaCurrent, pgCurrent } = {}) {
+/**
+ * 整体检查：返回 Gitea 与 PostgreSQL 的最新版本
+ * @param {{ giteaCurrent?: string|null, pgCurrent?: string|null }} [opts]
+ */
+async function checkAll(opts) {
+  const { giteaCurrent = null, pgCurrent = null } = opts || {};
   const result = {
     gitea: { current: giteaCurrent || null, latest: null, hasUpdate: false },
     postgres: { current: pgCurrent || null, latest: null, hasUpdate: false },

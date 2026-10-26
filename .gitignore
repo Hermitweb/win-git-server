@@ -3,8 +3,12 @@ args-*.json
 build-push-args.js
 make-source-zip.js
 file-list.txt
+commitmsg.txt
 win-git-server-source-*.zip
 *.exe
+
+# ---- 本地工具产物 ----
+.mimosa/
 
 # ---- 归档的 release notes（已移入 docs/releases/）----
 release-notes*.md

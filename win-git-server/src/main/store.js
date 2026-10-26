@@ -3,12 +3,24 @@
 // WINGIT_ENCRYPT=1 时通过 Electron safeStorage 加密存盘
 const Store = require('electron-store');
 const secret = require('./secret-store');
+const path = require('path');
 
+// 默认数据目录：放本机 AppData，任何机器都必然可写、可建目录。
+// 之前默认是 Z:\git-data\... —— 绝大多数机器没有 Z 盘，
+// Gitea 起不来 / 建不了仓库，"装完即用"直接变成"装完报错"。
+const APPDATA = process.env.APPDATA || process.env.USERPROFILE || 'C:\\';
+const DEFAULT_DATA_DIR = path.join(APPDATA, 'WinGitServer', 'data');
+
+/** @type {import('electron-store').Schema<Record<string, any>>} */
 const schema = {
   // 基础
   giteaPort:      { type: 'number', default: 3000 },
-  sshPort:        { type: 'number', default: 222 },
-  domain:         { type: 'string', default: '127.0.0.1' },
+  sshPort:        { type: 'number', default: 2222 },
+  // 空 = 首启由 bootstrap 自动探测局域网 IP 填入
+  // （写死 127.0.0.1 的话，别的机器克隆出来会指向它自己）
+  domain:         { type: 'string', default: '' },
+  // 内置 SSH 服务：监听端口与广播端口统一为 sshPort
+  startSshServer: { type: 'boolean', default: true },
 
   // PostgreSQL
   pgHost:         { type: 'string', default: '127.0.0.1' },
@@ -23,20 +35,24 @@ const schema = {
   pgSuperPassword: { type: 'string', default: '' },
   bootstrapAt:    { type: 'string', default: '' },
 
-  // 仓库存储（NAS 路径）
-  repoRoot:       { type: 'string', default: 'Z:\\git-data\\repositories' },
-  lfsPath:        { type: 'string', default: 'Z:\\git-data\\lfs' },
-  attachmentPath: { type: 'string', default: 'Z:\\git-data\\attachments' },
-  avatarPath:     { type: 'string', default: 'Z:\\git-data\\avatars' },
+  // 仓库存储（默认本机；需要 NAS 时在「系统设置」里改成 Z:\... 即可）
+  repoRoot:       { type: 'string', default: path.join(DEFAULT_DATA_DIR, 'repositories') },
+  lfsPath:        { type: 'string', default: path.join(DEFAULT_DATA_DIR, 'lfs') },
+  attachmentPath: { type: 'string', default: path.join(DEFAULT_DATA_DIR, 'attachments') },
+  avatarPath:     { type: 'string', default: path.join(DEFAULT_DATA_DIR, 'avatars') },
 
   // GitHub 镜像
   githubToken:    { type: 'string', default: '' },
   githubUser:     { type: 'string', default: '' },
 
   // 管理员
-  adminUser:      { type: 'string', default: 'admin' },
+  // 注意：Gitea 1.22 起 "admin" 是保留用户名，建号会报 name is reserved，
+  // 所以默认用 gitadmin（bootstrap 里还有一层保留字兜底）。
+  adminUser:      { type: 'string', default: 'gitadmin' },
   // 同上：留空 → 首启随机生成
   adminPassword:  { type: 'string', default: '' },
+  // 已同步到 Gitea 的口令指纹：本地口令变了就同步过去（避免改了密码登不上）
+  adminPasswordHash: { type: 'string', default: '' },
 
   // Tavily API Key
   tavilyKey:      { type: 'string', default: '' },
@@ -55,7 +71,18 @@ const schema = {
 
   // 运行状态
   giteaApiToken:  { type: 'string', default: '' },
-  installed:      { type: 'boolean', default: false }
+  installed:      { type: 'boolean', default: false },
+  installedAt:    { type: 'string', default: '' },
+
+  // 防火墙（放行 Gitea 端口的入站规则）
+  firewallRule:   { type: 'string', default: '' },
+  firewallOk:     { type: 'boolean', default: false },
+  firewallError:  { type: 'string', default: '' },
+
+  // 首启行为
+  autoStartOnLaunch:  { type: 'boolean', default: true },
+  autoOpenBrowser:    { type: 'boolean', default: true },
+  openedBrowserOnce:  { type: 'boolean', default: false }
 };
 
 const raw = new Store({ schema, name: 'wingitserver-config' });
@@ -72,5 +99,7 @@ module.exports = {
   // 直接暴露底层 store（用于 store.store 整体读取，IPC config:get 用）
   get store() {
     return secret.unpackIn(raw.store);
-  }
+  },
+  // 暴露 schema：测试/验证脚本要用同样的默认值语义复刻 electron-store
+  schema
 };

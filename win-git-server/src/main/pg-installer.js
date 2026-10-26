@@ -4,7 +4,11 @@
 // PostgreSQL Windows ZIP 约 180 MB，国内镜像较少，主要用 dl.postgresql.org 或 npmmirror
 // 设计类似 gitea-installer，但支持 ZIP 解压流程
 
-const fs = require('fs');
+// 用 fs-extra：下面要用 ensureDirSync / copySync 等 fs-extra 专有 API
+// （曾经写成 require('fs')，结果 initDataAndStart 第一行就 TypeError，
+//   PG 自动初始化整条链路从来没跑通过）
+const fs = require('fs-extra');
+const { spawn } = require('child_process');
 const path = require('path');
 const https = require('https');
 const os = require('os');
@@ -258,20 +262,55 @@ function getPsql() { return path.join(getBinDir(), 'psql.exe'); }
 function getCreateUser() { return path.join(getBinDir(), 'createuser.exe'); }
 function getCreatedb() { return path.join(getBinDir(), 'createdb.exe'); }
 
+/**
+ * 生成随机口令（base64url 字符集）。
+ *
+ * 手写替换而不是用 Buffer.toString('base64url')：
+ *  - 老版本 @types/node 的 BufferEncoding 里没有 'base64url'，静态审计会报错
+ *  - base64 的 + / = 在 ini / SQL / 环境变量里都得转义，手动替换更可控
+ */
+function randomSecret(len = 18) {
+  return crypto.randomBytes(len).toString('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+}
+
 function dataDirExists() {
   const d = getDataDir();
   return fs.existsSync(path.join(d, 'PG_VERSION'));
 }
 
-function runExe(exe, args, opts = {}) {
+/**
+ * 跑一个 PG 自带的命令行工具。
+ *
+ * opts 是 **spawn 的选项对象**（例如 { env: {...} }），不是裸的环境变量表。
+ * 以前这里把 psqlEnv 这种裸 env 表直接传进来，spawn 展开到顶层，
+ * PGPASSWORD 根本没进子进程环境 → psql 卡在密码提示上 → 整个应用永久挂起。
+ *
+ * 另外：
+ *  - 必带超时，任何子进程都不允许把界面挂死
+ *  - 传 --no-password 的工具即使没拿到密码也会立刻报错退出，而不是等输入
+ */
+function runExe(exe, args, opts = {}, timeoutMs = 60_000) {
   return new Promise((resolve) => {
-    const { spawn } = require('child_process');
     const ps = spawn(exe, args, { windowsHide: true, ...opts });
     let out = '', err = '';
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const timer = setTimeout(() => {
+      try { ps.kill(); } catch {}
+      finish({ code: -2, out, err: (err + `\n[超时 ${timeoutMs}ms，进程已终止]`).trim() });
+    }, timeoutMs);
     ps.stdout.on('data', d => { out += d.toString(); });
     ps.stderr.on('data', d => { err += d.toString(); });
-    ps.on('exit', code => resolve({ code, out, err }));
-    ps.on('error', e => resolve({ code: -1, out, err: e.message }));
+    ps.on('exit', code => finish({ code, out, err }));
+    ps.on('error', e => finish({ code: -1, out, err: e.message }));
   });
 }
 
@@ -316,7 +355,7 @@ async function initDataAndStart() {
   // 首次随机生成后持久化，之后每次启动复用（否则重启后 psql 认证会失败）
   let superPass = store.get('pgSuperPassword');
   if (!superPass) {
-    superPass = crypto.randomBytes(18).toString('base64url');
+    superPass = randomSecret(18);
     store.set('pgSuperPassword', superPass);
   }
 
@@ -380,7 +419,9 @@ async function initDataAndStart() {
 
   // 3) 以超级用户建角色 + 建库
   //    host 连接走 pg_hba 的 md5，所以用 initdb 时设的 superPass 认证
-  const psqlEnv = { ...process.env, PGPASSWORD: superPass };
+  //    注意：必须包在 { env: ... } 里。直接传裸 env 表的话 PGPASSWORD 进不了子进程，
+  //    psql 会卡在密码提示上等输入（--no-password 让它缺口令时立刻报错退出）
+  const psqlEnv = { env: { ...process.env, PGPASSWORD: superPass } };
   emit('warn', { msg: '创建 gitea 角色和数据库...' });
 
   // 标识符不能带引号注入：只允许字母数字下划线
@@ -398,7 +439,8 @@ async function initDataAndStart() {
        END IF;
      END $$;`;
   const r1 = await runExe(getPsql(),
-    ['-h', host, '-p', String(port), '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-c', roleSql],
+    ['-h', host, '-p', String(port), '-U', 'postgres', '-d', 'postgres',
+      '--no-password', '-v', 'ON_ERROR_STOP=1', '-c', roleSql],
     psqlEnv);
   if (r1.code !== 0) {
     return { ok: false, error: `创建角色 ${dbUser} 失败: ${(r1.err || r1.out).trim()}` };
@@ -407,7 +449,7 @@ async function initDataAndStart() {
   // CREATE DATABASE 不能在事务/DO 块里跑，\gexec 又是 psql 元命令（-c 传进去不执行），
   // 所以：先查 pg_catalog，不存在才调 createdb.exe
   const r2 = await runExe(getPsql(),
-    ['-h', host, '-p', String(port), '-U', 'postgres', '-d', 'postgres', '-tAc',
+    ['-h', host, '-p', String(port), '-U', 'postgres', '-d', 'postgres', '--no-password', '-tAc',
       `SELECT 1 FROM pg_database WHERE datname = '${dbName}';`],
     psqlEnv);
   if (r2.code !== 0) {
@@ -415,7 +457,7 @@ async function initDataAndStart() {
   }
   if (r2.out.trim() !== '1') {
     const r3 = await runExe(getCreatedb(),
-      ['-h', host, '-p', String(port), '-U', 'postgres', '-O', dbUser, '-E', 'UTF8', dbName],
+      ['-h', host, '-p', String(port), '-U', 'postgres', '--no-password', '-O', dbUser, '-E', 'UTF8', dbName],
       psqlEnv);
     if (r3.code !== 0) {
       return { ok: false, error: `创建数据库 ${dbName} 失败: ${(r3.err || r3.out).trim()}` };
