@@ -20,6 +20,7 @@ const SHOTS = [
   { name: 'dashboard-dark', theme: 'dark', page: 'dashboard' },
   { name: 'dashboard-light', theme: 'light', page: 'dashboard' },
   { name: 'settings-dark', theme: 'dark', page: 'settings' },
+  { name: 'settings-app-dark', theme: 'dark', page: 'settings', tab: 'app' },
   { name: 'settings-light', theme: 'light', page: 'settings' },
   { name: 'firstrun-dark', theme: 'dark', page: 'dashboard', firstRun: true },
   { name: 'firstrun-light', theme: 'light', page: 'dashboard', firstRun: true },
@@ -107,6 +108,7 @@ app.whenReady().then(async () => {
             if (c) c.style.display = 'none';
           `}
           gotoPage('${shot.page}');
+          ${shot.tab ? `setSettingsTab('${shot.tab}');` : ''}
           await new Promise(r => setTimeout(r, 300));
           ${shot.scrollTo ? `
             const t = document.querySelector('${shot.scrollTo}');

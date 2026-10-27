@@ -102,7 +102,90 @@ function gotoPage(p) {
   if (p === 'backup') loadBackups();
   if (p === 'logs') loadLogs();
   if (p === 'giteaCfg') loadGiteaCfg();
-  if (p === 'settings') { loadSystemInfo(); giteaInstallInit(); pgInstallInit(); loadAbout(); loadIpOptions(); loadBootstrapCard(); }
+  if (p === 'settings') { loadSystemInfo(); giteaInstallInit(); pgInstallInit(); loadAbout(); loadIpOptions(); loadBootstrapCard(); loadAppSettingsFields(); refreshFwStatus(); }
+}
+
+/** 应用设置分区（主题 / 启动行为）+ 防火墙状态 */
+async function loadAppSettingsFields() {
+  if (config) {
+    const a = $('cfgAutoStart'); if (a) a.value = config.autoStartOnLaunch === false ? 'false' : 'true';
+    const b = $('cfgAutoBrowser'); if (b) b.value = config.autoOpenBrowser === false ? 'false' : 'true';
+    const s = $('cfgStartSsh'); if (s) s.value = config.startSshServer === false ? 'false' : 'true';
+  }
+  const t = await window.api.themeGet();
+  const sel = $('cfgTheme');
+  if (sel) sel.value = t?.theme === 'light' ? 'light' : 'dark';
+}
+
+/** 系统设置页的「访问与网络」卡：防火墙规则状态 + 克隆地址 */
+async function refreshFwStatus() {
+  const info = await window.api.networkInfo();
+  const el = $('fwStatus');
+  const msg = $('fwMsg');
+  if (!el) return;
+  if (info?.ok) {
+    const fw = info.firewall || {};
+    $('fwLanUrl').innerHTML = `<code>${escapeHtml(info.lanUrl || '-')}</code>`;
+    $('fwSshUrl').innerHTML = `<code>ssh://git@${ghEsc(info.domain || '127.0.0.1')}:${config.sshPort || 2222}/&lt;user&gt;/&lt;repo&gt;.git</code>`;
+    if (fw.exists) el.innerHTML = '<span class="pill ok">已放行</span>';
+    else el.innerHTML = `<span class="pill warn">待放行</span><span class="gh-hint"> Windows 防火墙默认拦截入站，同网段其他电脑可能连不上</span>`;
+    if (msg) msg.textContent = '';
+  } else {
+    el.innerHTML = '<span class="pill">检测失败</span>';
+    if (msg) msg.textContent = info?.error || '网络信息不可用';
+  }
+}
+
+async function fwEnsure() {
+  const btn = $('fwEnsureBtn');
+  if (btn) { btn.disabled = true; btn.textContent = '正在放行…'; }
+  const r = await window.api.ensureFirewall();
+  if (btn) { btn.disabled = false; btn.innerHTML = '<span class="icon i-shield"></span> 放行入站端口'; }
+  const msg = $('fwMsg');
+  if (r?.ok) {
+    if (msg) msg.textContent = '防火墙规则已创建';
+    toast('防火墙已放行 Gitea 端口', true);
+  } else {
+    if (msg) msg.textContent = r?.error || '放行失败';
+    toast('防火墙放行失败：' + ((r && r.error) || '需要管理员权限或 UAC 被取消'), false);
+  }
+  refreshFwStatus();
+}
+
+async function fwRemove() {
+  const r = await window.api.removeFirewall();
+  if (r?.ok) toast('防火墙规则已移除', true);
+  else toast('移除失败：' + ((r && r.error) || ''), false);
+  refreshFwStatus();
+}
+
+/** 系统设置页标签页切换：服务与凭据 / 应用与系统 */
+function setSettingsTab(tab) {
+  document.querySelectorAll('#page-settings .gh-tab').forEach(e => e.classList.toggle('active', e.dataset.tab === tab));
+  const service = $('settingsTabService'), app = $('settingsTabApp');
+  if (service) service.style.display = tab === 'service' ? '' : 'none';
+  if (app) app.style.display = tab === 'app' ? '' : 'none';
+}
+
+/** 应用与系统：启动行为（只改行为开关，不动服务端口，所以不重启 Gitea） */
+async function saveAppSettings() {
+  const patch = {
+    autoStartOnLaunch: $('cfgAutoStart').value === 'true',
+    autoOpenBrowser: $('cfgAutoBrowser').value === 'true'
+  };
+  await window.api.setConfig(patch);
+  Object.assign(config, patch);
+  const msg = $('appSettingsMsg');
+  if (msg) { msg.textContent = '已保存'; msg.style.color = 'var(--success)'; setTimeout(() => { msg.textContent = ''; }, 2500); }
+  toast('应用设置已保存');
+}
+
+/** 主题切换（与标题栏按钮共用 theme:set，选 system 时标题栏按钮跟系统走） */
+async function saveAppTheme() {
+  const v = $('cfgTheme').value;
+  const r = await window.api.themeSet(v);
+  if (v === 'dark' || v === 'light') applyTheme(v);
+  toast('主题已切换为' + (v === 'dark' ? '深色' : v === 'light' ? '浅色' : '跟随系统'));
 }
 
 // ============== 开箱即用凭据卡 ==============
@@ -341,6 +424,9 @@ async function loadConfig() {
   $('cfgPgDb').value = config.pgDatabase || '';
   $('cfgHttpPort').value = config.giteaPort || 3000;
   $('cfgSshPort').value = config.sshPort || 2222;
+  const ssh = $('cfgStartSsh'); if (ssh) ssh.value = config.startSshServer === false ? 'false' : 'true';
+  const as1 = $('cfgAutoStart'); if (as1) as1.value = config.autoStartOnLaunch === false ? 'false' : 'true';
+  const as2 = $('cfgAutoBrowser'); if (as2) as2.value = config.autoOpenBrowser === false ? 'false' : 'true';
   $('cfgDomain').value = config.domain || '';
   $('cfgAdminUser').value = config.adminUser || 'gitadmin';
   $('connHttp').textContent = `http://${config.domain || '127.0.0.1'}:${config.giteaPort || 3000}`;
@@ -599,6 +685,7 @@ async function saveSettings() {
     pgHost: $('cfgPgHost').value, pgPort: +$('cfgPgPort').value,
     pgUser: $('cfgPgUser').value, pgPassword: $('cfgPgPwd').value, pgDatabase: $('cfgPgDb').value,
     giteaPort: +$('cfgHttpPort').value, sshPort: +$('cfgSshPort').value,
+    startSshServer: $('cfgStartSsh').value === 'true',
     domain: $('cfgDomain').value,
     adminUser: $('cfgAdminUser').value
   };

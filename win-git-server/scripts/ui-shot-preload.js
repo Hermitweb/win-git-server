@@ -118,6 +118,7 @@ const api = {
     attachmentPath: 'C:\\Users\\Admin\\AppData\\Roaming\\WinGitServer\\data\\attachments',
     avatarPath: 'C:\\Users\\Admin\\AppData\\Roaming\\WinGitServer\\data\\avatars',
     autoBackupEnabled: true, autoBackupPreset: 'weekly', autoBackupKeep: 10,
+    startSshServer: true, autoStartOnLaunch: true, autoOpenBrowser: true,
     lastAutoBackupAt: new Date(Date.now() - 86400000 * 2).toISOString(), lastAutoBackupOk: true
   }),
   setConfig: async () => ({ ok: true }),

@@ -606,17 +606,13 @@
 
     <!-- 系统设置 -->
     <div class="page" id="page-settings">
-      <div class="card">
-        <h2><span class="icon i-storage"></span> PostgreSQL 连接 <span class="hint">本机便携版通常无需修改</span></h2>
-        <p class="gh-hint" style="margin:0 0 12px">开箱即用时应用已自动初始化并拉起本机便携版 PG；以下参数用于连接<b>外部 PostgreSQL</b> 或调整端口等高级场景。</p>
-        <div class="form-row"><label>主机</label><input id="cfgPgHost" placeholder="127.0.0.1" /></div>
-        <div class="form-row"><label>端口</label><input id="cfgPgPort" type="number" min="1" max="65535" placeholder="5432" /></div>
-        <div class="form-row"><label>数据库用户</label><input id="cfgPgUser" placeholder="gitea" /></div>
-        <div class="form-row"><label>密码</label><input id="cfgPgPwd" type="password" placeholder="留空 = 不修改" /></div>
-        <div class="form-row"><label>数据库名</label><input id="cfgPgDb" placeholder="gitea" /></div>
+      <div class="gh-tabs">
+        <button class="gh-tab active" data-tab="service" onclick="setSettingsTab('service')">服务与凭据</button>
+        <button class="gh-tab" data-tab="app" onclick="setSettingsTab('app')">应用与系统</button>
       </div>
+      <div id="settingsTabService">
       <div class="card">
-        <h2><span class="icon i-gear"></span> 服务端口与域名</h2>
+        <h2><span class="icon i-gear"></span> 服务端口与网络</h2>
         <div class="form-row"><label>HTTP 端口</label><input id="cfgHttpPort" type="number" min="1" max="65535" placeholder="3000" /></div>
         <div class="form-row"><label>SSH 端口</label><input id="cfgSshPort" type="number" min="1" max="65535" placeholder="2222" /></div>
         <div class="form-row">
@@ -625,7 +621,40 @@
           <button class="btn btn-default btn-sm" onclick="autoDetectDomain()" title="探测本机局域网 IP"><span class="icon i-search"></span> 自动探测</button>
           <datalist id="ipList"></datalist>
         </div>
-        <p class="gh-hint" style="margin:0 0 0 142px">改端口后需要重新放行防火墙（仪表盘可一键处理）；改 IP 后其他电脑的克隆地址会跟着变。</p>
+        <div class="form-row">
+          <label>SSH 服务</label>
+          <select id="cfgStartSsh">
+            <option value="true">启用（Git 走 SSH 克隆）</option>
+            <option value="false">停用（仅 HTTP/HTTPS）</option>
+          </select>
+        </div>
+        <p class="gh-hint" style="margin:0">改端口后需要重新放行防火墙（下方「访问与网络」卡可一键处理）；改 IP 后其他电脑的克隆地址会跟着变。</p>
+      </div>
+      <div class="card">
+        <h2><span class="icon i-shield"></span> 访问与网络</h2>
+        <table style="font-size:12px;margin-bottom:12px">
+          <tbody>
+            <tr><td style="color:var(--text-soft);width:140px">防火墙状态</td><td id="fwStatus"><span class="pill warn">检测中…</span></td></tr>
+            <tr><td style="color:var(--text-soft)">局域网克隆地址</td><td id="fwLanUrl"><code>http://127.0.0.1:3000/</code></td></tr>
+            <tr><td style="color:var(--text-soft)">SSH 地址</td><td id="fwSshUrl"><code>ssh://git@127.0.0.1:2222/&lt;user&gt;/&lt;repo&gt;.git</code></td></tr>
+          </tbody>
+        </table>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-primary btn-sm" id="fwEnsureBtn" onclick="fwEnsure()"><span class="icon i-shield"></span> 放行入站端口</button>
+          <button class="btn btn-default btn-sm" id="fwRemoveBtn" onclick="fwRemove()"><span class="icon i-trash"></span> 移除规则</button>
+          <button class="btn btn-default btn-sm" onclick="openGitea()"><span class="icon i-external"></span> 打开 Gitea Web</button>
+          <span class="gh-hint" id="fwMsg" style="margin:0;align-self:center"></span>
+        </div>
+        <p class="gh-hint" style="margin:8px 0 0">放行 / 移除需要管理员权限（系统会弹 UAC）；改完 HTTP 端口请重新放行。</p>
+      </div>
+      <div class="card">
+        <h2><span class="icon i-storage"></span> PostgreSQL <span class="hint">本机便携版通常无需修改</span></h2>
+        <p class="gh-hint" style="margin:0 0 12px">开箱即用时应用已自动初始化并拉起本机便携版 PG；以下参数用于连接<b>外部 PostgreSQL</b> 或调整端口等高级场景。</p>
+        <div class="form-row"><label>主机</label><input id="cfgPgHost" placeholder="127.0.0.1" /></div>
+        <div class="form-row"><label>端口</label><input id="cfgPgPort" type="number" min="1" max="65535" placeholder="5432" /></div>
+        <div class="form-row"><label>数据库用户</label><input id="cfgPgUser" placeholder="gitea" /></div>
+        <div class="form-row"><label>密码</label><input id="cfgPgPwd" type="password" placeholder="留空 = 不修改" /></div>
+        <div class="form-row"><label>数据库名</label><input id="cfgPgDb" placeholder="gitea" /></div>
       </div>
       <div class="card">
         <h2><span class="icon i-users"></span> 管理员账号</h2>
@@ -694,6 +723,40 @@
         <p style="font-size:11px;color:var(--text-mute);margin:8px 0 0 0" id="pgInstallPath"></p>
       </div>
 
+      </div><!-- /settingsTabService -->
+      <div id="settingsTabApp" style="display:none">
+      <div class="card">
+        <h2><span class="icon i-play"></span> 启动行为</h2>
+        <div class="form-row">
+          <label>启动应用时</label>
+          <select id="cfgAutoStart">
+            <option value="true">自动启动 Gitea 服务</option>
+            <option value="false">仅打开窗口，服务手动启动</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <label>服务就绪后</label>
+          <select id="cfgAutoBrowser">
+            <option value="true">自动打开浏览器进入 Gitea</option>
+            <option value="false">不打开浏览器</option>
+          </select>
+        </div>
+        <button class="btn btn-primary btn-sm" onclick="saveAppSettings()">保存应用设置</button>
+        <span class="gh-hint" id="appSettingsMsg" style="margin:0;align-self:center"></span>
+      </div>
+      <div class="card">
+        <h2><span class="icon i-sun"></span> 界面</h2>
+        <div class="form-row">
+          <label>主题</label>
+          <select id="cfgTheme" onchange="saveAppTheme()">
+            <option value="dark">深色</option>
+            <option value="light">浅色</option>
+            <option value="system">跟随系统</option>
+          </select>
+        </div>
+        <p class="gh-hint" style="margin:0">标题栏的日/夜按钮与此同步。</p>
+      </div>
+
       <div class="card" style="margin-top:14px">
         <h2><span class="icon i-search"></span> 版本检测</h2>
         <p style="font-size:13px;color:var(--text-soft);margin-bottom:12px">
@@ -759,6 +822,7 @@
           <button class="btn btn-default btn-sm" onclick="window.open('https://github.com/Hermitweb/win-git-server/issues','_blank')"><span class="icon i-external"></span> 报告问题</button>
         </div>
       </div>
+      </div><!-- /settingsTabApp -->
     </div>
 
   </div>

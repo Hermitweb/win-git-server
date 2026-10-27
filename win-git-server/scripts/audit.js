@@ -495,6 +495,17 @@ test('AUDIT: 设置页含 PG / 版本检测 / About 三个卡', () => {
   }
 });
 
+test('AUDIT: 系统设置页分两个 tab（服务与凭据 / 应用与系统），应用 tab 含启动行为与主题', () => {
+  for (const id of ['settingsTabService', 'settingsTabApp', 'fwStatus', 'fwEnsureBtn',
+                    'cfgAutoStart', 'cfgAutoBrowser', 'cfgStartSsh', 'cfgTheme']) {
+    assert.ok(index.includes(`id="${id}"`), `设置页缺 ${id}`);
+  }
+  assert.ok(/function\s+setSettingsTab/.test(renderer), '缺 setSettingsTab');
+  assert.ok(/function\s+refreshFwStatus/.test(renderer), '缺 refreshFwStatus');
+  assert.ok(/function\s+saveAppSettings/.test(renderer), '缺 saveAppSettings');
+  assert.ok(/startSshServer:.*cfgStartSsh/.test(renderer), '保存服务设置未含 SSH 开关');
+});
+
 test('AUDIT: giteaInstallInit 在 settings 页面跳转时被调用（修 freeze bug）', () => {
   assert.ok(/if\s*\(\s*p\s*===\s*['"]settings['"]\s*\)\s*\{[^}]*giteaInstallInit/.test(renderer),
     'gotoPage(settings) 未调用 giteaInstallInit，会导致卡片永远停在「检测中…」');
