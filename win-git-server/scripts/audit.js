@@ -202,8 +202,9 @@ test('AUDIT: renderer.js 里 document.querySelector 的选择器在 index.html �
   for (const sel of selectors) {
     if (sel.includes('[') || sel.includes(':') || sel.includes(' ')) continue;  // 复杂选择器不静态判定
     if (sel.startsWith('.')) {
-      const cls = sel.slice(1);
-      if (!htmlClasses.has(cls)) bad.push(sel);
+      // 复合 class（.page.active）按 . 拆段，每段都出现才算找到
+      const missing = sel.slice(1).split('.').filter(Boolean).filter(c => !htmlClasses.has(c));
+      if (missing.length) bad.push(sel);
     } else if (sel.startsWith('#')) {
       const id = sel.slice(1);
       if (!htmlIds.has(id) && !dynamicIds.has(id)) bad.push(sel);

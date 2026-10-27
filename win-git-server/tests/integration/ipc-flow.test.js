@@ -51,7 +51,8 @@ const METHOD_WHITELIST = {
     /^\/api\/v1\/user$/,
     /^\/api\/v1\/user\/repos$/,
     /^\/api\/v1\/users\/[^/]+\/repos(\?.*)?$/,
-    /^\/api\/v1\/users\/[^/]+\/actions(\?.*)?$/
+    /^\/api\/v1\/users\/[^/]+\/actions(\?.*)?$/,
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/branch_protections$/
   ],
   POST: [
     /^\/api\/v1\/admin\/users$/,
@@ -60,14 +61,20 @@ const METHOD_WHITELIST = {
     /^\/api\/v1\/repos\/migrate$/,
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/mirrors$/,
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/issues$/,
-    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/issues\/\d+\/comments$/
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/issues\/\d+\/comments$/,
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/transfer$/,
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/branch_protections$/
   ],
   PUT: [
     /^\/api\/v1\/admin\/users\/[^/]+$/
   ],
+  PATCH: [
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/branch_protections\/[^/]+$/
+  ],
   DELETE: [
     /^\/api\/v1\/repos\/[^/]+\/[^/]+$/,
-    /^\/api\/v1\/admin\/users\/[^/]+$/
+    /^\/api\/v1\/admin\/users\/[^/]+$/,
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/branch_protections\/[^/]+$/
   ]
 };
 function isAllowed(method, p) {
@@ -103,6 +110,18 @@ test('白名单：PUT 其余路径仍拒绝', () => {
 test('白名单：GET 用户仓库 / 最近活动 允许', () => {
   assert.equal(isAllowed('GET', '/api/v1/users/zhangsan/repos?limit=100'), true);
   assert.equal(isAllowed('GET', '/api/v1/users/zhangsan/actions?limit=5'), true);
+});
+
+test('白名单：仓库转移 / 分支保护（Gitea 1.22 rule_name）', () => {
+  assert.equal(isAllowed('POST', '/api/v1/repos/gitadmin/frontend/transfer'), true, '转移应放行');
+  assert.equal(isAllowed('GET', '/api/v1/repos/gitadmin/frontend/branch_protections'), true);
+  assert.equal(isAllowed('POST', '/api/v1/repos/gitadmin/frontend/branch_protections'), true);
+  assert.equal(isAllowed('PATCH', '/api/v1/repos/gitadmin/frontend/branch_protections/main'), true);
+  assert.equal(isAllowed('DELETE', '/api/v1/repos/gitadmin/frontend/branch_protections/main'), true);
+  // 通配规则名要能通过 URL 编码删掉
+  assert.equal(isAllowed('DELETE', '/api/v1/repos/gitadmin/frontend/branch_protections/release%2F%2A%2A'), true);
+  // 但 PATCH 其他路径仍要拒绝
+  assert.equal(isAllowed('PATCH', '/api/v1/repos/gitadmin/frontend'), false);
 });
 
 test('白名单：PATCH 一律拒绝', () => {

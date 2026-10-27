@@ -150,4 +150,56 @@ function summarize(items) {
   return 'ok';
 }
 
-module.exports = { runChecks, summarize, pingGitea, probePort };
+// ============== Gitea 进程资源采样（CPU% / 内存，供曲线图轮询） ==============
+let lastProcSample = null; // { cpuMs, at }
+
+/**
+ * 采样 Gitea 子进程资源：CPU%（相对单核）与内存 RSS（MB）。
+ * CPU 用 TotalProcessorTime 两次采样的差值除以真实间隔；
+ * 未运行 / 进程已退出返回 { running:false }。采样本身只读。
+ * @returns {Promise<{running:boolean, pid?:number, cpu?:number, memMB?:number}>}
+ */
+function giteaProcStats() {
+  const p = gitea.processRef ? gitea.processRef() : null;
+  if (!p || p.pid == null || p.exitCode != null || p.killed) {
+    lastProcSample = null;
+    return Promise.resolve({ running: false });
+  }
+  const pid = p.pid;
+  return new Promise(resolve => {
+    let ps;
+    try {
+      ps = require('child_process').spawn('powershell.exe', [
+        '-NoProfile', '-NonInteractive', '-Command',
+        `$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; ` +
+        'if ($p) { [Math]::Round($p.TotalProcessorTime.TotalMilliseconds), $p.WorkingSet64 -join "," }'
+      ], { windowsHide: true });
+    } catch { return resolve({ running: false }); }
+    let out = '';
+    const timer = setTimeout(() => { try { ps.kill(); } catch {} resolve({ running: true, pid }); }, 4000);
+    ps.stdout.on('data', d => { out += d; });
+    ps.on('error', () => { clearTimeout(timer); resolve({ running: true, pid }); });
+    ps.on('exit', () => {
+      clearTimeout(timer);
+      const line = (out || '').trim().split(/\r?\n/).filter(Boolean).pop() || '';
+      const [cpuMsStr, wsStr] = line.split(',');
+      const cpuMs = Number(cpuMsStr);
+      const ws = Number(wsStr);
+      if (!Number.isFinite(cpuMs)) return resolve({ running: false }); // 进程没了
+      let cpu;
+      const now = Date.now();
+      if (lastProcSample && lastProcSample.pid === pid && now > lastProcSample.at) {
+        const dtSec = (now - lastProcSample.at) / 1000;
+        cpu = Math.max(0, Math.min(100 * 8, ((cpuMs - lastProcSample.cpuMs) / 1000 / dtSec) * 100));
+      }
+      lastProcSample = { pid, cpuMs, at: now };
+      resolve({
+        running: true, pid,
+        cpu: cpu == null ? undefined : Math.round(cpu * 10) / 10,
+        memMB: Number.isFinite(ws) ? Math.round(ws / 1024 / 1024) : undefined
+      });
+    });
+  });
+}
+
+module.exports = { runChecks, summarize, pingGitea, probePort, giteaProcStats };

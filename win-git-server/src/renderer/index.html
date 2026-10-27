@@ -166,6 +166,14 @@
           <button class="btn btn-primary btn-sm" onclick="runHealth()"><span class="icon i-search"></span> 一键体检</button>
           <button class="btn btn-default btn-sm" onclick="exportDiag()"><span class="icon i-download"></span> 导出故障报告</button>
         </div>
+        <div id="procChartBox" style="margin-top:10px">
+          <div style="font-size:12px;color:var(--text-mute);margin-bottom:4px;display:flex;justify-content:space-between">
+            <span>Gitea 进程资源（每 5 秒采样，最近 30 点）</span>
+            <span id="procNow">-</span>
+          </div>
+          <canvas id="procChart" width="600" height="72" style="width:100%;max-width:600px;display:block"></canvas>
+          <div style="font-size:11px;color:var(--text-mute);margin-top:2px"><span style="color:#4a7dff">■</span> 内存 MB　<span style="color:#f59e0b">■</span> CPU%（相对单核）</div>
+        </div>
         <p class="gh-hint" style="margin:8px 0 0">体检项：Gitea 响应 / 防火墙 / PostgreSQL / 仓库磁盘 / Gitea 版本 / 备份。故障报告会把配置（密码打码）+ 版本 + 体检结果 + 最近日志打包成 zip，发 issue 时用得上。</p>
       </div>
       <div class="card" id="ipChangeCard" style="display:none;border-left:4px solid var(--warning)">
@@ -215,6 +223,12 @@
             <label><input type="checkbox" id="editRepoPrivate" /> 私有（取消勾选 = 公开）</label>
             <label><input type="checkbox" id="editRepoArchived" /> 归档（只读，禁止推送；随时可取消归档恢复）</label>
           </div>
+          <div class="form-row" style="margin-top:10px">
+            <label>转移给</label>
+            <input id="editRepoTransfer" placeholder="目标用户/组织名（留空 = 不转移）" style="width:220px" />
+            <button class="btn btn-danger btn-sm" onclick="transferRepo()">转移所有权</button>
+          </div>
+          <p class="gh-hint" style="margin:0 0 10px 142px">转移后克隆地址里的 owner 会变，所有同事要重新配地址；需要双重确认。</p>
           <div style="display:flex;gap:8px">
             <button class="btn btn-primary btn-sm" onclick="saveRepoEdit()">保存修改</button>
             <button class="btn btn-default btn-sm" onclick="closeRepoEdit()">取消</button>

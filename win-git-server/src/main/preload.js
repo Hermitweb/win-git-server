@@ -56,6 +56,7 @@ const api = {
   commentIssue:  (p) => invoke('issue:comment', p),
   lanIp:         () => invoke('net:lanIp'),
   healthCheck:   () => invoke('health:check'),
+  monitorProc:   () => invoke('monitor:proc'),
   diagReport:    () => invoke('diag:report'),
   configExport:  () => invoke('config:export'),
   configImport:  (data) => invoke('config:import', data),

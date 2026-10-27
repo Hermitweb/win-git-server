@@ -80,6 +80,8 @@ const METHOD_WHITELIST = {
     /^\/api\/v1\/orgs$/,
     /^\/api\/v1\/orgs\/[^/]+\/members$/,
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/collaborators$/,
+    // 分支保护规则（branches tab 显示保护状态用）
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/branch_protections$/,
     // 镜像同步状态（admin 视角看所有镜像仓库的同步结果）
     /^\/api\/v1\/admin\/repos/,
     /^\/api\/v1\/admin\/users$/,
@@ -100,24 +102,30 @@ const METHOD_WHITELIST = {
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/push_mirrors$/, // 推送镜像（Gitea 1.22 端点）
     // 权限授权
     /^\/api\/v1\/orgs\/[^/]+\/members$/,            // 组织加成员（role: read/write/admin）
-    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/collaborators\/[^/]+$/ // 仓库加协作者（permission）
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/collaborators\/[^/]+$/, // 仓库加协作者（permission）
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/transfer$/,   // 仓库转移（new_owner）
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/branch_protections$/ // 新建分支保护规则
   ],
   PUT: [
-    /^\/api\/v1\/repos\/[^/]+\/[^/]+$/,             // 更新仓库（改名/描述/可见性）
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+$/,             // 更新仓库（改名/描述/可见性/归档）
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/issues\/\d+$/, // 关闭/重开 Issue
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/pulls\/\d+$/,  // 关闭 PR
     /^\/api\/v1\/admin\/users\/[^/]+$/               // 改角色/锁定（is_admin / login_disabled）
+  ],
+  PATCH: [
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/branch_protections\/[^/]+$/ // 改分支保护规则
   ],
   DELETE: [
     /^\/api\/v1\/repos\/[^/]+\/[^/]+$/,             // 删除仓库（body 可带 auto_mirror/remove_mirror）
     /^\/api\/v1\/admin\/users\/[^/]+$/,             // 删除用户
     /^\/api\/v1\/orgs\/[^/]+\/members\/[^/]+$/,     // 移出组织
-    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/collaborators\/[^/]+$/ // 取消协作者
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/collaborators\/[^/]+$/, // 取消协作者
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/branch_protections\/[^/]+$/ // 删除分支保护规则
   ]
 };
 function isAllowed(method, p) {
   const list = METHOD_WHITELIST[method.toUpperCase()];
-  if (!list) return false;                            // PUT/PATCH 一律禁
+  if (!list) return false;                            // 未列出的方法（如 OPTIONS/HEAD）一律禁
   return list.some(re => re.test(p));
 }
 
@@ -676,6 +684,8 @@ safeHandle('health:check', async () => {
   const checks = await health.runChecks();
   return { ok: true, checks, overall: health.summarize(checks) };
 });
+// Gitea 进程资源采样（仪表盘曲线图每 5s 轮一次；CPU% 要两次采样才能算，首次返回 undefined）
+safeHandle('monitor:proc', () => health.giteaProcStats());
 safeHandle('diag:report', async () => {
   const r = await diagReport.buildReport();
   return r;

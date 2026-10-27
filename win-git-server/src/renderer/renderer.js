@@ -660,6 +660,77 @@ async function loadDashboard() {
   refreshServiceStatus();
   runHealth();
   checkLanIpChange();
+  pollProcChart(); // 曲线图轮询自带节流：非仪表盘页自动停
+}
+
+// ============== Gitea 进程资源曲线（内存 / CPU，最近 30 点） ==============
+const procSamples = []; // [{cpu, memMB}]
+let procChartTimer = null;
+
+/** 每 5 秒采一次；只在仪表盘激活时跑，离开页面自动停 */
+function pollProcChart() {
+  clearTimeout(procChartTimer);
+  const active = document.querySelector('.page.active');
+  if (!active || active.id !== 'page-dashboard' || !$('procChart')) return;
+  sampleProcOnce().finally(() => {
+    procChartTimer = setTimeout(pollProcChart, 5000);
+  });
+}
+
+async function sampleProcOnce() {
+  const r = await window.api.monitorProc();
+  if (r?.running) {
+    if (r.cpu != null || r.memMB != null) {
+      procSamples.push({ cpu: r.cpu ?? 0, memMB: r.memMB ?? 0 });
+      if (procSamples.length > 30) procSamples.shift();
+      drawProcChart();
+      const now = $('procNow');
+      if (now) now.textContent =
+        `CPU ${r.cpu != null ? r.cpu + '%' : '…'} · 内存 ${r.memMB != null ? r.memMB + ' MB' : '…'}`;
+    }
+  } else {
+    // 未运行：清空曲线并提示
+    procSamples.length = 0;
+    drawProcChart();
+    const now = $('procNow');
+    if (now) now.textContent = 'Gitea 未运行';
+  }
+}
+
+/** 双线 sparkline：内存（蓝，主轴）+ CPU%（橙，归一化各自最大值） */
+function drawProcChart() {
+  const cv = $('procChart');
+  if (!cv) return;
+  const ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  // 背景网格
+  ctx.strokeStyle = 'rgba(127,127,127,.18)';
+  ctx.lineWidth = 1;
+  for (let i = 1; i < 4; i++) {
+    const y = (H / 4) * i;
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+  }
+  if (!procSamples.length) {
+    ctx.fillStyle = 'rgba(127,127,127,.5)';
+    ctx.font = '11px sans-serif';
+    ctx.fillText('暂无采样（Gitea 运行后每 5 秒记录一次）', 10, H / 2 + 4);
+    return;
+  }
+  const drawLine = (vals, color) => {
+    const max = Math.max(...vals, 1);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    vals.forEach((v, i) => {
+      const x = procSamples.length > 1 ? (i / (vals.length - 1)) * (W - 8) + 4 : W / 2;
+      const y = H - 6 - (v / max) * (H - 14);
+      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  };
+  drawLine(procSamples.map(s => s.memMB), '#4a7dff');
+  drawLine(procSamples.map(s => s.cpu), '#f59e0b');
 }
 
 /** 一键体检：仪表盘「服务体检」卡，单项失败不影响整张卡 */
@@ -1054,11 +1125,34 @@ function editRepo(fullName) {
   $('editRepoDesc').value = x.description || '';
   $('editRepoPrivate').checked = !!x.private;
   $('editRepoArchived').checked = !!x.archived;
+  $('editRepoTransfer').value = '';
 }
 
 function closeRepoEdit() {
   $('repoEditPanel').style.display = 'none';
   repoEditTarget = '';
+}
+
+/**
+ * 转移仓库所有权（编辑面板）：Gitea POST /repos/x/transfer {new_owner}。
+ * 高危操作：owner 变了克隆地址全变 —— 两次确认，第二次要求输入仓库名。
+ */
+async function transferRepo() {
+  if (!repoEditTarget) return;
+  const target = ($('editRepoTransfer').value || '').trim();
+  if (!target) return toast('请填写目标用户 / 组织名', false);
+  if (!confirm(`确认把 ${repoEditTarget} 转移给「${target}」？\n转移后克隆地址会变成 ${target}/…，所有同事的远程地址都要更新。`)) return;
+  const typed = prompt(`高危操作确认：请输入完整仓库名（${repoEditTarget}）以继续`);
+  if (typed !== repoEditTarget) return toast('输入不一致，已取消转移', false);
+  const [owner, repo] = repoEditTarget.split('/');
+  const r = await window.api.call('POST', `/api/v1/repos/${owner}/${repo}/transfer`, { new_owner: target });
+  if (r?.ok) {
+    toast(`已转移给 ${target}，请把新的克隆地址发给同事`, true);
+    closeRepoEdit();
+    await loadRepos();
+  } else {
+    toast('转移失败：' + ((r && r.data && (r.data.message || r.data)) || (r && r.error) || ''), false);
+  }
 }
 
 /** 保存仓库修改：PUT 更新（改名 / 描述 / 可见性 / 归档） */
@@ -1182,6 +1276,29 @@ async function postIssueComment(full, number) {
   }
 }
 
+/** 保护分支：POST branch_protections（禁直推，改动必须走 PR）；Gitea 1.22 用 rule_name */
+async function protectBranch(full, branch) {
+  if (!confirm(`保护分支 ${branch}？保护后禁止直接 push，改动必须通过 PR 合入。`)) return;
+  const [owner, repo] = full.split('/');
+  const body = {
+    rule_name: branch,
+    branch_name: branch, // 1.22 已废弃但仍接受，带上兼容旧版本
+    enable_push: false
+  };
+  const r = await window.api.call('POST', `/api/v1/repos/${owner}/${repo}/branch_protections`, body);
+  if (r?.ok) { toast(`${branch} 已受保护`, true); setRepoDetailTab('branches'); }
+  else toast('保护失败：' + ((r && r.data && (r.data.message || r.data)) || (r && r.error) || ''), false);
+}
+
+/** 解除分支保护：DELETE branch_protections/{rule_name} */
+async function unprotectBranch(full, branch) {
+  if (!confirm(`解除 ${branch} 的保护？解除后所有人都能直接 push。`)) return;
+  const [owner, repo] = full.split('/');
+  const r = await window.api.call('DELETE', `/api/v1/repos/${owner}/${repo}/branch_protections/${encodeURIComponent(branch)}`);
+  if (r?.ok) { toast(`${branch} 已解除保护`, true); setRepoDetailTab('branches'); }
+  else toast('解除失败：' + ((r && r.data && (r.data.message || r.data)) || (r && r.error) || ''), false);
+}
+
 /** 新建 Issue（仓库详情 issues tab 顶部表单） */
 async function createIssueForRepo(full) {
   const title = $('newIssueTitle')?.value.trim();
@@ -1253,16 +1370,25 @@ async function loadRepoDetailTab(tab) {
         </tr>`).join('')}</tbody></table>`
       : '<div class="empty">该仓库没有 PR</div>';
   } else if (tab === 'branches') {
+    // 分支保护规则列表（Gitea 1.22：rule_name 为准；branches 的 protected 字段来自分支本身）
+    const protR = await window.api.call('GET', `/api/v1/repos/${owner}/${repo}/branch_protections`);
+    const protRules = protR?.ok ? (protR.data || []) : [];
     r = await window.api.call('GET', api + 'branches?limit=100');
     if (!r?.ok) { body.innerHTML = '<div class="empty">加载失败</div>'; return; }
     const list = r.data || [];
-    body.innerHTML = list.length ? `<table><thead><tr><th>分支</th><th>保护</th><th>HEAD 提交</th></tr></thead>
+    body.innerHTML = list.length ? `<table><thead><tr><th>分支</th><th>保护状态</th><th>HEAD 提交</th><th>操作</th></tr></thead>
       <tbody>${list.map(x => `
         <tr>
           <td><code>${escapeHtml(x.name)}</code></td>
-          <td>${x.protected ? '<span class="pill warn">受保护</span>' : ''}</td>
+          <td>${x.protected ? '<span class="pill warn">受保护（禁直推）</span>' : '<span class="pill">未保护</span>'}</td>
           <td>${escapeHtml((x.commit?.message || '').split('\n')[0].slice(0, 60))}</td>
-        </tr>`).join('')}</tbody></table>`
+          <td style="white-space:nowrap">
+            ${x.protected
+              ? `<button class="btn btn-default btn-sm" onclick="unprotectBranch('${full}','${ghEsc(x.name)}')">解除保护</button>`
+              : `<button class="btn btn-default btn-sm" title="禁止直接 push，改动必须走 PR" onclick="protectBranch('${full}','${ghEsc(x.name)}')">保护</button>`}
+          </td>
+        </tr>`).join('')}</tbody></table>
+      ${protRules.length && !list.some(b => b.protected) ? '<p class="gh-hint" style="margin-top:8px">存在保护规则但列表里没有受保护分支（规则可能是通配的），到 Gitea Web 后台可查看完整规则。</p>' : ''}`
       : '<div class="empty">该仓库还没有分支</div>';
   } else if (tab === 'commits') {
     r = await window.api.call('GET', api + 'commits?limit=30');

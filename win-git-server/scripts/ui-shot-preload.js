@@ -41,6 +41,7 @@ const api = {
   createIssue: async () => ({ ok: true, number: 4 }),
   commentIssue: async () => ({ ok: true }),
   lanIp: async () => '192.168.15.205',
+  monitorProc: async () => ({ running: true, pid: 4242, cpu: 2.4, memMB: 86 }),
   getLogs: async () => ({ ok: true, stdout: [], stderr: [] }),
   clearLogs: async () => ({ ok: true }),
   getLogFiles: async () => ({
@@ -224,6 +225,14 @@ const api = {
     if (p.startsWith('/api/v1/orgs')) {
       return { ok: true, data: [
         { full_name: 'acme', description: 'Acme 团队' }
+      ] };
+    }
+    // 分支保护规则（branches tab 会先拉这个）
+    if (p.includes('/branch_protections')) {
+      if (method === 'POST' || method === 'PATCH') return { ok: true, data: { rule_name: 'main', enable_push: false } };
+      if (method === 'DELETE') return { ok: true };
+      return { ok: true, data: [
+        { rule_name: 'main', branch_name: 'main', enable_push: false }
       ] };
     }
     // 仓库详情（Issue / PR / 分支 / 提交）与协作者
