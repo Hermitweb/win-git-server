@@ -83,6 +83,8 @@ const METHOD_WHITELIST = {
     /^\/api\/v1\/admin\/repos/,
     /^\/api\/v1\/admin\/users$/,
     /^\/api\/v1\/users\/[^/]+\/tokens$/,            // 列出 token
+    /^\/api\/v1\/users\/[^/]+\/repos(\?.*)?$/,   // 用户仓库（按用户看仓库数）
+    /^\/api\/v1\/users\/[^/]+\/actions(\?.*)?$/,   // 用户最近活动（最近提交时间）
     /^\/api\/v1\/version$/,
     /^\/api\/v1\/user$/,
     /^\/api\/v1\/user\/repos$/
@@ -100,7 +102,8 @@ const METHOD_WHITELIST = {
   PUT: [
     /^\/api\/v1\/repos\/[^/]+\/[^/]+$/,             // 更新仓库（改名/描述/可见性）
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/issues\/\d+$/, // 关闭/重开 Issue
-    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/pulls\/\d+$/   // 关闭 PR
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/pulls\/\d+$/,  // 关闭 PR
+    /^\/api\/v1\/admin\/users\/[^/]+$/               // 改角色/锁定（is_admin / login_disabled）
   ],
   DELETE: [
     /^\/api\/v1\/repos\/[^/]+\/[^/]+$/,             // 删除仓库（body 可带 auto_mirror/remove_mirror）
@@ -600,6 +603,8 @@ safeHandle('version:checkAll', (_e, opts) => versionCheck.checkAll(opts || {}));
 ipcMain.handle('bootstrap:credentials', () => bootstrap.credentialsSummary());
 safeHandle('bootstrap:prepare', () => bootstrap.prepareBackend());
 safeHandle('bootstrap:finish', () => bootstrap.finishGiteaSetup());
+// 管理员帮用户改密码（OpenAPI 无此能力，走 Gitea CLI）
+safeHandle('user:changePassword', (_e, p) => bootstrap.adminChangePassword(p?.username, p?.password));
 
 // 引导进度广播到渲染端（首启自动初始化时显示每一步）
 function emitBootstrap(event, payload) {

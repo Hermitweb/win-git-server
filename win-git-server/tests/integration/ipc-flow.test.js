@@ -49,7 +49,9 @@ const METHOD_WHITELIST = {
     /^\/api\/v1\/users\/[^/]+\/tokens$/,
     /^\/api\/v1\/version$/,
     /^\/api\/v1\/user$/,
-    /^\/api\/v1\/user\/repos$/
+    /^\/api\/v1\/user\/repos$/,
+    /^\/api\/v1\/users\/[^/]+\/repos(\?.*)?$/,
+    /^\/api\/v1\/users\/[^/]+\/actions(\?.*)?$/
   ],
   POST: [
     /^\/api\/v1\/admin\/users$/,
@@ -57,6 +59,9 @@ const METHOD_WHITELIST = {
     /^\/api\/v1\/users\/[^/]+\/tokens$/,
     /^\/api\/v1\/repos\/migrate$/,
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/mirrors$/
+  ],
+  PUT: [
+    /^\/api\/v1\/admin\/users\/[^/]+$/
   ],
   DELETE: [
     /^\/api\/v1\/repos\/[^/]+\/[^/]+$/,
@@ -85,8 +90,17 @@ test('白名单：DELETE /api/v1/repos/admin/myrepo 允许', () => {
   assert.equal(isAllowed('DELETE', '/api/v1/repos/admin/myrepo'), true);
 });
 
-test('白名单：PUT 一律拒绝', () => {
+test('白名单：PUT admin/users/x 允许（改角色 / 锁定）', () => {
+  assert.equal(isAllowed('PUT', '/api/v1/admin/users/zhangsan'), true);
+});
+
+test('白名单：PUT 其余路径仍拒绝', () => {
   assert.equal(isAllowed('PUT', '/api/v1/repos/whatever'), false);
+});
+
+test('白名单：GET 用户仓库 / 最近活动 允许', () => {
+  assert.equal(isAllowed('GET', '/api/v1/users/zhangsan/repos?limit=100'), true);
+  assert.equal(isAllowed('GET', '/api/v1/users/zhangsan/actions?limit=5'), true);
 });
 
 test('白名单：PATCH 一律拒绝', () => {

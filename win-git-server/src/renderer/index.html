@@ -201,10 +201,18 @@
       </div>
       <div class="card">
         <h2>用户列表 <span class="hint"><button class="btn btn-ghost btn-sm" onclick="loadUsers()"><span class="icon i-restart"></span> 刷新</button></span></h2>
-        <table><thead><tr><th>用户名</th><th>邮箱</th><th>角色</th><th>创建时间</th><th>操作</th></tr></thead>
-          <tbody id="userTable"><tr><td colspan="5" class="empty">加载中...</td></tr></tbody></table>
+        <p class="gh-hint" style="margin:0 0 8px">点用户名展开该用户的仓库与最近提交；「改密」走 Gitea CLI，「角色 / 锁定」即时生效。</p>
+        <table><thead><tr><th>用户名</th><th>邮箱</th><th>角色与操作</th><th>仓库数</th><th>最近活动</th></tr></thead>
+          <tbody id="userTable"><tr><td colspan="5" class="empty">加载中...</td></tr></tbody>
+        </table>
       </div>
-    </div>
+      <div class="card" id="userDetailCard" style="display:none">
+        <h2><span class="icon i-repo"></span> <span id="userDetailName">-</span> 的仓库与最近提交 <span class="hint"><button class="btn btn-ghost btn-sm" onclick="hideUserDetail()"><span class="icon i-close"></span> 收起</button></span></h2>
+        <table style="font-size:12px">
+          <thead><tr><th>仓库</th><th>可见性</th><th>最近提交</th></tr></thead>
+          <tbody id="userDetailTable"><tr><td colspan="3" class="empty">加载中...</td></tr></tbody>
+        </table>
+      </div>
 
     <!-- Issue / PR 面板（跨仓库全局） -->
     <div class="page" id="page-issues">

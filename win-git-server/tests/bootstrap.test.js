@@ -155,3 +155,38 @@ test('bootstrap: prepareBackend 不需要 Gitea 已在运行（只做 PG 侧）'
   assert.ok(!/ensureGiteaAdmin/.test(body),
     'prepareBackend 不应调 ensureGiteaAdmin（那时 Gitea 还没起）');
 });
+
+test('bootstrap: adminChangePassword 走 admin user change-password CLI', async () => {
+  // 注入 bin + runner，不真 spawn gitea.exe
+  const fakeBin = path.join(os.tmpdir(), 'fake-gitea.exe');
+  fs.writeFileSync(fakeBin, 'x');
+  let gotArgs = null;
+  bootstrap._setGiteaBin(fakeBin);
+  bootstrap._setAdminRunner((args, _dataDir, _iniPath) => {
+    gotArgs = args;
+    return { code: 0, out: '密码修改成功', err: '' };
+  });
+  try {
+    const r = await bootstrap.adminChangePassword('zhangsan', 'K7xQm2Rb9');
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.deepEqual(gotArgs, ['user', 'change-password', 'zhangsan', 'K7xQm2Rb9']);
+  } finally {
+    bootstrap._setGiteaBin(null);
+    bootstrap._setAdminRunner(null);
+  }
+});
+
+test('bootstrap: adminChangePassword CLI 失败时返回错误', async () => {
+  const fakeBin = path.join(os.tmpdir(), 'fake-gitea.exe');
+  fs.writeFileSync(fakeBin, 'x');
+  bootstrap._setGiteaBin(fakeBin);
+  bootstrap._setAdminRunner(() => ({ code: 1, out: '', err: '[F] user not found: nobody' }));
+  try {
+    const r = await bootstrap.adminChangePassword('nobody', 'K7xQm2Rb9');
+    assert.equal(r.ok, false);
+    assert.ok(r.error, '应带错误信息');
+  } finally {
+    bootstrap._setGiteaBin(null);
+    bootstrap._setAdminRunner(null);
+  }
+});

@@ -136,16 +136,36 @@ const api = {
         }
       };
     }
+    // admin/users：真实 API 返回**数组**（非列表包装对象）
     if (p.startsWith('/api/v1/admin/users')) {
+      if (method === 'PUT') {
+        // 改角色 / 锁定：回显更新后的用户
+        return { ok: true, data: { login: p.split('/').pop(), is_admin: true, login_disabled: false } };
+      }
       return {
         ok: true,
-        data: {
-          data: [
-            { id: 1, login: 'gitadmin', email: 'gitadmin@wingitserver.local', is_admin: true, created: '2026-10-20T12:00:00Z' },
-            { id: 2, login: 'zhangsan', email: 'zhangsan@example.com', is_admin: false, created: '2026-10-22T09:00:00Z' }
-          ]
-        }
+        data: [
+          { id: 1, login: 'gitadmin', email: 'gitadmin@wingitserver.local', is_admin: true, login_disabled: false, created: '2026-10-20T12:00:00Z' },
+          { id: 2, login: 'zhangsan', email: 'zhangsan@example.com', is_admin: false, login_disabled: false, created: '2026-10-22T09:00:00Z' }
+        ]
       };
+    }
+    // 用户下钻：仓库 / 最近活动
+    if (p.startsWith('/api/v1/users/')) {
+      const who = p.split('/')[3];
+      if (p.includes('/repos')) {
+        return { ok: true, data: who === 'zhangsan' ? [
+          { name: 'site', full_name: 'zhangsan/site', private: true, updated_at: '2026-10-25T08:12:00Z' }
+        ] : [
+          { name: 'frontend', full_name: 'gitadmin/frontend', private: true, updated_at: '2026-10-22T10:00:00Z' },
+          { name: 'backend-api', full_name: 'gitadmin/backend-api', private: true, updated_at: '2026-10-21T08:30:00Z' }
+        ] };
+      }
+      if (p.includes('/actions')) {
+        return { ok: true, data: [
+          { action_type: 1, created_at: '2026-10-25T08:12:00Z' }
+        ] };
+      }
     }
     // 全局 Issue / PR（协作面板）
     if (p.startsWith('/api/v1/issues')) {
@@ -280,6 +300,7 @@ const api = {
     { key: 'openclaw', label: 'OpenClaw', format: 'json5', path: 'C:\\Users\\Admin\\.openclaw\\openclaw.json', serverKey: 'mcp.servers' }
   ] }),
   mcpInstallCustom: async () => ({ ok: true, path: 'C:\\Users\\Admin\\.hermes\\mcp.json' }),
+  userChangePassword: async () => ({ ok: true }),
   mcpCustomList: async () => ({ ok: true, clients: [
     { name: 'open-webui', label: 'Open WebUI', filePath: 'C:\\ProgramData\\open-webui\\mcp.json', format: 'json', serverKey: 'mcpServers', configExists: true, installed: true }
   ] }),

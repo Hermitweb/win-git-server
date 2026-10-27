@@ -150,12 +150,22 @@ function ensureInstallLock(iniPath) {
 
 // ---------- Gitea CLI 调用 ----------
 
+// 测试注入点：覆盖 gitea.exe 位置（默认走 resources / 开发目录）
+let _binOverride = null;
+function _setGiteaBin(p) { _binOverride = p; }
+
+// 测试注入点：覆盖 admin 子命令执行器（测试里不想真 spawn gitea.exe）
+let _runnerOverride = null;
+function _setAdminRunner(fn) { _runnerOverride = fn; }
+
 function getGiteaBin() {
+  if (_binOverride) return _binOverride;
   if (process.resourcesPath) return path.join(process.resourcesPath, 'gitea.exe');
   return path.join(__dirname, '..', '..', 'resources', 'gitea.exe');
 }
 
 function runGiteaAdmin(args, dataDir, iniPath) {
+  if (_runnerOverride) return Promise.resolve(_runnerOverride(args, dataDir, iniPath));
   return new Promise((resolve) => {
     const bin = getGiteaBin();
     if (!fs.existsSync(bin)) return resolve({ code: -1, err: 'gitea.exe 不存在' });
@@ -543,6 +553,23 @@ function credentialsSummary() {
   };
 }
 
+/**
+ * 管理员帮用户改密码：走 Gitea 自带 CLI `admin user change-password`。
+ * （OpenAPI 的 AdminUserEdit 不含 password，API 改不了别人的密码；
+ *  CLI 与 bootstrap 建号是同一套路径，不依赖 HTTP 服务在跑。）
+ * @returns {Promise<{ok:boolean, error?:string}>}
+ */
+async function adminChangePassword(username, password) {
+  const bin = getGiteaBin();
+  if (!fs.existsSync(bin)) return { ok: false, error: 'gitea.exe 不存在，无法改密' };
+  const dataDir = gitea.getDataDir();
+  const iniPath = path.join(dataDir, 'app.ini');
+  const r = await runGiteaAdmin(
+    ['user', 'change-password', String(username), String(password)], dataDir, iniPath);
+  if (r.code === 0) return { ok: true };
+  return { ok: false, error: extractCliError(r.out, r.err) || `命令失败（退出码 ${r.code}）` };
+}
+
 module.exports = {
   randomToken,
   sha256,
@@ -559,6 +586,9 @@ module.exports = {
   verifyApiToken,
   ensureFirewall,
   getGiteaBin,
+  _setGiteaBin,
+  _setAdminRunner,
+  adminChangePassword,
   prepareBackend,
   finishGiteaSetup,
   credentialsSummary

@@ -37,6 +37,7 @@ const api = {
   bootstrapCredentials: () => invoke('bootstrap:credentials'),
   bootstrapPrepare:    () => invoke('bootstrap:prepare'),
   bootstrapFinish:     () => invoke('bootstrap:finish'),
+  userChangePassword:  (p) => invoke('user:changePassword', p),
   onBootstrapEvent:    (cb) => {
     const handler = (_e, payload) => cb(payload);
     ipcRenderer.on('bootstrap:event', handler);

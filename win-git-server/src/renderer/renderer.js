@@ -508,7 +508,9 @@ async function loadDashboardStats() {
 
   const usersR = await window.api.call('GET', '/api/v1/admin/users');
   const statUsers = $('statUsers');
-  if (statUsers) statUsers.textContent = usersR?.ok ? (usersR.data?.data?.length ?? '-') : '-';
+  // Gitea 真实 API 返回数组；旧桩返回 {data:[...]}，两种都认
+  const userList = Array.isArray(usersR?.data) ? usersR.data : usersR?.data?.data;
+  if (statUsers) statUsers.textContent = usersR?.ok && userList ? userList.length : '-';
 
   renderBackupStat();
 }
@@ -1160,22 +1162,142 @@ async function loadMirrorSync() {
 }
 
 // ============== 用户 ==============
+/** 每行的补充统计（仓库数 / 最近活动），随 loadUsers 拉一次 */
+let userStats = {};
+
 async function loadUsers() {
   const r = await window.api.call('GET', '/api/v1/admin/users');
   const tbody = $('userTable');
   if (!r || !r.ok || !r.data?.length) {
-    tbody.innerHTML = '<tr><td colspan="5" class="empty">暂无用户（或服务未启动）</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="6" class="empty">暂无用户（或服务未启动）</td></tr>';
+    userStats = {};
     return;
   }
-  tbody.innerHTML = r.data.map(x => `
-    <tr>
-      <td><strong>${escapeHtml(x.login)}</strong></td>
-      <td>${escapeHtml(x.email)}</td>
-      <td>${x.is_admin ? '<span class="pill ok">管理员</span>' : '<span class="pill">成员</span>'}</td>
-      <td>${x.created ? fmtDate(new Date(x.created)) : '—'}</td>
-      <td><button class="btn btn-danger btn-sm" onclick="delUser('${ghEsc(x.login)}')">删除</button></td>
-    </tr>`).join('');
+  // 统计拉取与渲染并行：先画主表（仓库数/最近活动稍后补），避免大团队时卡屏
+  userStats = {};
+  tbody.innerHTML = r.data.map(x => renderUserRow(x)).join('');
   $('statUsers').textContent = r.data.length;
+  for (const x of r.data.slice(0, 50)) { // 大团队时前 50 个拉统计，超出显示 "—"
+    try {
+      const [repos, acts] = await Promise.all([
+        window.api.call('GET', `/api/v1/users/${x.login}/repos?limit=100`),
+        window.api.call('GET', `/api/v1/users/${x.login}/actions?limit=5`)
+      ]);
+      const repoCount = repos.ok ? (repos.data?.length ?? 0) : null;
+      const latest = acts.ok && acts.data?.length ? acts.data[0].created_at : null;
+      userStats[x.login] = { repoCount, latest };
+      fillUserStatCells(x.login);
+    } catch { /* 服务中途停：保留占位符 */ }
+  }
+}
+
+/** 一行：用户名(可点开下钻) / 邮箱 / 角色 / 仓库数 / 最近活动；操作按钮挂在角色列下 */
+function renderUserRow(x) {
+  const role = x.login_disabled
+    ? '<span class="pill" style="color:var(--danger)">已锁定</span>'
+    : (x.is_admin ? '<span class="pill ok">管理员</span>' : '<span class="pill">成员</span>');
+  const ops = [
+    '<button class="btn btn-default btn-sm" data-act="pwd">改密</button>',
+    `<button class="btn btn-default btn-sm" data-act="role">${x.is_admin ? '设为成员' : '设为管理员'}</button>`,
+    `<button class="btn btn-default btn-sm" data-act="lock">${x.login_disabled ? '解锁' : '锁定'}</button>`,
+    '<button class="btn btn-danger btn-sm" data-act="del">删除</button>'
+  ].join('');
+  return `
+    <tr>
+      <td><a href="javascript:void(0)" onclick="showUserDetail('${ghEsc(x.login)}')" style="color:var(--primary)"><b>${escapeHtml(x.login)}</b></a></td>
+      <td>${escapeHtml(x.email)}</td>
+      <td>${role}
+        <div class="gh-user-actions" data-u="${ghEsc(x.login)}" data-admin="${x.is_admin ? 1 : 0}" data-lock="${x.login_disabled ? 1 : 0}" style="display:flex;gap:4px;margin-top:4px;flex-wrap:wrap">
+          ${ops}
+        </div>
+      </td>
+      <td data-stat="repos">…</td>
+      <td data-stat="latest">…</td>
+    </tr>`;
+}
+
+/** 统计拉完回填「仓库数 / 最近活动」两列 */
+function fillUserStatCells(login) {
+  const st = userStats[login];
+  if (!st) return;
+  const row = $('userTable').querySelector(`.gh-user-actions[data-u="${login}"]`)?.closest('tr');
+  if (!row) return;
+  const cells = row.querySelectorAll('[data-stat]');
+  const repos = cells[0], latest = cells[1];
+  if (repos) repos.textContent = st.repoCount == null ? '—' : st.repoCount;
+  if (latest) latest.textContent = st.latest ? fmtDate(new Date(st.latest)) : '无活动记录';
+}
+
+/** 事件委托：用户行上的 改密 / 角色 / 锁定 按钮 */
+document.addEventListener('click', async (e) => {
+  const btn = e.target.closest('.gh-user-actions button[data-act]');
+  if (!btn || !$('userTable')?.contains(btn)) return;
+  const wrap = btn.parentElement;
+  const login = wrap.dataset.u;
+  const isAdmin = wrap.dataset.admin === '1';
+  if (btn.dataset.act === 'pwd') return userChangePwd(login);
+  if (btn.dataset.act === 'role') return userToggleRole(login, isAdmin, btn);
+  if (btn.dataset.act === 'lock') return userToggleLock(login, btn);
+  if (btn.dataset.act === 'del') return delUser(login);
+});
+
+/** 改密：新密码在输入框里给，走 CLI（OpenAPI 改不了别人的密码） */
+async function userChangePwd(login) {
+  const input = window.prompt(`为用户 ${login} 设置新密码（≥8 位，字母+数字）：`);
+  if (!input) return;
+  const pw = await window.api.validatePassword(input);
+  if (!pw.ok) return toast('密码不符合策略：' + pw.reason, false);
+  const r = await window.api.userChangePassword({ username: login, password: input });
+  if (r?.ok) toast('密码已更新，该用户下次登录生效', true);
+  else toast('改密失败：' + ((r && r.error) || '未知错误'), false);
+}
+
+/** 角色：管理员 ↔ 成员（PUT admin/users，即时生效） */
+async function userToggleRole(login, isAdmin, btn) {
+  const r = await window.api.call('PUT', `/api/v1/admin/users/${login}`, { is_admin: !isAdmin });
+  if (r?.ok) {
+    toast(isAdmin ? `${login} 已降级为成员` : `${login} 已升为管理员`, true);
+    await loadUsers();
+  } else toast('操作失败：' + ((r && r.error) || '未知错误'), false);
+}
+
+/** 锁定：禁/启登录（login_disabled），不影响已有会话直到下次登录 */
+async function userToggleLock(login, btn) {
+  const wrap = btn.closest('.gh-user-actions');
+  const locked = wrap.dataset.lock === '1';
+  const res = await window.api.call('PUT', `/api/v1/admin/users/${login}`, { login_disabled: !locked });
+  if (res?.ok) toast(locked ? `${login} 已解锁` : `${login} 已锁定（下次登录被拒）`, true);
+  else toast('操作失败：' + ((res && res.error) || '未知错误'), false);
+  await loadUsers();
+}
+
+/** 下钻：该用户名下的仓库（含最近提交时间与可见性） */
+async function showUserDetail(login) {
+  const card = $('userDetailCard');
+  $('userDetailName').textContent = login;
+  card.style.display = '';
+  $('userDetailTable').innerHTML = '<tr><td colspan="3" class="empty">加载中...</td></tr>';
+  const reposR = await window.api.call('GET', `/api/v1/users/${login}/repos?limit=100`);
+  const tbody = $('userDetailTable');
+  if (!reposR?.ok || !reposR.data?.length) {
+    tbody.innerHTML = '<tr><td colspan="3" class="empty">该用户名下没有仓库</td></tr>';
+    return;
+  }
+  tbody.innerHTML = reposR.data.map(rp => {
+    const vis = rp.license ? '公开' : '私有';
+    const last = rp.updated_at ? fmtDate(new Date(rp.updated_at)) : '—';
+    return `<tr>
+      <td><b>${escapeHtml(rp.name)}</b></td>
+      <td>${vis}</td>
+      <td>${last}（最近更新）</td>
+    </tr>`;
+  }).join('');
+  card.scrollIntoView({ block: 'nearest' });
+}
+
+function hideUserDetail() {
+  const card = $('userDetailCard');
+  if (card) card.style.display = 'none';
 }
 
 async function createUser() {
