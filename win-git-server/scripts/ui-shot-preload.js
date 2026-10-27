@@ -243,7 +243,7 @@ const api = {
   // ===== MCP =====
   mcpStatus: async () => ({ ok: true, giteaMcpExists: true, toolboxMcpExists: true }),
   mcpConfig: async () => ({ ok: true, config: '{ mcpServers: { gitea: {…}, toolbox: {…} } }' }),
-  mcpInstall: async () => ({ ok: true, path: 'C:\\ProgramData\\…' }),
+  mcpInstall: async (client) => ({ ok: true, path: String(client).startsWith('custom:') ? 'C:\\ProgramData\\open-webui\\mcp.json' : 'C:\\ProgramData\\…' }),
   mcpTools: async () => ({
     giteaExists: true, toolboxExists: true,
     gitea: [
@@ -268,7 +268,8 @@ const api = {
       { client: 'codex', label: 'Codex CLI', configPath: 'C:\\Users\\Admin\\.codex\\config.toml', configExists: true, registered: false, servers: [], format: 'toml' },
       { client: 'gemini', label: 'Gemini CLI', configPath: 'C:\\Users\\Admin\\.gemini\\settings.json', configExists: false, registered: false, servers: [], format: 'json' },
       { client: 'hermes', label: 'Hermes Agent', configPath: 'C:\\Users\\Admin\\.hermes\\config.yaml', configExists: true, registered: true, servers: ['gitea', 'toolbox'], format: 'yaml' },
-      { client: 'openclaw', label: 'OpenClaw', configPath: 'C:\\Users\\Admin\\.openclaw\\openclaw.json', configExists: true, registered: false, servers: ['brave-search'], format: 'json5' }
+      { client: 'openclaw', label: 'OpenClaw', configPath: 'C:\\Users\\Admin\\.openclaw\\openclaw.json', configExists: true, registered: false, servers: ['brave-search'], format: 'json5' },
+      { client: 'custom:open-webui', label: 'Open WebUI', configPath: 'C:\\ProgramData\\open-webui\\mcp.json', configExists: true, registered: true, servers: ['gitea', 'toolbox'], format: 'json', custom: true }
     ]
   }),
   mcpClients: async () => ({ ok: true, clients: [
@@ -278,6 +279,11 @@ const api = {
     { key: 'openclaw', label: 'OpenClaw', format: 'json5', path: 'C:\\Users\\Admin\\.openclaw\\openclaw.json', serverKey: 'mcp.servers' }
   ] }),
   mcpInstallCustom: async () => ({ ok: true, path: 'C:\\Users\\Admin\\.hermes\\mcp.json' }),
+  mcpCustomList: async () => ({ ok: true, clients: [
+    { name: 'open-webui', label: 'Open WebUI', filePath: 'C:\\ProgramData\\open-webui\\mcp.json', format: 'json', serverKey: 'mcpServers', configExists: true, installed: true }
+  ] }),
+  mcpCustomSave: async () => ({ ok: true, name: 'open-webui' }),
+  mcpCustomRemove: async () => ({ ok: true }),
   mcpTestTavily: async () => ({ ok: true, sample: 'Gitea - Git out of the box' }),
 
   // ===== 备份 =====

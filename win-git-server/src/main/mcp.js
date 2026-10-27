@@ -209,6 +209,8 @@ function mergeTomlServers(existing, newSection, serverKey = 'mcp_servers') {
 
 // 把配置合并写入客户端配置文件（保留已有其他 server）
 function installTo(client) {
+  // 自定义客户端（UI 里保存的）：client 形如 "custom:<name>"
+  if (String(client).startsWith('custom:')) return installCustomByName(String(client).slice(7));
   const def = CLIENTS[client];
   if (!def) throw new Error('unknown client: ' + client);
   const cfgPath = def.path;
@@ -265,6 +267,63 @@ function installTo(client) {
 }
 
 /**
+ * 通用写入器：把 gitea + toolbox 两个 MCP 合并写进指定配置文件（保留已有其他 server）。
+ * 4 种格式：json（标准）/ json5（容忍注释尾逗号）/ toml（段合并）/ yaml（js-yaml）。
+ * @returns {{ok:boolean, error?:string, path?:string}}
+ */
+function writeServersFile(p, fmt, key) {
+  try {
+    fs.ensureDirSync(path.dirname(p));
+    if (fmt === 'toml') {
+      const existing = fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : '';
+      const merged = mergeTomlServers(existing, renderTomlServers(key), key);
+      fs.writeFileSync(p, merged, 'utf8');
+      return { ok: true, path: p };
+    }
+    if (fmt === 'yaml') {
+      let existing = {};
+      if (fs.existsSync(p)) existing = parseYaml(fs.readFileSync(p, 'utf8')) || {};
+      existing[key] = Object.assign({}, (existing[key] || {}), buildConfig().mcpServers);
+      fs.writeFileSync(p, require('js-yaml').dump(existing, { lineWidth: -1, noRefs: true }), 'utf8');
+      return { ok: true, path: p };
+    }
+    if (fmt === 'json5') {
+      let existing = {};
+      if (fs.existsSync(p)) existing = parseJson5(fs.readFileSync(p, 'utf8')) || {};
+      if (key === 'mcp.servers') {
+        const m = existing.mcp && typeof existing.mcp === 'object' ? existing.mcp : {};
+        const servers = m.servers && typeof m.servers === 'object' ? m.servers : {};
+        Object.assign(servers, buildConfig().mcpServers);
+        m.servers = servers;
+        existing.mcp = m;
+      } else {
+        existing[key] = Object.assign({}, existing[key] || {}, buildConfig().mcpServers);
+      }
+      fs.writeFileSync(p, JSON.stringify(existing, null, 2), 'utf8');
+      return { ok: true, path: p };
+    }
+    // 默认 json
+    let existing = {};
+    if (fs.existsSync(p)) { try { existing = JSON.parse(fs.readFileSync(p, 'utf8')); } catch { existing = {}; } }
+    existing[key] = Object.assign({}, existing[key] || {}, buildConfig().mcpServers);
+    fs.writeFileSync(p, JSON.stringify(existing, null, 2), 'utf8');
+    return { ok: true, path: p };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+}
+
+/** 按扩展名推断该用哪种写入器（用户只填了路径没填格式时） */
+function fmtOf(p, declared) {
+  const d = String(declared || '').toLowerCase();
+  if (['json', 'json5', 'toml', 'yaml'].includes(d)) return d;
+  if (/\.toml$/i.test(p)) return 'toml';
+  if (/\.ya?ml$/i.test(p)) return 'yaml';
+  if (/\.json5$/i.test(p)) return 'json5';
+  return 'json';
+}
+
+/**
  * 自定义客户端接入（其他没有公认配置位置的小众工具）：
  * 用户给出配置文件绝对路径 + 格式（json / toml）+ server 键名。
  * @param {{filePath?:string, format?:string, serverKey?:string}} [opts]
@@ -274,27 +333,99 @@ function installToCustom(opts = {}) {
   const { filePath, format, serverKey } = opts;
   const p = String(filePath || '').trim();
   if (!p || !path.isAbsolute(p)) return { ok: false, error: '请填写配置文件的绝对路径' };
-  if (!/\.json$|\.toml$|\.js$|\.config/i.test(p) && format === 'json') {
-    return { ok: false, error: 'JSON 配置建议以 .json 结尾（请确认路径正确）' };
-  }
-  const fmt = format === 'toml' ? 'toml' : 'json';
-  const key = String(serverKey || (fmt === 'toml' ? 'mcp_servers' : 'mcpServers')).trim() || 'mcpServers';
+  const fmt = fmtOf(p, format);
+  const key = String(serverKey || (fmt === 'toml' || fmt === 'yaml' ? 'mcp_servers' : 'mcpServers')).trim() || 'mcpServers';
+  return writeServersFile(p, fmt, key);
+}
+
+/**
+ * 通用自定义客户端（store.mcpCustomClients 持久化）：
+ * 名字 → { label, filePath, format, serverKey }。任何走 mcpServers / mcp_servers
+ * 键的 MCP 客户端都能这么接，保存后「客户端接入状态」表里会出现对应行。
+ * @returns {{ok:boolean, error?:string, name?:string}}
+ */
+function saveCustomClient(opts = {}) {
+  const name = String(opts.name || '').trim();
+  const p = String(opts.filePath || '').trim();
+  if (!/^[A-Za-z0-9_-]{1,32}$/.test(name)) return { ok: false, error: '工具名只能用字母 / 数字 / _ -（最多 32 位）' };
+  if (!p || !path.isAbsolute(p)) return { ok: false, error: '请填写配置文件的绝对路径' };
+  const fmt = String(opts.format || 'auto').toLowerCase();
+  if (!['auto', 'json', 'json5', 'toml', 'yaml'].includes(fmt)) return { ok: false, error: '格式只支持 json / json5 / toml / yaml（或自动）' };
+  // 显式选 toml/yaml 时键名默认成 mcp_servers；「自动」时留空，写入时再按实际解析出的格式定
+  const serverKey = String(opts.serverKey || (fmt === 'toml' || fmt === 'yaml' ? 'mcp_servers' : '')).trim();
+  const label = String(opts.label || name).trim() || name;
+  const map = store.get('mcpCustomClients') || {};
+  map[name] = { label, filePath: p, format: fmt, serverKey };
+  store.set('mcpCustomClients', map);
+  return { ok: true, name };
+}
+
+/** 删掉一个自定义客户端（只删记录，不碰它的配置文件） */
+function removeCustomClient(name) {
+  const map = store.get('mcpCustomClients') || {};
+  if (!map[name]) return { ok: false, error: '没有这个自定义客户端' };
+  delete map[name];
+  store.set('mcpCustomClients', map);
+  return { ok: true };
+}
+
+/** 按名字取自定义客户端定义；内置注册表优先 */
+function getCustomClient(name) {
+  const map = store.get('mcpCustomClients') || {};
+  return map[name] || null;
+}
+
+/**
+ * 自定义客户端一键接入：按保存的定义写配置。
+ * @returns {{ok:boolean, error?:string, path?:string}}
+ */
+function installCustomByName(name) {
+  const def = getCustomClient(name);
+  if (!def) return { ok: false, error: '没有这个自定义客户端，请先保存' };
+  const p = String(def.filePath || '').trim();
+  if (!p || !path.isAbsolute(p)) return { ok: false, error: '自定义客户端缺少有效的配置文件路径' };
+  const fmt = fmtOf(p, def.format);
+  // 定义里 serverKey 留空（UI 没填）时按解析出的格式取默认键名
+  const key = String(def.serverKey || (fmt === 'toml' || fmt === 'yaml' ? 'mcp_servers' : 'mcpServers')).trim() || 'mcpServers';
+  return writeServersFile(p, fmt, key);
+}
+
+/** 自定义客户端列表（含配置是否已接入） */
+function listCustomClients() {
+  const map = store.get('mcpCustomClients') || {};
+  return Object.entries(map).map(([name, def]) => ({
+    name,
+    ...def,
+    configExists: fs.existsSync(def.filePath),
+    installed: isRegisteredSafe(def)
+  }));
+}
+
+/** 自定义定义的注册判定（解析失败 / 缺文件一律 false，不抛错） */
+function isRegisteredSafe(def) {
   try {
-    fs.ensureDirSync(path.dirname(p));
-    if (fmt === 'toml') {
-      const existing = fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : '';
-      const merged = mergeTomlServers(existing, renderTomlServers(key), key);
-      fs.writeFileSync(p, merged, 'utf8');
-      return { ok: true, path: p };
+    if (!fs.existsSync(def.filePath)) return false;
+    const text = fs.readFileSync(def.filePath, 'utf8');
+    const fmt = String(def.format || 'json').toLowerCase();
+    if (fmt === 'toml' || /\.toml$/i.test(def.filePath)) {
+      const key = def.serverKey || 'mcp_servers';
+      return new RegExp(`\\[${key}\\.gitea\\]`, 'i').test(text)
+        && new RegExp(`\\[${key}\\.toolbox\\]`, 'i').test(text);
     }
-    let existing = {};
-    if (fs.existsSync(p)) { try { existing = JSON.parse(fs.readFileSync(p, 'utf8')); } catch { existing = {}; } }
-    existing[key] = Object.assign({}, existing[key] || {}, buildConfig().mcpServers);
-    fs.writeFileSync(p, JSON.stringify(existing, null, 2), 'utf8');
-    return { ok: true, path: p };
-  } catch (e) {
-    return { ok: false, error: e.message };
-  }
+    if (fmt === 'yaml' || /\.ya?ml$/i.test(def.filePath)) {
+      const j = parseYaml(text);
+      if (!j) return false;
+      const servers = j[def.serverKey || 'mcp_servers'] || {};
+      return 'gitea' in servers && 'toolbox' in servers;
+    }
+    const j = (fmt === 'json5' || /\.json5$/i.test(def.filePath)) ? parseJson5(text) : JSON.parse(text);
+    if (def.serverKey === 'mcp.servers') {
+      const servers = openclawServers(j);
+      return 'gitea' in servers && 'toolbox' in servers;
+    }
+    const servers = j[def.serverKey] || j.mcpServers || {};
+    return 'gitea' in servers && 'toolbox' in servers;
+  } catch { return false; }
 }
 
 /** 判断配置里是否已接入 WinGitServer 的两个 MCP（各格式各一套判法） */
@@ -407,7 +538,16 @@ function clientStatus() {
       servers,
       format: def.format
     };
-  });
+  }).concat(listCustomClients().map(c => ({
+    client: 'custom:' + c.name,
+    label: c.label,
+    configPath: c.filePath,
+    configExists: c.configExists,
+    registered: c.installed,
+    servers: [],
+    format: c.format,
+    custom: true
+  })));
 }
 
 /** 客户端注册表（UI 自定义接入时提示支持列表） */
@@ -445,4 +585,7 @@ async function testTavily() {
   return { ok: true, sample: hit ? (hit.title || hit.url || '命中结果') : '无命中（Key 有效，网络可达）' };
 }
 
-module.exports = { buildConfig, installTo, installToCustom, status, clientConfigPath, listTools, clientStatus, listClients, testTavily };
+module.exports = {
+  buildConfig, installTo, installToCustom, status, clientConfigPath, listTools, clientStatus, listClients, testTavily,
+  saveCustomClient, removeCustomClient, getCustomClient, installCustomByName, listCustomClients
+};

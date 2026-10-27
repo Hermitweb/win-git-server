@@ -145,6 +145,9 @@ const api = {
   mcpTestTavily: () => invoke('mcp:testTavily'),
   mcpClients: () => invoke('mcp:clients'),
   mcpInstallCustom: (opts) => invoke('mcp:installCustom', opts),
+  mcpCustomList: () => invoke('mcp:customList'),
+  mcpCustomSave: (opts) => invoke('mcp:customSave', opts),
+  mcpCustomRemove: (name) => invoke('mcp:customRemove', name),
 
   // ===== 备份 / 恢复 =====
   backupCreate:  () => invoke('backup:create'),

@@ -1366,9 +1366,10 @@ async function loadAiPage() {
     renderToolList('mcpToolListGitea', tools.gitea || []);
     renderToolList('mcpToolListToolbox', tools.toolbox || []);
   }
-  // 2) 客户端接入状态
+  // 2) 客户端接入状态（含已保存的自定义客户端）
   const cs = await window.api.mcpClientStatus();
   renderMcpClients(cs?.ok ? cs.clients : []);
+  renderMcpCustom(cs?.ok ? cs.clients : []);
   const cfg = await window.api.mcpConfig();
   $('mcpConfigPreview').textContent = JSON.stringify(cfg, null, 2);
 }
@@ -1448,7 +1449,7 @@ async function installMcp(client) {
     codex: 'Codex CLI', gemini: 'Gemini CLI',
     hermes: 'Hermes Agent', openclaw: 'OpenClaw'
   };
-  const name = labels[client] || client;
+  const name = labels[client] || String(client).replace(/^custom:/, '');
   if (r.ok) {
     $('mcpInstallResult').innerHTML = `<span class="icon i-check"></span> 已写入：<code>${escapeHtml(r.path)}</code><br/>请重启 ${escapeHtml(name)}`;
     toast('安装成功');
@@ -1460,27 +1461,74 @@ async function installMcp(client) {
 }
 
 /**
- * 自定义客户端接入（其他没有公认配置位置的小众工具）。
- * 路径 / 格式 / Server 键 三个输入，主进程做合并写入。
+ * 通用自定义客户端：保存定义 + 一键写入配置（主进程做 4 种格式的合并写入）。
+ * 保存后出现在「客户端接入状态」表里，之后可重复「一键接入」而不用再填路径。
  */
 async function installMcpCustom() {
+  const name = $('customMcpName').value.trim() || 'custom';
   const p = $('customMcpPath').value.trim();
   if (!p) return toast('请填写配置文件绝对路径', false);
-  const opts = {
+  const saveR = await window.api.mcpCustomSave({
+    name,
+    label: $('customMcpName').value.trim() || '自定义',
     filePath: p,
-    format: $('customMcpFormat').value,
+    format: $('customMcpFormat').value || 'auto',
     serverKey: $('customMcpKey').value.trim() || undefined
-  };
-  const r = await window.api.mcpInstallCustom(opts);
-  if (r?.ok) {
+  });
+  if (!saveR?.ok) {
+    $('customMcpResult').innerHTML = '<span class="icon i-close"></span> ' + escapeHtml(saveR?.error || '');
+    return toast('保存失败：' + (saveR?.error || ''), false);
+  }
+  const r = await window.api.mcpInstall('custom:' + name);
+  if (r.ok) {
     $('customMcpResult').innerHTML =
-      `<span class="icon i-check"></span> 已写入：<code>${escapeHtml(r.path)}</code>`;
-    toast('自定义配置写入成功，重启该工具后生效', true);
+      `<span class="icon i-check"></span> 已保存并写入：<code>${escapeHtml(r.path)}</code>`;
+    toast('写入成功，重启该工具后生效', true);
   } else {
     $('customMcpResult').innerHTML =
-      '<span class="icon i-close"></span> ' + escapeHtml(r?.error || '');
-    toast('写入失败：' + (r?.error || ''), false);
+      '<span class="icon i-close"></span> ' + escapeHtml(r.error || '');
+    toast('写入失败：' + (r.error || ''), false);
   }
+  await loadAiPage();
+}
+
+/** 自定义客户端一行：一键接入 + 移除（只删记录，不动配置文件） */
+async function mcpCustomInstall(name) {
+  const r = await window.api.mcpInstall('custom:' + name);
+  if (r.ok) toast('已写入 ' + name + '，重启该工具后生效');
+  else toast('写入失败：' + (r.error || ''), false);
+  await loadAiPage();
+}
+
+async function mcpCustomRemove(name) {
+  const r = await window.api.mcpCustomRemove(name);
+  if (r?.ok) toast('已移除 ' + name);
+  else toast('移除失败：' + (r?.error || ''), false);
+  await loadAiPage();
+}
+
+/** 渲染「已保存的自定义客户端」小表（从 clientStatus 的 custom:* 行取） */
+function renderMcpCustom(allClients) {
+  const rows = (allClients || []).filter(c => c.client.startsWith('custom:'));
+  const tbody = $('mcpCustomTable');
+  if (!tbody) return;
+  if (!rows.length) { tbody.innerHTML = '<tr><td colspan="3" class="empty">还没有保存过</td></tr>'; return; }
+  tbody.innerHTML = rows.map(c => {
+    const name = c.client.slice('custom:'.length);
+    const state = !c.configExists ? '配置文件不存在'
+      : c.registered ? '已接入 WinGitServer MCP'
+      : '有配置但尚未接入';
+    const stateCls = !c.configExists ? 'var(--text-mute)'
+      : c.registered ? 'var(--success)' : 'var(--warning)';
+    return `<tr>
+      <td><b>${ghEsc(c.label)}</b><div style="font-size:11px;color:var(--text-mute)"><code>${escapeHtml(c.configPath)}</code></div></td>
+      <td style="font-size:12px;color:${stateCls}">${state}</td>
+      <td style="white-space:nowrap">
+        <button class="btn btn-default btn-sm" onclick="mcpCustomInstall('${ghEsc(name)}')">一键接入</button>
+        <button class="btn btn-default btn-sm" style="color:var(--danger)" onclick="mcpCustomRemove('${ghEsc(name)}')">移除</button>
+      </td>
+    </tr>`;
+  }).join('');
 }
 
 async function copyMcpConfig() {

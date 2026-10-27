@@ -477,20 +477,28 @@
         <div id="mcpInstallResult" style="margin-top:12px;font-size:13px;color:var(--text-soft)"></div>
       </div>
       <div class="card">
-        <h2><span class="icon i-plus"></span> 其他工具（自定义接入）</h2>
-        <p class="gh-hint" style="margin:0 0 12px">内置列表里没有你的工具（如其他 Agent / IDE）？
-        填它的 MCP 配置文件绝对路径 + 格式，应用按「保留已有 server、只合并 WinGitServer 两个 MCP」的规则写入。</p>
+        <h2><span class="icon i-plus"></span> 其他工具（通用接入）</h2>
+        <p class="gh-hint" style="margin:0 0 12px">任何 MCP 客户端都能接：填工具名 + 它的 MCP 配置文件绝对路径 + 格式，
+        保存后按「保留已有 server、只合并 WinGitServer 两个 MCP」的规则写入，并出现在上方「客户端接入状态」表里。</p>
+        <div class="form-row"><label>工具名</label><input id="customMcpName" placeholder="如 openwebui / my-ide，用于识别" style="width:220px" /></div>
         <div class="form-row"><label>配置文件</label><input id="customMcpPath" placeholder="C:\Users\you\.your-tool\mcp.json 或 config.toml" /></div>
         <div class="form-row">
           <label>格式</label>
           <select id="customMcpFormat">
+            <option value="">自动（按扩展名）</option>
             <option value="json">JSON（mcpServers）</option>
+            <option value="json5">JSON5（容忍注释）</option>
             <option value="toml">TOML（[mcp_servers] 段）</option>
+            <option value="yaml">YAML（mcp_servers 键）</option>
           </select>
         </div>
-        <div class="form-row"><label>Server 键</label><input id="customMcpKey" placeholder="默认 json=mcpServers / toml=mcp_servers" style="width:240px" /></div>
-        <button class="btn btn-primary" onclick="installMcpCustom()">写入配置</button>
+        <div class="form-row"><label>Server 键</label><input id="customMcpKey" placeholder="默认 json=json5=mcpServers / toml·yaml=mcp_servers" style="width:240px" /></div>
+        <button class="btn btn-primary" onclick="installMcpCustom()">保存并写入配置</button>
         <div id="customMcpResult" style="margin-top:12px;font-size:13px;color:var(--text-soft)"></div>
+        <table style="margin-top:16px">
+          <thead><tr><th>已保存的自定义客户端</th><th>状态</th><th>操作</th></tr></thead>
+          <tbody id="mcpCustomTable"><tr><td colspan="3" class="empty">还没有保存过</td></tr></tbody>
+        </table>
       </div>
       <div class="card">
         <h2>当前 MCP 配置预览</h2>

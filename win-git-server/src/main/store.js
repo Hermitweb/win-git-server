@@ -57,6 +57,9 @@ const schema = {
   // Tavily API Key
   tavilyKey:      { type: 'string', default: '' },
 
+  // 自定义 MCP 客户端（名字 → {label, filePath, format, serverKey}）
+  mcpCustomClients: { type: 'object', default: {} },
+
   // 自动备份
   autoBackupEnabled: { type: 'boolean', default: false },
   autoBackupPreset:  { type: 'string', default: 'weekly' },

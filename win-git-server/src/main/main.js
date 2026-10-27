@@ -835,6 +835,9 @@ ipcMain.handle('mcp:testTavily', () => mcp.testTavily());
 // 客户端注册表 + 自定义客户端接入（hermes / openclaw 等）
 ipcMain.handle('mcp:clients', () => ({ ok: true, clients: mcp.listClients() }));
 safeHandle('mcp:installCustom', (_e, opts) => mcp.installToCustom(opts || {}));
+ipcMain.handle('mcp:customList', () => ({ ok: true, clients: mcp.listCustomClients() }));
+safeHandle('mcp:customSave', (_e, opts) => mcp.saveCustomClient(opts || {}));
+safeHandle('mcp:customRemove', (_e, name) => mcp.removeCustomClient(name));
 
 // 备份
 safeHandle('backup:create', () => backup.createBackup());

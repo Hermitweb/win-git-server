@@ -179,3 +179,38 @@ test('openclaw 配置解析失败时判未注册而不是抛错', () => {
   assert.equal(st.configExists, true);
   assert.equal(st.registered, false, '损坏配置应视为未注册');
 });
+
+test('通用自定义客户端：保存 → 一键接入 → 列表带状态 → 移除', () => {
+  // 保存一个指向 YAML 文件的定义（格式留空 = 按扩展名自动识别）
+  const target = path.join(tmp, 'mytool', 'config.yaml');
+  const s = mcp.saveCustomClient({ name: 'mytool', label: 'My Tool', filePath: target });
+  assert.equal(s.ok, true, s.error);
+
+  // installTo("custom:mytool") 应写入 YAML
+  const r = mcp.installTo('custom:mytool');
+  assert.ok(r.path === target, '应写入指定文件: ' + JSON.stringify(r));
+  const yaml = require('js-yaml');
+  const parsed = yaml.load(fs.readFileSync(target, 'utf8'));
+  assert.ok(parsed.mcp_servers.gitea && parsed.mcp_servers.toolbox, 'YAML 应含两个 server');
+
+  // clientStatus 里出现 custom:mytool 行且判已接入
+  const st = mcp.clientStatus().find(c => c.client === 'custom:mytool');
+  assert.ok(st, 'custom 行应在 clientStatus 中');
+  assert.equal(st.custom, true);
+  assert.equal(st.registered, true, '写入后应判已接入');
+
+  // 移除：只删记录，不删配置文件
+  const rm = mcp.removeCustomClient('mytool');
+  assert.equal(rm.ok, true);
+  assert.ok(fs.existsSync(target), '移除记录后配置文件应仍在');
+  assert.ok(!mcp.clientStatus().some(c => c.client === 'custom:mytool'), '移除后 clientStatus 不应再有该行');
+});
+
+test('saveCustomClient 校验名字与路径', () => {
+  assert.equal(mcp.saveCustomClient({ name: 'bad name!', filePath: '/x/mcp.json' }).ok, false, '名字含空格应拒绝');
+  assert.equal(mcp.saveCustomClient({ name: 'ok-tool', filePath: 'relative.json' }).ok, false, '相对路径应拒绝');
+  assert.equal(mcp.saveCustomClient({ name: 'ok-tool', filePath: '/x/mcp.json', format: 'weird' }).ok, false, '未知格式应拒绝');
+  const ghost = mcp.installTo('custom:ghost');
+  assert.equal(ghost.ok, false, '未保存的名字应返回 ok:false');
+  assert.match(ghost.error, /没有这个自定义客户端/);
+});
