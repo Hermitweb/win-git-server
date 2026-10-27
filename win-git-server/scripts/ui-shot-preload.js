@@ -261,11 +261,19 @@ const api = {
   mcpClientStatus: async () => ({
     ok: true,
     clients: [
-      { client: 'claude', label: 'Claude Desktop', configPath: 'C:\\Users\\Admin\\AppData\\Roaming\\Claude\\claude_desktop_config.json', configExists: true, registered: true, servers: ['gitea', 'toolbox'] },
-      { client: 'cursor', label: 'Cursor', configPath: 'C:\\Users\\Admin\\AppData\\Roaming\\Cursor\\mcp.json', configExists: false, registered: false, servers: [] },
-      { client: 'windsurf', label: 'Windsurf', configPath: 'C:\\Users\\Admin\\AppData\\Roaming\\Windsurf\\mcp_config.json', configExists: false, registered: false, servers: [] }
+      { client: 'claude', label: 'Claude Desktop', configPath: 'C:\\Users\\Admin\\AppData\\Roaming\\Claude\\claude_desktop_config.json', configExists: true, registered: true, servers: ['gitea', 'toolbox'], format: 'json' },
+      { client: 'claude-code', label: 'Claude Code', configPath: 'C:\\Users\\Admin\\.claude.json', configExists: false, registered: false, servers: [], format: 'json' },
+      { client: 'cursor', label: 'Cursor', configPath: 'C:\\Users\\Admin\\AppData\\Roaming\\Cursor\\mcp.json', configExists: false, registered: false, servers: [], format: 'json' },
+      { client: 'windsurf', label: 'Windsurf', configPath: 'C:\\Users\\Admin\\AppData\\Roaming\\Windsurf\\mcp_config.json', configExists: false, registered: false, servers: [], format: 'json' },
+      { client: 'codex', label: 'Codex CLI', configPath: 'C:\\Users\\Admin\\.codex\\config.toml', configExists: true, registered: false, servers: [], format: 'toml' },
+      { client: 'gemini', label: 'Gemini CLI', configPath: 'C:\\Users\\Admin\\.gemini\\settings.json', configExists: false, registered: false, servers: [], format: 'json' }
     ]
   }),
+  mcpClients: async () => ({ ok: true, clients: [
+    { key: 'claude', label: 'Claude Desktop', format: 'json', path: 'C:\\Users\\Admin\\AppData\\Roaming\\Claude\\claude_desktop_config.json', serverKey: 'mcpServers' },
+    { key: 'codex', label: 'Codex CLI', format: 'toml', path: 'C:\\Users\\Admin\\.codex\\config.toml', serverKey: 'mcp_servers' }
+  ] }),
+  mcpInstallCustom: async () => ({ ok: true, path: 'C:\\Users\\Admin\\.hermes\\mcp.json' }),
   mcpTestTavily: async () => ({ ok: true, sample: 'Gitea - Git out of the box' }),
 
   // ===== 备份 =====

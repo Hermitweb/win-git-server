@@ -1442,15 +1442,44 @@ async function testTavily() {
 
 async function installMcp(client) {
   const r = await window.api.mcpInstall(client);
-  const names = { claude: 'Claude Desktop', cursor: 'Cursor', windsurf: 'Windsurf' };
+  const labels = {
+    claude: 'Claude Desktop', 'claude-code': 'Claude Code',
+    cursor: 'Cursor', windsurf: 'Windsurf',
+    codex: 'Codex CLI', gemini: 'Gemini CLI'
+  };
+  const name = labels[client] || client;
   if (r.ok) {
-    $('mcpInstallResult').innerHTML = `<span class="icon i-check"></span> 已写入：<code>${escapeHtml(r.path)}</code><br/>请重启 ${names[client] || client}`;
+    $('mcpInstallResult').innerHTML = `<span class="icon i-check"></span> 已写入：<code>${escapeHtml(r.path)}</code><br/>请重启 ${escapeHtml(name)}`;
     toast('安装成功');
   } else {
     $('mcpInstallResult').innerHTML = '<span class="icon i-close"></span> ' + escapeHtml(r.error || '');
     toast('安装失败：' + (r.error || ''), false);
   }
   await loadAiPage(); // 刷新「客户端接入状态」列
+}
+
+/**
+ * 自定义客户端接入（hermes / openclaw 等没有公认配置位置的工具）。
+ * 路径 / 格式 / Server 键 三个输入，主进程做合并写入。
+ */
+async function installMcpCustom() {
+  const p = $('customMcpPath').value.trim();
+  if (!p) return toast('请填写配置文件绝对路径', false);
+  const opts = {
+    filePath: p,
+    format: $('customMcpFormat').value,
+    serverKey: $('customMcpKey').value.trim() || undefined
+  };
+  const r = await window.api.mcpInstallCustom(opts);
+  if (r?.ok) {
+    $('customMcpResult').innerHTML =
+      `<span class="icon i-check"></span> 已写入：<code>${escapeHtml(r.path)}</code>`;
+    toast('自定义配置写入成功，重启该工具后生效', true);
+  } else {
+    $('customMcpResult').innerHTML =
+      '<span class="icon i-close"></span> ' + escapeHtml(r?.error || '');
+    toast('写入失败：' + (r?.error || ''), false);
+  }
 }
 
 async function copyMcpConfig() {

@@ -1,0 +1,111 @@
+// tests/mcp-clients.test.js — MCP 客户端接入（TOML 合并 / 注册表 / 自定义写入）
+'use strict';
+require('./_setup');
+
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+// 让 CLIENTS 的路径落在临时目录（HOME 被 _setup 之外的代码读，这里直接 monkeypatch）
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wgs-mcp-test-'));
+process.env.HOME = tmp;
+process.env.USERPROFILE = tmp;
+process.env.APPDATA = path.join(tmp, 'AppData', 'Roaming');
+
+// 重新 require（模块内 os.homedir / APPDATA 是启动时取的，清缓存保证拿新值）
+delete require.cache[require.resolve('../src/main/mcp')];
+const mcp = require('../src/main/mcp');
+
+test('注册表含 6 个客户端，Codex 是 TOML 格式', () => {
+  const keys = mcp.listClients().map(c => c.key);
+  for (const k of ['claude', 'claude-code', 'cursor', 'windsurf', 'codex', 'gemini']) {
+    assert.ok(keys.includes(k), `注册表应有 ${k}`);
+  }
+  const codex = mcp.listClients().find(c => c.key === 'codex');
+  assert.equal(codex.format, 'toml');
+  assert.equal(codex.serverKey, 'mcp_servers');
+  assert.ok(/config\.toml$/.test(codex.path));
+});
+
+test('未知客户端 installTo 报错而不是静默', () => {
+  assert.throws(() => mcp.installTo('hermes'), /unknown client/);
+});
+
+test('installToCustom 校验路径与键名', () => {
+  // 相对路径拒绝
+  assert.equal(mcp.installToCustom({ filePath: 'relative.json' }).ok, false);
+  // 空路径拒绝
+  assert.equal(mcp.installToCustom({ filePath: '' }).ok, false);
+  // JSON 目标目录不存在会自动创建
+  const target = path.join(tmp, 'hermes', 'mcp.json');
+  const r = mcp.installToCustom({ filePath: target, format: 'json' });
+  assert.equal(r.ok, true, 'JSON 写入应成功: ' + r.error);
+  const parsed = JSON.parse(fs.readFileSync(target, 'utf8'));
+  assert.ok(parsed.mcpServers.gitea, '应写入 gitea server');
+  assert.ok(parsed.mcpServers.toolbox, '应写入 toolbox server');
+  assert.equal(parsed.mcpServers.gitea.env.ELECTRON_RUN_AS_NODE, '1', '必须带 RUN_AS_NODE 否则 Electron 按 GUI 启动');
+});
+
+test('TOML 合并：追加到空文件', () => {
+  const target = path.join(tmp, 'openclaw', 'config.toml');
+  const r = mcp.installToCustom({ filePath: target, format: 'toml' });
+  assert.equal(r.ok, true, 'TOML 写入应成功: ' + r.error);
+  const text = fs.readFileSync(target, 'utf8');
+  assert.ok(text.includes('[mcp_servers.gitea]'), '应含 [mcp_servers.gitea]');
+  assert.ok(text.includes('[mcp_servers.toolbox]'), '应含 [mcp_servers.toolbox]');
+  assert.ok(text.includes('ELECTRON_RUN_AS_NODE'), 'env 段应写入');
+});
+
+test('TOML 合并：保留已有其他 [mcp_servers.*] 之外的段落', () => {
+  const target = path.join(tmp, 'codex-other.toml');
+  fs.writeFileSync(target, [
+    'model = "o3"',
+    '',
+    '[mcp_servers.legacy]',
+    'command = "node"',
+    'args = ["other.js"]',
+    '',
+    '[features]',
+    'x = true'
+  ].join('\n'), 'utf8');
+  mcp.installToCustom({ filePath: target, format: 'toml' });
+  const text = fs.readFileSync(target, 'utf8');
+  assert.ok(text.includes('[mcp_servers.legacy]'), '原有 [mcp_servers.legacy] 段落应保留');
+  assert.ok(text.includes('[mcp_servers.gitea]'), '新 gitea 段应追加进 mcp_servers 组');
+  assert.ok(text.includes('[features]'), '其他段落 [features] 应保留');
+  assert.ok(text.includes('model = "o3"'), '文件顶部的键值应保留');
+});
+
+test('clientStatus 对 TOML 配置能识别已注册的 server', () => {
+  // 造一个已写入 gitea/toolbox 的 Codex 配置
+  const codex = mcp.listClients().find(c => c.key === 'codex');
+  const codexPath = codex.path;
+  fs.mkdirSync(path.dirname(codexPath), { recursive: true });
+  fs.writeFileSync(codexPath, [
+    'model = "o3"',
+    '',
+    '[mcp_servers.gitea]',
+    'command = "node"',
+    'args = ["gitea.js"]',
+    '',
+    '[mcp_servers.toolbox]',
+    'command = "node"',
+    'args = ["toolbox.js"]'
+  ].join('\n'), 'utf8');
+  const st = mcp.clientStatus().find(c => c.client === 'codex');
+  assert.equal(st.configExists, true);
+  assert.equal(st.registered, true, '两个 MCP 段都在时应判 registered');
+  assert.ok(st.servers.includes('gitea') && st.servers.includes('toolbox'), 'servers 应解析出两个名字');
+});
+
+test('clientStatus 对 JSON 客户端按 serverKey 判注册', () => {
+  const cursor = mcp.listClients().find(c => c.key === 'cursor');
+  fs.mkdirSync(path.dirname(cursor.path), { recursive: true });
+  fs.writeFileSync(cursor.path, JSON.stringify({ mcpServers: { other: {} } }), 'utf8');
+  const st = mcp.clientStatus().find(c => c.client === 'cursor');
+  assert.equal(st.configExists, true);
+  assert.equal(st.registered, false, '只有 other server 时不应判 registered');
+  assert.deepEqual(st.servers, ['other']);
+});

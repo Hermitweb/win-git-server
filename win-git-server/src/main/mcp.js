@@ -11,8 +11,9 @@ function nodeBin() {
 }
 
 function mcpServersRoot() {
-  if (process.defaultApp) {
-    // 开发模式：项目根/mcp-server/build 和 toolbox-mcp/build
+  // 开发模式（electron . 启动，defaultApp=true）或测试环境（无 resourcesPath）
+  // 都走项目根；只有真正打包（resourcesPath 存在且非 defaultApp）才走 resources/
+  if (process.defaultApp || !process.resourcesPath) {
     return {
       gitea: path.join(__dirname, '..', '..', 'mcp-server', 'build', 'index.js'),
       toolbox: path.join(__dirname, '..', '..', 'toolbox-mcp', 'build', 'index.js')
@@ -52,34 +53,177 @@ function buildConfig() {
 }
 
 function clientConfigPath(client) {
-  const home = os.homedir();
-  const appData = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
-  switch (client) {
-    case 'claude':
-      return path.join(appData, 'Claude', 'claude_desktop_config.json');
-    case 'cursor':
-      return path.join(appData, 'Cursor', 'mcp.json');
-    case 'windsurf':
-      return path.join(appData, 'Windsurf', 'mcp_config.json');
-    default:
-      throw new Error('unknown client: ' + client);
+  const def = CLIENTS[client];
+  if (!def) throw new Error('unknown client: ' + client);
+  return def.path;
+}
+
+// ============== 客户端注册表 ==============
+//
+// 每个 MCP 客户端的配置文件位置与格式不一样：
+//   - 大多数用 JSON（mcpServers 键）：Claude Desktop / Claude Code / Cursor / Windsurf / Gemini CLI
+//   - OpenAI Codex CLI 用 TOML（[mcp_servers] 表）：~/.codex/config.toml
+//
+// 小众工具（hermes、openclaw 等）没有公认配置位置 —— 走「自定义客户端」
+// （UI 里填配置文件路径 + 格式），本注册表不做覆盖承诺。
+const HOME = os.homedir();
+const APPDATA = process.env.APPDATA || path.join(HOME, 'AppData', 'Roaming');
+
+const CLIENTS = {
+  claude:      { label: 'Claude Desktop', format: 'json', serverKey: 'mcpServers',
+                 path: path.join(APPDATA, 'Claude', 'claude_desktop_config.json') },
+  'claude-code': { label: 'Claude Code', format: 'json', serverKey: 'mcpServers',
+                 path: path.join(HOME, '.claude.json') },
+  cursor:      { label: 'Cursor', format: 'json', serverKey: 'mcpServers',
+                 path: path.join(APPDATA, 'Cursor', 'mcp.json') },
+  windsurf:    { label: 'Windsurf', format: 'json', serverKey: 'mcpServers',
+                 path: path.join(APPDATA, 'Windsurf', 'mcp_config.json') },
+  codex:       { label: 'Codex CLI', format: 'toml', serverKey: 'mcp_servers',
+                 path: path.join(HOME, '.codex', 'config.toml') },
+  gemini:      { label: 'Gemini CLI', format: 'json', serverKey: 'mcpServers',
+                 path: path.join(HOME, '.gemini', 'settings.json') }
+};
+
+function tomlEscape(s) {
+  return String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+/** 渲染 TOML 的 [serverKey.*] 段落（Codex CLI 用 mcp_servers；自定义可换键名） */
+function renderTomlServers(serverKey = 'mcp_servers') {
+  const cfg = buildConfig().mcpServers;
+  const lines = [];
+  for (const [name, srv] of Object.entries(cfg)) {
+    lines.push(`[${serverKey}.${name}]`,
+      `command = "${tomlEscape(srv.command)}"`,
+      `args = [${(srv.args || []).map(a => `"${tomlEscape(a)}"`).join(', ')}]`);
+    if (srv.env && Object.keys(srv.env).length) {
+      lines.push(``, `[${serverKey}.${name}.env]`);
+      for (const [k, v] of Object.entries(srv.env)) lines.push(`${k} = "${tomlEscape(v)}"`);
+    }
+    lines.push('');
   }
+  return lines.join('\n');
+}
+
+/**
+ * 把新 server 段写进 TOML：
+ *  - [serverKey] / [serverKey.*] 连续区域里的 **gitea / toolbox** 段被新值替换
+ *  - 区域里的其他 server（如 [mcp_servers.legacy]）原样保留
+ *  - 区域外的段落（[model]、[features]…）原样保留
+ * 没有该区域就把新段追加到文件尾。
+ */
+function mergeTomlServers(existing, newSection, serverKey = 'mcp_servers') {
+  const lines = String(existing || '').split(/\r?\n/);
+  const headerRe = new RegExp(`^\\s*\\[\\s*${serverKey}(?:\\s*\\.\\s*([A-Za-z0-9_.-]+))?\\s*\\]`);
+  // 找区域：第一个与最后一个 serverKey 表头之间的连续段
+  let start = -1;
+  let last = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (headerRe.test(lines[i])) { if (start === -1) start = i; last = i; }
+  }
+  if (start === -1) return lines.join('\n').trimEnd() + '\n\n' + newSection;
+  // 区域结束于「下一个非 serverKey 表头」
+  let regionEnd = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^\s*\[/.test(lines[i]) && !headerRe.test(lines[i])) { regionEnd = i; break; }
+  }
+  const region = lines.slice(start, regionEnd);
+  // 保留区域里「非 gitea / 非 toolbox 的 server 子段」
+  const kept = [];
+  let dropping = false;
+  for (const l of region) {
+    const m = l.match(headerRe);
+    if (m) {
+      const sub = m[1];
+      dropping = sub === undefined || sub === 'gitea' || sub === 'toolbox';
+      if (dropping) continue;          // 裸 [serverKey] 块与 gitea/toolbox 段被新段取代
+      kept.push(l);
+      continue;
+    }
+    kept.push(dropping ? undefined : l);
+  }
+  const keptLines = kept.filter(x => x !== undefined);
+  return [
+    ...lines.slice(0, start),
+    ...keptLines,
+    newSection.trimEnd(),
+    '',
+    ...lines.slice(regionEnd)
+  ].join('\n');
 }
 
 // 把配置合并写入客户端配置文件（保留已有其他 server）
 function installTo(client) {
-  const cfgPath = clientConfigPath(client);
+  const def = CLIENTS[client];
+  if (!def) throw new Error('unknown client: ' + client);
+  const cfgPath = def.path;
   fs.ensureDirSync(path.dirname(cfgPath));
+
+  const cfg = buildConfig();
+  if (def.format === 'toml') {
+    const key = def.serverKey || 'mcp_servers';
+    const existing = fs.existsSync(cfgPath) ? fs.readFileSync(cfgPath, 'utf8') : '';
+    const merged = mergeTomlServers(existing, renderTomlServers(key), key);
+    fs.writeFileSync(cfgPath, merged, 'utf8');
+    return { path: cfgPath, config: merged };
+  }
 
   let existing = {};
   if (fs.existsSync(cfgPath)) {
     try { existing = JSON.parse(fs.readFileSync(cfgPath, 'utf8')); }
     catch { existing = {}; }
   }
-  const cfg = buildConfig();
-  existing.mcpServers = Object.assign({}, existing.mcpServers || {}, cfg.mcpServers);
+  existing[def.serverKey] = Object.assign({}, existing[def.serverKey] || {}, cfg.mcpServers);
   fs.writeFileSync(cfgPath, JSON.stringify(existing, null, 2), 'utf8');
   return { path: cfgPath, config: existing };
+}
+
+/**
+ * 自定义客户端接入（hermes / openclaw 等没有公认配置位置的工具）：
+ * 用户给出配置文件绝对路径 + 格式（json / toml）+ server 键名。
+ * @param {{filePath?:string, format?:string, serverKey?:string}} [opts]
+ * @returns {{ok:boolean, error?:string, path?:string}}
+ */
+function installToCustom(opts = {}) {
+  const { filePath, format, serverKey } = opts;
+  const p = String(filePath || '').trim();
+  if (!p || !path.isAbsolute(p)) return { ok: false, error: '请填写配置文件的绝对路径' };
+  if (!/\.json$|\.toml$|\.js$|\.config/i.test(p) && format === 'json') {
+    return { ok: false, error: 'JSON 配置建议以 .json 结尾（请确认路径正确）' };
+  }
+  const fmt = format === 'toml' ? 'toml' : 'json';
+  const key = String(serverKey || (fmt === 'toml' ? 'mcp_servers' : 'mcpServers')).trim() || 'mcpServers';
+  try {
+    fs.ensureDirSync(path.dirname(p));
+    if (fmt === 'toml') {
+      const existing = fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : '';
+      const merged = mergeTomlServers(existing, renderTomlServers(key), key);
+      fs.writeFileSync(p, merged, 'utf8');
+      return { ok: true, path: p };
+    }
+    let existing = {};
+    if (fs.existsSync(p)) { try { existing = JSON.parse(fs.readFileSync(p, 'utf8')); } catch { existing = {}; } }
+    existing[key] = Object.assign({}, existing[key] || {}, buildConfig().mcpServers);
+    fs.writeFileSync(p, JSON.stringify(existing, null, 2), 'utf8');
+    return { ok: true, path: p };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+}
+
+/** 判断配置里是否已接入 WinGitServer 的两个 MCP（JSON / TOML 各一套判法） */
+function isRegistered(fileText, def) {
+  if (def.format === 'toml') {
+    const key = def.serverKey || 'mcp_servers';
+    const re1 = new RegExp(`\\[${key}\\.gitea\\]`, 'i');
+    const re2 = new RegExp(`\\[${key}\\.toolbox\\]`, 'i');
+    return re1.test(fileText) && re2.test(fileText);
+  }
+  try {
+    const j = JSON.parse(fileText);
+    const servers = j[def.serverKey] || j.mcpServers || {};
+    return 'gitea' in servers && 'toolbox' in servers;
+  } catch { return false; }
 }
 
 function status() {
@@ -129,31 +273,45 @@ function listTools() {
  * 各 AI 客户端的配置状态（AI 页「客户端状态」卡用）：
  * 配置文件是否存在 + WinGitServer 的两个 MCP 是否已写入其中。
  * @returns {Array<{client:string,label:string,configPath:string,configExists:boolean,
- *           registered:boolean,servers:Array<string>}>}
+ *           registered:boolean,servers:Array<string>,format:string}>}
  */
 function clientStatus() {
-  const labels = { claude: 'Claude Desktop', cursor: 'Cursor', windsurf: 'Windsurf' };
-  const st = status();
-  const roots = { claude: st.claudeConfigPath, cursor: st.cursorConfigPath, windsurf: st.windsurfConfigPath };
-  return Object.keys(roots).map(client => {
-    const p = roots[client];
+  return Object.keys(CLIENTS).map(client => {
+    const def = CLIENTS[client];
+    const p = def.path;
     const exists = fs.existsSync(p);
+    let registered = false;
     let servers = [];
     if (exists) {
-      try {
-        const j = JSON.parse(fs.readFileSync(p, 'utf8'));
-        servers = Object.keys(j.mcpServers || {});
-      } catch { /* 配置损坏视为未注册 */ }
+      const text = fs.readFileSync(p, 'utf8');
+      registered = isRegistered(text, def);
+      if (def.format === 'json') {
+        try {
+          const j = JSON.parse(text);
+          servers = Object.keys(j[def.serverKey] || j.mcpServers || {});
+        } catch { /* 配置损坏视为未注册 */ }
+      } else {
+        const key = def.serverKey || 'mcp_servers';
+        servers = (text.match(new RegExp(`^\\[${key}\\.([a-z0-9_-]+)\\]`, 'gim')) || [])
+          .map(s => s.replace(/^\[/, '').replace(/\]$/, '').split('.').pop());
+      }
     }
     return {
       client,
-      label: labels[client] || client,
+      label: def.label,
       configPath: p,
       configExists: exists,
-      registered: servers.includes('gitea') && servers.includes('toolbox'),
-      servers
+      registered,
+      servers,
+      format: def.format
     };
   });
+}
+
+/** 客户端注册表（UI 自定义接入时提示支持列表） */
+function listClients() {
+  return Object.entries(CLIENTS)
+    .map(([key, d]) => ({ key, label: d.label, format: d.format, path: d.path, serverKey: d.serverKey }));
 }
 
 /**
@@ -185,4 +343,4 @@ async function testTavily() {
   return { ok: true, sample: hit ? (hit.title || hit.url || '命中结果') : '无命中（Key 有效，网络可达）' };
 }
 
-module.exports = { buildConfig, installTo, status, clientConfigPath, listTools, clientStatus, testTavily };
+module.exports = { buildConfig, installTo, installToCustom, status, clientConfigPath, listTools, clientStatus, listClients, testTavily };

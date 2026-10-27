@@ -477,6 +477,22 @@
         <div id="mcpInstallResult" style="margin-top:12px;font-size:13px;color:var(--text-soft)"></div>
       </div>
       <div class="card">
+        <h2><span class="icon i-plus"></span> 其他工具（自定义接入）</h2>
+        <p class="gh-hint" style="margin:0 0 12px">内置列表里没有你的工具（如 hermes、openclaw 等）？
+        填它的 MCP 配置文件绝对路径 + 格式，应用按「保留已有 server、只合并 WinGitServer 两个 MCP」的规则写入。</p>
+        <div class="form-row"><label>配置文件</label><input id="customMcpPath" placeholder="C:\Users\you\.hermes\mcp.json 或 C:\Users\you\.openclaw\config.toml" /></div>
+        <div class="form-row">
+          <label>格式</label>
+          <select id="customMcpFormat">
+            <option value="json">JSON（mcpServers）</option>
+            <option value="toml">TOML（[mcp_servers] 段）</option>
+          </select>
+        </div>
+        <div class="form-row"><label>Server 键</label><input id="customMcpKey" placeholder="默认 json=mcpServers / toml=mcp_servers" style="width:240px" /></div>
+        <button class="btn btn-primary" onclick="installMcpCustom()">写入配置</button>
+        <div id="customMcpResult" style="margin-top:12px;font-size:13px;color:var(--text-soft)"></div>
+      </div>
+      <div class="card">
         <h2>当前 MCP 配置预览</h2>
         <pre id="mcpConfigPreview" style="background:var(--bg);padding:12px;border-radius:6px;font-size:12px;overflow:auto;max-height:300px;border:1px solid var(--border)"></pre>
         <button class="btn btn-default" onclick="copyMcpConfig()">复制配置</button>

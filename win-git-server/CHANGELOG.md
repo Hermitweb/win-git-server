@@ -25,6 +25,22 @@ All notable changes to WinGitServer are documented here. Format follows
 - Gitea API 白名单扩充：issues / pulls / branches / commits / orgs / members /
   collaborators / admin/repos / push_mirrors 等只读端点 + 授权 / 关闭类写端点。
 
+### Added —— MCP 客户端接入扩展（Claude Code / Codex / Gemini + 自定义）
+
+「客户端接入状态」从 3 家扩到 **6 家**，并支持任意工具的自定义接入：
+
+- **内置注册表 6 家**：Claude Desktop、**Claude Code**（`~/.claude.json`）、
+  Cursor、Windsurf、**Codex CLI**（`~/.codex/config.toml`，TOML 格式）、
+  **Gemini CLI**（`~/.gemini/settings.json`）。
+- **TOML 合并写**：Codex 的 `[mcp_servers]` 段智能合并——只替换 gitea /
+  toolbox 两个段，已有的其他 server（如 `[mcp_servers.legacy]`）与
+  其他配置段（`[model]`、`[features]`）原样保留。
+- **自定义接入（新卡）**：hermes、openclaw 等没有公认配置位置的工具，
+  填配置文件绝对路径 + 格式（JSON/TOML）+ Server 键名即可写入；
+  主进程做路径合法性校验与合并，避免误伤已有配置。
+- 状态检测对 JSON / TOML 各一套判法（按 `serverKey` 判注册，TOML 解析表头）。
+- 新增 `tests/mcp-clients.test.js`（7 项：注册表 / TOML 合并保留 / 注册判定 / 自定义写入）。
+
 ### Added —— AI 集成完善
 
 AI 页从「三个按钮 + 一段说明」扩展成可核查、可自测的接入面板：
