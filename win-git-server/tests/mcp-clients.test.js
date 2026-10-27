@@ -18,19 +18,25 @@ process.env.APPDATA = path.join(tmp, 'AppData', 'Roaming');
 delete require.cache[require.resolve('../src/main/mcp')];
 const mcp = require('../src/main/mcp');
 
-test('注册表含 6 个客户端，Codex 是 TOML 格式', () => {
+test('注册表含 8 个客户端，格式各不相同', () => {
   const keys = mcp.listClients().map(c => c.key);
-  for (const k of ['claude', 'claude-code', 'cursor', 'windsurf', 'codex', 'gemini']) {
+  for (const k of ['claude', 'claude-code', 'cursor', 'windsurf', 'codex', 'gemini', 'hermes', 'openclaw']) {
     assert.ok(keys.includes(k), `注册表应有 ${k}`);
   }
   const codex = mcp.listClients().find(c => c.key === 'codex');
   assert.equal(codex.format, 'toml');
   assert.equal(codex.serverKey, 'mcp_servers');
   assert.ok(/config\.toml$/.test(codex.path));
+  const hermes = mcp.listClients().find(c => c.key === 'hermes');
+  assert.equal(hermes.format, 'yaml');
+  assert.ok(/config\.yaml$/.test(hermes.path));
+  const openclaw = mcp.listClients().find(c => c.key === 'openclaw');
+  assert.equal(openclaw.format, 'json5');
+  assert.ok(/openclaw\.json$/.test(openclaw.path));
 });
 
 test('未知客户端 installTo 报错而不是静默', () => {
-  assert.throws(() => mcp.installTo('hermes'), /unknown client/);
+  assert.throws(() => mcp.installTo('foo-tool'), /unknown client/);
 });
 
 test('installToCustom 校验路径与键名', () => {
@@ -108,4 +114,68 @@ test('clientStatus 对 JSON 客户端按 serverKey 判注册', () => {
   assert.equal(st.configExists, true);
   assert.equal(st.registered, false, '只有 other server 时不应判 registered');
   assert.deepEqual(st.servers, ['other']);
+});
+
+test('hermes（YAML）一键接入：写入 mcp_servers 段并保留其他键', () => {
+  const def = mcp.listClients().find(c => c.key === 'hermes');
+  fs.mkdirSync(path.dirname(def.path), { recursive: true });
+  fs.writeFileSync(def.path, [
+    '_config_version: 52',
+    'database:',
+    '  journal_mode: "wal"',
+    'model:',
+    '  default: "anthropic/claude-opus-4.6"',
+    '',
+    'mcp_servers:',
+    '  legacy:',
+    '    command: uvx',
+    '    args: ["other-mcp"]'
+  ].join('\n'), 'utf8');
+  const r = mcp.installTo('hermes');
+  assert.ok(r.path.endsWith('config.yaml'), r.path);
+  // 重新解析文件：新 server 在、旧段落都在
+  const yaml = require('js-yaml');
+  const parsed = yaml.load(fs.readFileSync(def.path, 'utf8'));
+  assert.ok(parsed.mcp_servers.gitea, '应写入 gitea');
+  assert.ok(parsed.mcp_servers.toolbox, '应写入 toolbox');
+  assert.ok(parsed.mcp_servers.legacy, '原有 legacy server 应保留');
+  assert.equal(parsed.database.journal_mode, 'wal', '无关段落应保留');
+  const st = mcp.clientStatus().find(c => c.client === 'hermes');
+  assert.equal(st.registered, true, '写入后应判 registered');
+  assert.ok(st.servers.includes('gitea') && st.servers.includes('legacy'), 'servers 应包含新旧两个');
+});
+
+test('openclaw（JSON5）一键接入：写入 mcp.servers 并保留注释与尾逗号容忍', () => {
+  const def = mcp.listClients().find(c => c.key === 'openclaw');
+  fs.mkdirSync(path.dirname(def.path), { recursive: true });
+  fs.writeFileSync(def.path, [
+    '{',
+    '  // 网关配置',
+    '  gateway: { port: 8080 },',
+    '  mcp: {',
+    '    servers: {',
+    '      brave: { url: "https://brave.example", enabled: true, }, // 尾部逗号合法',
+    '    },',
+    '  },',
+    '}',
+  ].join('\n'), 'utf8');
+  const r = mcp.installTo('openclaw');
+  assert.ok(r.path.endsWith('openclaw.json'), r.path);
+  const parsed = r.config;
+  assert.ok(parsed.mcp.servers.gitea, '应写入 gitea');
+  assert.ok(parsed.mcp.servers.toolbox, '应写入 toolbox');
+  assert.ok(parsed.mcp.servers.brave, '原有 brave server 应保留');
+  assert.equal(parsed.gateway.port, 8080, '无关键应保留');
+  const st = mcp.clientStatus().find(c => c.client === 'openclaw');
+  assert.equal(st.registered, true, '写入后应判 registered');
+  assert.ok(st.servers.includes('gitea') && st.servers.includes('brave'));
+});
+
+test('openclaw 配置解析失败时判未注册而不是抛错', () => {
+  const def = mcp.listClients().find(c => c.key === 'openclaw');
+  fs.mkdirSync(path.dirname(def.path), { recursive: true });
+  fs.writeFileSync(def.path, '{ this is not json ]', 'utf8');
+  const st = mcp.clientStatus().find(c => c.client === 'openclaw');
+  assert.equal(st.configExists, true);
+  assert.equal(st.registered, false, '损坏配置应视为未注册');
 });

@@ -63,8 +63,10 @@ function clientConfigPath(client) {
 // 每个 MCP 客户端的配置文件位置与格式不一样：
 //   - 大多数用 JSON（mcpServers 键）：Claude Desktop / Claude Code / Cursor / Windsurf / Gemini CLI
 //   - OpenAI Codex CLI 用 TOML（[mcp_servers] 表）：~/.codex/config.toml
+//   - Hermes Agent 用 YAML（mcp_servers 顶层键）：~/.hermes/config.yaml
+//   - OpenClaw 用 JSON5（mcp.servers 嵌套键）：~/.openclaw/openclaw.json
 //
-// 小众工具（hermes、openclaw 等）没有公认配置位置 —— 走「自定义客户端」
+// 其他小众工具（没有公认配置位置的）走「自定义客户端」
 // （UI 里填配置文件路径 + 格式），本注册表不做覆盖承诺。
 const HOME = os.homedir();
 const APPDATA = process.env.APPDATA || path.join(HOME, 'AppData', 'Roaming');
@@ -81,8 +83,61 @@ const CLIENTS = {
   codex:       { label: 'Codex CLI', format: 'toml', serverKey: 'mcp_servers',
                  path: path.join(HOME, '.codex', 'config.toml') },
   gemini:      { label: 'Gemini CLI', format: 'json', serverKey: 'mcpServers',
-                 path: path.join(HOME, '.gemini', 'settings.json') }
+                 path: path.join(HOME, '.gemini', 'settings.json') },
+  hermes:      { label: 'Hermes Agent', format: 'yaml', serverKey: 'mcp_servers',
+                 path: (process.env.HERMES_HOME ? path.join(process.env.HERMES_HOME, 'config.yaml')
+                      : path.join(HOME, '.hermes', 'config.yaml')) },
+  openclaw:    { label: 'OpenClaw', format: 'json5', serverKey: 'mcp.servers',
+                 path: (process.env.OPENCLAW_CONFIG_PATH
+                      ? path.resolve(process.env.OPENCLAW_CONFIG_PATH)
+                      : path.join(process.env.OPENCLAW_STATE_DIR || path.join(HOME, '.openclaw'), 'openclaw.json')) }
 };
+
+/** YAML 解析（js-yaml 随 app 打包；解析失败时返回 null，按「未注册」处理） */
+function parseYaml(text) {
+  try {
+    const yaml = require('js-yaml');
+    const v = yaml.load(String(text));
+    return v && typeof v === 'object' ? v : null;
+  } catch { return null; }
+}
+
+/**
+ * JSON5 容忍解析：OpenClaw 配置允许注释与尾逗号。
+ * 逐行剥注释（字符串内的 # 和 // 不动）+ 去块注释 + 去尾逗号；解析失败返回 null。
+ */
+function parseJson5(text) {
+  let s = String(text);
+  s = s.split('\n').map(line => {
+    let out = '';
+    let inStr = false;
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i];
+      if (inStr) {
+        out += c;
+        if (c === '\\') { out += line[++i] || ''; continue; }
+        if (c === '"') inStr = false;
+        continue;
+      }
+      if (c === '"') { inStr = true; out += c; continue; }
+      if (c === '/' && line[i + 1] === '/') break;                // 行注释
+      if (c === '#' && (i === 0 || /[\s{,:[\]]/.test(line[i - 1]))) break; // JSON5 风格 # 注释
+      out += c;
+    }
+    return out;
+  }).join('\n');
+  s = s.replace(/\/\*[\s\S]*?\*\//g, '')
+       .replace(/,(\s*[}\]])/g, '$1')
+       // JSON5 允许裸键（url: "..."、mcp: {...}）—— 给非保留字的裸键补引号
+       .replace(/([:\{,]\s*)([A-Za-z_$][A-Za-z0-9_$]*)(\s*:)/g,
+         (m, a, k, b) => ['true', 'false', 'null'].includes(k) ? m : `${a}"${k}"${b}`);
+  try { return JSON.parse(s) || null; } catch { return null; }
+}
+
+function openclawServers(j) {
+  const m = (j && j.mcp) || {};
+  return m.servers && typeof m.servers === 'object' ? m.servers : {};
+}
 
 function tomlEscape(s) {
   return String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
@@ -168,6 +223,37 @@ function installTo(client) {
     return { path: cfgPath, config: merged };
   }
 
+  if (def.format === 'yaml') {
+    const key = def.serverKey || 'mcp_servers';
+    let existing = {};
+    if (fs.existsSync(cfgPath)) {
+      const text = fs.readFileSync(cfgPath, 'utf8');
+      existing = parseYaml(text) || {};
+    }
+    existing[key] = Object.assign({}, (existing[key] || {}), cfg.mcpServers);
+    const yaml = require('js-yaml');
+    fs.writeFileSync(cfgPath, yaml.dump(existing, { lineWidth: -1, noRefs: true }), 'utf8');
+    return { path: cfgPath, config: existing };
+  }
+
+  if (def.format === 'json5') {
+    const key = def.serverKey || 'mcp.servers';
+    let existing = {};
+    if (fs.existsSync(cfgPath)) {
+      const text = fs.readFileSync(cfgPath, 'utf8');
+      existing = parseJson5(text) || {};
+    }
+    const m = existing.mcp && typeof existing.mcp === 'object' ? existing.mcp : {};
+    const servers = m.servers && typeof m.servers === 'object' ? m.servers : {};
+    servers.gitea = cfg.mcpServers.gitea;
+    servers.toolbox = cfg.mcpServers.toolbox;
+    m.servers = servers;
+    existing.mcp = m;
+    fs.writeFileSync(cfgPath, JSON.stringify(existing, null, 2), 'utf8');
+    return { path: cfgPath, config: existing };
+  }
+
+  // 默认 JSON
   let existing = {};
   if (fs.existsSync(cfgPath)) {
     try { existing = JSON.parse(fs.readFileSync(cfgPath, 'utf8')); }
@@ -179,7 +265,7 @@ function installTo(client) {
 }
 
 /**
- * 自定义客户端接入（hermes / openclaw 等没有公认配置位置的工具）：
+ * 自定义客户端接入（其他没有公认配置位置的小众工具）：
  * 用户给出配置文件绝对路径 + 格式（json / toml）+ server 键名。
  * @param {{filePath?:string, format?:string, serverKey?:string}} [opts]
  * @returns {{ok:boolean, error?:string, path?:string}}
@@ -211,13 +297,23 @@ function installToCustom(opts = {}) {
   }
 }
 
-/** 判断配置里是否已接入 WinGitServer 的两个 MCP（JSON / TOML 各一套判法） */
+/** 判断配置里是否已接入 WinGitServer 的两个 MCP（各格式各一套判法） */
 function isRegistered(fileText, def) {
   if (def.format === 'toml') {
     const key = def.serverKey || 'mcp_servers';
     const re1 = new RegExp(`\\[${key}\\.gitea\\]`, 'i');
     const re2 = new RegExp(`\\[${key}\\.toolbox\\]`, 'i');
     return re1.test(fileText) && re2.test(fileText);
+  }
+  if (def.format === 'yaml') {
+    const j = parseYaml(fileText);
+    if (!j) return false;
+    const servers = (j[def.serverKey || 'mcp_servers']) || j.mcp_servers || {};
+    return 'gitea' in servers && 'toolbox' in servers;
+  }
+  if (def.format === 'json5') {
+    const j = parseJson5(fileText);
+    return 'gitea' in openclawServers(j) && 'toolbox' in openclawServers(j);
   }
   try {
     const j = JSON.parse(fileText);
@@ -290,6 +386,12 @@ function clientStatus() {
           const j = JSON.parse(text);
           servers = Object.keys(j[def.serverKey] || j.mcpServers || {});
         } catch { /* 配置损坏视为未注册 */ }
+      } else if (def.format === 'yaml') {
+        const j = parseYaml(text);
+        servers = j ? Object.keys((j[def.serverKey || 'mcp_servers']) || j.mcp_servers || {}) : [];
+      } else if (def.format === 'json5') {
+        const j = parseJson5(text);
+        servers = Object.keys(openclawServers(j));
       } else {
         const key = def.serverKey || 'mcp_servers';
         servers = (text.match(new RegExp(`^\\[${key}\\.([a-z0-9_-]+)\\]`, 'gim')) || [])

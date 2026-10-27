@@ -266,12 +266,16 @@ const api = {
       { client: 'cursor', label: 'Cursor', configPath: 'C:\\Users\\Admin\\AppData\\Roaming\\Cursor\\mcp.json', configExists: false, registered: false, servers: [], format: 'json' },
       { client: 'windsurf', label: 'Windsurf', configPath: 'C:\\Users\\Admin\\AppData\\Roaming\\Windsurf\\mcp_config.json', configExists: false, registered: false, servers: [], format: 'json' },
       { client: 'codex', label: 'Codex CLI', configPath: 'C:\\Users\\Admin\\.codex\\config.toml', configExists: true, registered: false, servers: [], format: 'toml' },
-      { client: 'gemini', label: 'Gemini CLI', configPath: 'C:\\Users\\Admin\\.gemini\\settings.json', configExists: false, registered: false, servers: [], format: 'json' }
+      { client: 'gemini', label: 'Gemini CLI', configPath: 'C:\\Users\\Admin\\.gemini\\settings.json', configExists: false, registered: false, servers: [], format: 'json' },
+      { client: 'hermes', label: 'Hermes Agent', configPath: 'C:\\Users\\Admin\\.hermes\\config.yaml', configExists: true, registered: true, servers: ['gitea', 'toolbox'], format: 'yaml' },
+      { client: 'openclaw', label: 'OpenClaw', configPath: 'C:\\Users\\Admin\\.openclaw\\openclaw.json', configExists: true, registered: false, servers: ['brave-search'], format: 'json5' }
     ]
   }),
   mcpClients: async () => ({ ok: true, clients: [
     { key: 'claude', label: 'Claude Desktop', format: 'json', path: 'C:\\Users\\Admin\\AppData\\Roaming\\Claude\\claude_desktop_config.json', serverKey: 'mcpServers' },
-    { key: 'codex', label: 'Codex CLI', format: 'toml', path: 'C:\\Users\\Admin\\.codex\\config.toml', serverKey: 'mcp_servers' }
+    { key: 'codex', label: 'Codex CLI', format: 'toml', path: 'C:\\Users\\Admin\\.codex\\config.toml', serverKey: 'mcp_servers' },
+    { key: 'hermes', label: 'Hermes Agent', format: 'yaml', path: 'C:\\Users\\Admin\\.hermes\\config.yaml', serverKey: 'mcp_servers' },
+    { key: 'openclaw', label: 'OpenClaw', format: 'json5', path: 'C:\\Users\\Admin\\.openclaw\\openclaw.json', serverKey: 'mcp.servers' }
   ] }),
   mcpInstallCustom: async () => ({ ok: true, path: 'C:\\Users\\Admin\\.hermes\\mcp.json' }),
   mcpTestTavily: async () => ({ ok: true, sample: 'Gitea - Git out of the box' }),

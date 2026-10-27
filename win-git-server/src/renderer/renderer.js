@@ -1445,7 +1445,8 @@ async function installMcp(client) {
   const labels = {
     claude: 'Claude Desktop', 'claude-code': 'Claude Code',
     cursor: 'Cursor', windsurf: 'Windsurf',
-    codex: 'Codex CLI', gemini: 'Gemini CLI'
+    codex: 'Codex CLI', gemini: 'Gemini CLI',
+    hermes: 'Hermes Agent', openclaw: 'OpenClaw'
   };
   const name = labels[client] || client;
   if (r.ok) {
@@ -1459,7 +1460,7 @@ async function installMcp(client) {
 }
 
 /**
- * 自定义客户端接入（hermes / openclaw 等没有公认配置位置的工具）。
+ * 自定义客户端接入（其他没有公认配置位置的小众工具）。
  * 路径 / 格式 / Server 键 三个输入，主进程做合并写入。
  */
 async function installMcpCustom() {
