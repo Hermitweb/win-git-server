@@ -434,12 +434,26 @@
       <div class="card">
         <h2><span class="icon i-ai"></span> 内置 MCP 服务状态</h2>
         <table>
-          <thead><tr><th>MCP 服务</th><th>状态</th><th>能力</th></tr></thead>
+          <thead><tr><th>MCP 服务</th><th>状态</th><th>工具数</th></tr></thead>
           <tbody>
-            <tr><td>gitea-mcp</td><td id="stGiteaMcp">检测中...</td><td>21 个工具：仓库/文件/分支/PR/Issue/镜像</td></tr>
-            <tr><td>toolbox-mcp</td><td id="stToolboxMcp">检测中...</td><td>4 个工具：联网搜索 / 抓网页 / 读本地文件 / 列目录</td></tr>
+            <tr>
+              <td><b>gitea-mcp</b></td>
+              <td id="stGiteaMcp">检测中...</td>
+              <td id="stGiteaMcpCount">-</td>
+            </tr>
+            <tr>
+              <td><b>toolbox-mcp</b></td>
+              <td id="stToolboxMcp">检测中...</td>
+              <td id="stToolboxMcpCount">-</td>
+            </tr>
           </tbody>
         </table>
+        <div class="gh-toolbar" style="margin-top:12px">
+          <button class="btn btn-default btn-sm" onclick="toggleMcpTools('gitea',this)"><span class="icon i-logs"></span> 展开 gitea-mcp 工具清单</button>
+          <button class="btn btn-default btn-sm" onclick="toggleMcpTools('toolbox',this)"><span class="icon i-search"></span> 展开 toolbox-mcp 工具清单</button>
+        </div>
+        <div id="mcpToolListGitea" style="display:none;margin-top:10px"></div>
+        <div id="mcpToolListToolbox" style="display:none;margin-top:10px"></div>
       </div>
       <div class="card">
         <h2>Tavily API Key（联网搜索用）</h2>
@@ -447,16 +461,19 @@
           <label>API Key</label>
           <input id="cfgTavily" type="password" placeholder="到 https://tavily.com 免费申请" />
         </div>
-        <button class="btn btn-primary" onclick="saveTavily()">保存</button>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <button class="btn btn-primary" onclick="saveTavily()">保存</button>
+          <button class="btn btn-default" onclick="testTavily()"><span class="icon i-search"></span> 测试连通</button>
+          <span id="tavilyTestResult" style="font-size:12px;color:var(--text-soft)"></span>
+        </div>
       </div>
       <div class="card">
-        <h2>一键接入 AI 客户端</h2>
-        <p style="font-size:13px;color:var(--text-soft);margin-bottom:12px">
-          点下面按钮会自动把 MCP 配置写入对应客户端的配置文件（已存在的其他 server 会保留）。写完后重启该客户端即可。
-        </p>
-        <button class="btn btn-primary" onclick="installMcp('claude')">Claude Desktop</button>
-        <button class="btn btn-primary" onclick="installMcp('cursor')">Cursor</button>
-        <button class="btn btn-primary" onclick="installMcp('windsurf')">Windsurf</button>
+        <h2><span class="icon i-check"></span> 客户端接入状态</h2>
+        <p class="gh-hint" style="margin:0 0 12px">点「一键接入」会把 MCP 配置写入对应客户端的配置文件（已存在的其他 server 会保留），完成后重启该客户端即可使用。</p>
+        <table>
+          <thead><tr><th>客户端</th><th>配置文件</th><th>状态</th><th>操作</th></tr></thead>
+          <tbody id="mcpClientTable"><tr><td colspan="4" class="empty">检测中...</td></tr></tbody>
+        </table>
         <div id="mcpInstallResult" style="margin-top:12px;font-size:13px;color:var(--text-soft)"></div>
       </div>
       <div class="card">

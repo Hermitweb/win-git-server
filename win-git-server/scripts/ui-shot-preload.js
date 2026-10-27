@@ -241,9 +241,32 @@ const api = {
   githubOpen: async () => ({ ok: true }),
 
   // ===== MCP =====
-  mcpStatus: async () => ({ ok: true, installed: false }),
-  mcpConfig: async () => ({ ok: true, config: '{}' }),
-  mcpInstall: async () => ({ ok: true }),
+  mcpStatus: async () => ({ ok: true, giteaMcpExists: true, toolboxMcpExists: true }),
+  mcpConfig: async () => ({ ok: true, config: '{ mcpServers: { gitea: {…}, toolbox: {…} } }' }),
+  mcpInstall: async () => ({ ok: true, path: 'C:\\ProgramData\\…' }),
+  mcpTools: async () => ({
+    giteaExists: true, toolboxExists: true,
+    gitea: [
+      { name: 'list_repositories', desc: '列出 Gitea 上所有仓库' },
+      { name: 'create_repository', desc: '在 Gitea 上创建一个新的私有仓库' },
+      { name: 'list_issues', desc: '列出仓库的 Issue' },
+      { name: 'add_push_mirror', desc: '给仓库添加一个 push 镜像目标（通常指向 GitHub）' }
+    ],
+    toolbox: [
+      { name: 'web_search', desc: '联网搜索，返回相关链接和摘要' },
+      { name: 'fetch_url', desc: '抓取指定 URL 的正文内容' },
+      { name: 'read_local_file', desc: '读取本地文本文件内容' }
+    ]
+  }),
+  mcpClientStatus: async () => ({
+    ok: true,
+    clients: [
+      { client: 'claude', label: 'Claude Desktop', configPath: 'C:\\Users\\Admin\\AppData\\Roaming\\Claude\\claude_desktop_config.json', configExists: true, registered: true, servers: ['gitea', 'toolbox'] },
+      { client: 'cursor', label: 'Cursor', configPath: 'C:\\Users\\Admin\\AppData\\Roaming\\Cursor\\mcp.json', configExists: false, registered: false, servers: [] },
+      { client: 'windsurf', label: 'Windsurf', configPath: 'C:\\Users\\Admin\\AppData\\Roaming\\Windsurf\\mcp_config.json', configExists: false, registered: false, servers: [] }
+    ]
+  }),
+  mcpTestTavily: async () => ({ ok: true, sample: 'Gitea - Git out of the box' }),
 
   // ===== 备份 =====
   backupCreate: async () => ({ ok: true }),

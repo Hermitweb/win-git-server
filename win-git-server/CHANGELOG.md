@@ -25,6 +25,21 @@ All notable changes to WinGitServer are documented here. Format follows
 - Gitea API 白名单扩充：issues / pulls / branches / commits / orgs / members /
   collaborators / admin/repos / push_mirrors 等只读端点 + 授权 / 关闭类写端点。
 
+### Added —— AI 集成完善
+
+AI 页从「三个按钮 + 一段说明」扩展成可核查、可自测的接入面板：
+
+- **MCP 状态卡**：工具数不再写死（旧版硬编码「21 个 / 4 个」，MCP 一改就过期），
+  改为**从打包好的 bundle 里真实解析 `server.tool(...)` 清单**；
+  可一键展开每个工具的「名称 + 中文说明」清单。
+- **客户端接入状态（新卡）**：逐个检测 Claude / Cursor / Windsurf 的配置文件
+  —— 未检测到 / 有配置但尚未接入 / 已接入 WinGitServer MCP，配「一键接入」按钮，
+  接入后自动刷新状态列。
+- **Tavily Key 连通测试（新）**：保存 Key 后可点「测试连通」，
+  主进程发一条最小搜索请求验证 Key 是否真的能用（无效 Key / 网络不通给明确提示，
+  不再要等 AI 客户端里用到才发现配错了）。
+- 新增 `mcp.listTools()` / `mcp.clientStatus()` / `mcp.testTavily()` + 3 个 IPC。
+
 ### Added —— 存储设置完善
 
 存储页从「四个输入框 + 保存」扩展成能体检存储的页面：

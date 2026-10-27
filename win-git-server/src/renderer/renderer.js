@@ -1350,15 +1350,70 @@ async function pushMirror() {
 // ============== AI 集成 ==============
 async function loadAiPage() {
   $('cfgTavily').value = config.tavilyKey || '';
+  $('tavilyTestResult').textContent = '';
+  // 1) 两个内置 MCP 的服务状态 + 工具清单（真实解析 bundle，不再写死 21 / 4）
   const st = await window.api.mcpStatus();
+  const tools = await window.api.mcpTools();
   if (st) {
     $('stGiteaMcp').innerHTML   = st.giteaMcpExists   ? '<span class="icon i-check"></span> 就绪' : '<span class="icon i-close"></span> 未构建（npm run build:mcp）';
     $('stGiteaMcp').style.color   = st.giteaMcpExists   ? 'var(--success)' : 'var(--danger)';
     $('stToolboxMcp').innerHTML = st.toolboxMcpExists ? '<span class="icon i-check"></span> 就绪' : '<span class="icon i-close"></span> 未构建（npm run build:mcp）';
     $('stToolboxMcp').style.color = st.toolboxMcpExists ? 'var(--success)' : 'var(--danger)';
   }
+  if (tools) {
+    $('stGiteaMcpCount').textContent   = tools.gitea?.length   ? `${tools.gitea.length} 个工具` : '-';
+    $('stToolboxMcpCount').textContent = tools.toolbox?.length ? `${tools.toolbox.length} 个工具` : '-';
+    renderToolList('mcpToolListGitea', tools.gitea || []);
+    renderToolList('mcpToolListToolbox', tools.toolbox || []);
+  }
+  // 2) 客户端接入状态
+  const cs = await window.api.mcpClientStatus();
+  renderMcpClients(cs?.ok ? cs.clients : []);
   const cfg = await window.api.mcpConfig();
   $('mcpConfigPreview').textContent = JSON.stringify(cfg, null, 2);
+}
+
+/** 工具清单：可折叠的「工具名 + 中文说明」列表 */
+function renderToolList(elId, tools) {
+  const el = $(elId);
+  if (!el) return;
+  el.innerHTML = tools.length
+    ? `<div style="font-size:12px;color:var(--text-soft);line-height:1.9">` +
+        tools.map(t => `<div><code>${ghEsc(t.name)}</code>　<span style="color:var(--text-mute)">${escapeHtml(t.desc)}</span></div>`).join('') +
+      '</div>'
+    : '<div class="empty">无法解析工具清单（MCP 未构建或文件缺失）</div>';
+}
+
+function toggleMcpTools(name, btn) {
+  const el = $('mcpToolList' + (name === 'gitea' ? 'Gitea' : 'Toolbox'));
+  if (!el) return;
+  const show = el.style.display === 'none';
+  el.style.display = show ? '' : 'none';
+  btn.innerHTML = show
+    ? (name === 'gitea' ? '<span class="icon i-chevron-down"></span> 收起 gitea-mcp 工具清单'
+                        : '<span class="icon i-chevron-down"></span> 收起 toolbox-mcp 工具清单')
+    : (name === 'gitea' ? '<span class="icon i-logs"></span> 展开 gitea-mcp 工具清单'
+                        : '<span class="icon i-search"></span> 展开 toolbox-mcp 工具清单');
+}
+
+/** 客户端接入状态表：每个客户端一行，显示配置路径 / 是否已写入 / 一键接入按钮 */
+function renderMcpClients(clients) {
+  const tbody = $('mcpClientTable');
+  if (!tbody) return;
+  if (!clients.length) { tbody.innerHTML = '<tr><td colspan="4" class="empty">检测失败</td></tr>'; return; }
+  tbody.innerHTML = clients.map(c => {
+    let state, stateCls;
+    if (!c.configExists) { state = '未检测到客户端配置'; stateCls = 'var(--text-mute)'; }
+    else if (c.registered) { state = '已接入 WinGitServer MCP'; stateCls = 'var(--success)'; }
+    else { state = '有配置但尚未接入'; stateCls = 'var(--warning)'; }
+    return `
+      <tr>
+        <td><b>${ghEsc(c.label)}</b></td>
+        <td><code>${escapeHtml(c.configPath)}</code></td>
+        <td style="color:${stateCls};font-size:12px">${state}</td>
+        <td><button class="btn btn-primary btn-sm" onclick="installMcp('${ghEsc(c.client)}')">一键接入</button></td>
+      </tr>`;
+  }).join('');
 }
 
 async function saveTavily() {
@@ -1368,16 +1423,34 @@ async function saveTavily() {
   await loadAiPage();
 }
 
+/** 测一次 Tavily Key 是否真的能用（发一条最小搜索请求） */
+async function testTavily() {
+  const el = $('tavilyTestResult');
+  el.innerHTML = '测试中…';
+  el.style.color = 'var(--text-soft)';
+  const r = await window.api.mcpTestTavily();
+  if (r?.ok) {
+    el.innerHTML = `<span class="icon i-check" style="color:var(--success)"></span> 连通成功${r.sample ? '：命中「' + escapeHtml(r.sample) + '」' : ''}`;
+    el.style.color = 'var(--success)';
+    toast('Tavily 连通正常', true);
+  } else {
+    el.innerHTML = `<span class="icon i-close" style="color:var(--danger)"></span> ` + escapeHtml(r?.error || '未知错误');
+    el.style.color = 'var(--danger)';
+    toast('Tavily 测试失败：' + (r?.error || ''), false);
+  }
+}
+
 async function installMcp(client) {
   const r = await window.api.mcpInstall(client);
+  const names = { claude: 'Claude Desktop', cursor: 'Cursor', windsurf: 'Windsurf' };
   if (r.ok) {
-    const name = client === 'claude' ? 'Claude Desktop' : client === 'cursor' ? 'Cursor' : 'Windsurf';
-    $('mcpInstallResult').innerHTML = `<span class="icon i-check"></span> 已写入：<code>${escapeHtml(r.path)}</code><br/>请重启 ${name}`;
+    $('mcpInstallResult').innerHTML = `<span class="icon i-check"></span> 已写入：<code>${escapeHtml(r.path)}</code><br/>请重启 ${names[client] || client}`;
     toast('安装成功');
   } else {
-    $('mcpInstallResult').innerHTML = '<span class="icon i-close"></span> ' + (r.error || '');
+    $('mcpInstallResult').innerHTML = '<span class="icon i-close"></span> ' + escapeHtml(r.error || '');
     toast('安装失败：' + (r.error || ''), false);
   }
+  await loadAiPage(); // 刷新「客户端接入状态」列
 }
 
 async function copyMcpConfig() {

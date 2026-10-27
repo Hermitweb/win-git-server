@@ -140,6 +140,9 @@ const api = {
   mcpStatus:  () => invoke('mcp:status'),
   mcpConfig:  () => invoke('mcp:config'),
   mcpInstall: (client) => invoke('mcp:install', client),
+  mcpTools:     () => invoke('mcp:tools'),
+  mcpClientStatus: () => invoke('mcp:clientStatus'),
+  mcpTestTavily: () => invoke('mcp:testTavily'),
 
   // ===== 备份 / 恢复 =====
   backupCreate:  () => invoke('backup:create'),

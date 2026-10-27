@@ -828,6 +828,10 @@ safeHandle('api:call', async (_e, { method, path, body }) => {
 ipcMain.handle('mcp:status', () => mcp.status());
 ipcMain.handle('mcp:config', () => mcp.buildConfig());
 safeHandle('mcp:install', (_e, client) => mcp.installTo(client));
+// 工具清单 + 客户端配置状态 + Tavily 连通测试（AI 集成页用）
+ipcMain.handle('mcp:tools', () => mcp.listTools());
+ipcMain.handle('mcp:clientStatus', () => ({ ok: true, clients: mcp.clientStatus() }));
+ipcMain.handle('mcp:testTavily', () => mcp.testTavily());
 
 // 备份
 safeHandle('backup:create', () => backup.createBackup());
