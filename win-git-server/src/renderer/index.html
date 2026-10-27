@@ -94,6 +94,34 @@
         </p>
         <div style="font-size:12px;color:var(--text-mute);line-height:1.9;margin:10px 0 0" id="firstRunLog"></div>
       </div>
+      <div class="card" id="firstRunDoneCard" style="display:none;border-left:4px solid var(--success)">
+        <h2 style="color:var(--success)"><span class="icon i-check"></span> 初始化完成，三步开始使用</h2>
+        <div style="display:grid;grid-template-columns:1fr;gap:14px">
+          <div>
+            <div style="font-size:12px;color:var(--text-mute);margin-bottom:6px"><b>① 记下登录信息</b>（只有管理员能进 Gitea Web 后台）</div>
+            <table style="font-size:12px">
+              <tbody>
+                <tr><td style="color:var(--text-soft);width:110px">Gitea 地址</td><td><a id="doneUrl" href="#" target="_blank">-</a></td></tr>
+                <tr><td style="color:var(--text-soft)">管理员账号</td><td><b id="doneUser">-</b></td></tr>
+                <tr><td style="color:var(--text-soft)">管理员密码</td><td><code id="donePwd">-</code> <button class="btn btn-default btn-sm" onclick="copyFirstRunDonePwd()">复制</button><span class="gh-hint" style="margin-left:8px">数据库密码在「系统设置 → 凭据卡」里，日常开发用不到</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div>
+            <div style="font-size:12px;color:var(--text-mute);margin-bottom:6px"><b>② 把克隆地址发给同事</b>（本机用 127.0.0.1，其他机器用局域网 IP）</div>
+            <div class="conn-row">
+              <code id="doneClone">-</code>
+              <button class="btn btn-ghost btn-sm" title="复制 HTTP 克隆地址" onclick="copyFirstRunDoneClone()"><span class="icon i-copy"></span></button>
+              <button class="btn btn-ghost btn-sm" title="复制 SSH 模板" onclick="copyFirstRunDoneSsh()"><span class="icon i-copy"></span> SSH</button>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <button class="btn btn-primary" onclick="gotoPage('repos')"><span class="icon i-repo"></span> ③ 下一步：创建你的第一个仓库</button>
+            <button class="btn btn-default btn-sm" onclick="dismissFirstRunDone()">收起</button>
+            <span class="gh-hint" style="margin:0">这里之后不再出现；凭据随时可在「系统设置 → 开箱即用凭据」查看。</span>
+          </div>
+        </div>
+      </div>
       <div class="stats">
         <div class="stat-card"><div class="num" id="statRepos">-</div><div class="label">仓库总数</div></div>
         <div class="stat-card"><div class="num" id="statUsers">-</div><div class="label">用户数</div></div>
@@ -150,6 +178,7 @@
       </div>
       <div class="card">
         <h2>快速操作</h2>
+        <button class="btn btn-primary" onclick="openGlobalSearch()"><span class="icon i-search"></span> 全局搜索（Ctrl+K）</button>
         <button class="btn btn-primary" onclick="gotoPage('repos')"><span class="icon i-repo"></span> 新建仓库</button>
         <button class="btn btn-primary" onclick="gotoPage('users')"><span class="icon i-users"></span> 新建用户</button>
         <button class="btn btn-default" onclick="gotoPage('mirror')"><span class="icon i-mirror"></span> GitHub 镜像</button>
@@ -184,6 +213,7 @@
           <div class="form-row"><label>描述</label><input id="editRepoDesc" placeholder="留空 = 不变" /></div>
           <div class="gh-checks">
             <label><input type="checkbox" id="editRepoPrivate" /> 私有（取消勾选 = 公开）</label>
+            <label><input type="checkbox" id="editRepoArchived" /> 归档（只读，禁止推送；随时可取消归档恢复）</label>
           </div>
           <div style="display:flex;gap:8px">
             <button class="btn btn-primary btn-sm" onclick="saveRepoEdit()">保存修改</button>
@@ -865,6 +895,18 @@
 </div>
 
 <div class="toast-container" id="toastContainer"></div>
+
+<!-- 全局搜索（Ctrl/Cmd + K）：仓库 / 用户 / Issue 三合一 -->
+<div id="globalSearch" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:100;padding-top:12vh">
+  <div style="max-width:640px;margin:0 auto;background:var(--bg,#14171c);border:1px solid var(--border);border-radius:10px;overflow:hidden">
+    <div style="display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--border)">
+      <span class="icon i-search" style="color:var(--text-mute)"></span>
+      <input id="globalSearchInput" placeholder="搜索仓库 / 用户 / Issue，回车跳到结果" style="flex:1;background:transparent;border:none;outline:none;color:var(--text);font-size:14px" />
+      <span class="gh-hint" style="margin:0;font-size:11px">Esc 关闭</span>
+    </div>
+    <div id="globalSearchResults" style="max-height:50vh;overflow:auto"></div>
+  </div>
+</div>
 
 <script src="renderer.js"></script>
 </body>

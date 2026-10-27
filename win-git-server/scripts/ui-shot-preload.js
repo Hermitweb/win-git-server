@@ -157,8 +157,9 @@ const api = {
         ok: true,
         data: {
           data: [
-            { name: 'frontend', full_name: 'gitadmin/frontend', private: true, clone_url: 'http://192.168.15.205:3000/gitadmin/frontend.git', updated_at: '2026-10-22T10:00:00Z' },
-            { name: 'backend-api', full_name: 'gitadmin/backend-api', private: true, clone_url: 'http://192.168.15.205:3000/gitadmin/backend-api.git', updated_at: '2026-10-21T08:30:00Z' }
+            { name: 'frontend', full_name: 'gitadmin/frontend', private: true, archived: false, clone_url: 'http://192.168.15.205:3000/gitadmin/frontend.git', updated_at: '2026-10-22T10:00:00Z' },
+            { name: 'backend-api', full_name: 'gitadmin/backend-api', private: true, archived: false, clone_url: 'http://192.168.15.205:3000/gitadmin/backend-api.git', updated_at: '2026-10-21T08:30:00Z' },
+            { name: 'legacy-tools', full_name: 'gitadmin/legacy-tools', private: true, archived: true, clone_url: 'http://192.168.15.205:3000/gitadmin/legacy-tools.git', updated_at: '2026-08-02T09:00:00Z', description: '旧脚本集（已归档只读）' }
           ]
         }
       };

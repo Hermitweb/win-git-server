@@ -324,6 +324,137 @@ window.api.onBootstrapEvent?.(({ event, payload }) => {
     refreshLanCard();
     loadDashboard();
     loadBootstrapCard();
+    showFirstRunWizard();
+  }
+});
+
+// ============== 首启完成向导（凭据用途标注 + 克隆地址 + 下一步直达） ==============
+let firstRunWizardDismissed = false;
+
+async function showFirstRunWizard() {
+  if (firstRunWizardDismissed) return;
+  const card = $('firstRunDoneCard');
+  if (!card) return;
+  const c = await window.api.bootstrapCredentials();
+  if (c && c.adminUser) {
+    $('doneUrl').textContent = c.giteaUrl;
+    $('doneUrl').href = c.giteaUrl;
+    $('doneUser').textContent = c.adminUser;
+    $('donePwd').textContent = c.adminPassword || '(未设置)';
+  }
+  const info = await window.api.networkInfo();
+  if (info?.ok) {
+    $('doneClone').textContent = info.lanUrl || c?.giteaUrl || '';
+  } else if (c?.giteaUrl) {
+    $('doneClone').textContent = c.giteaUrl;
+  }
+  card.style.display = '';
+}
+
+function dismissFirstRunDone() {
+  firstRunWizardDismissed = true;
+  const card = $('firstRunDoneCard');
+  if (card) card.style.display = 'none';
+}
+
+async function copyFirstRunDonePwd() {
+  const c = await window.api.bootstrapCredentials();
+  if (!c?.adminPassword) return toast('无密码可复制', false);
+  try { await navigator.clipboard.writeText(c.adminPassword); toast('管理员密码已复制', true); }
+  catch { toast('复制失败，请手动选中', false); }
+}
+
+async function copyFirstRunDoneClone() {
+  await copyTextStr($('doneClone').textContent || '', '克隆地址已复制');
+}
+
+async function copyFirstRunDoneSsh() {
+  const info = await window.api.networkInfo();
+  if (!info?.ok) return copyTextStr($('doneClone').textContent || '', 'SSH 模板（无网络信息，退回 HTTP 地址）');
+  const host = info.domain || info.lanIp || '127.0.0.1';
+  const sshPort = config?.sshPort || 2222;
+  await copyTextStr(`ssh://git@${host}:${sshPort}/<user>/<repo>.git`, 'SSH 模板已复制（把 <user>/<repo> 换成仓库全名）');
+}
+
+// ============== 全局搜索（Ctrl/Cmd + K）：仓库 / 用户 / Issue 三合一 ==============
+async function openGlobalSearch() {
+  const box = $('globalSearch');
+  const input = $('globalSearchInput');
+  if (!box || !input) return;
+  input.value = '';
+  $('globalSearchResults').innerHTML = '<div class="empty" style="padding:14px">输入开始搜索…</div>';
+  box.style.display = '';
+  input.focus();
+}
+
+function closeGlobalSearch() {
+  const box = $('globalSearch');
+  if (box) box.style.display = 'none';
+}
+
+async function doGlobalSearch() {
+  const q = ($('globalSearchInput')?.value || '').trim().toLowerCase();
+  const host = $('globalSearchResults');
+  if (!q) { if (host) host.innerHTML = '<div class="empty" style="padding:14px">输入开始搜索…</div>'; return; }
+
+  // 三路并发：仓库 / 用户 / 开放 Issue（limit 取前 50 就够筛选）
+  const [reposR, usersR, issuesR] = await Promise.all([
+    window.api.call('GET', '/api/v1/repos/search?q=' + encodeURIComponent(q) + '&limit=20'),
+    window.api.call('GET', '/api/v1/admin/users'),
+    window.api.call('GET', '/api/v1/issues?state=all&limit=50')
+  ]);
+
+  const repoList = (reposR?.ok ? reposR.data?.data : []) || [];
+  const userList = (usersR?.ok ? usersR.data : []) || [];
+  const issueList = (issuesR?.ok ? (issuesR.data?.data || []) : []) || [];
+
+  const rows = [];
+  repoList.filter(r => (r.full_name || '').toLowerCase().includes(q)).slice(0, 8)
+    .forEach(r => rows.push({ kind: 'repo', title: r.full_name, sub: r.description || '',
+      go: () => { closeGlobalSearch(); openRepoDetail(r.full_name); } }));
+  userList.filter(u => (u.login || '').toLowerCase().includes(q) || (u.email || '').toLowerCase().includes(q))
+    .slice(0, 5)
+    .forEach(u => rows.push({ kind: 'user', title: u.login, sub: `${u.email || ''}${u.is_admin ? '（管理员）' : ''}`,
+      go: () => { closeGlobalSearch(); gotoPage('users'); } }));
+  issueList.filter(i => (i.title || '').toLowerCase().includes(q) || (i.repo?.full_name || '').toLowerCase().includes(q))
+    .slice(0, 8)
+    .forEach(i => rows.push({ kind: 'issue', title: `#${i.number} ${i.title}`, sub: i.repo?.full_name || '',
+      go: () => { closeGlobalSearch(); openRepoDetail(i.repo?.full_name); } }));
+
+  if (!rows.length) {
+    host.innerHTML = '<div class="empty" style="padding:14px">没有匹配「' + ghEsc(q) + '」</div>';
+    return;
+  }
+  const label = { repo: '仓库', user: '用户', issue: 'Issue' };
+  host.innerHTML = rows.map((r, i) =>
+    `<div data-i="${i}" style="display:flex;gap:10px;padding:9px 14px;cursor:pointer;border-bottom:1px solid var(--border);font-size:13px">
+      <span class="pill" style="min-width:44px;text-align:center">${label[r.kind]}</span>
+      <span><b>${ghEsc(r.title)}</b>${r.sub ? `<div style="color:var(--text-mute);font-size:11px">${ghEsc(r.sub)}</div>` : ''}</span>
+    </div>`).join('');
+  host.querySelectorAll('[data-i]').forEach(el => {
+    el.onclick = () => { const r = rows[+el.dataset.i]; if (r?.go) r.go(); };
+    el.onmouseenter = () => { el.style.background = 'rgba(127,127,127,.1)'; };
+    el.onmouseleave = () => { el.style.background = ''; };
+  });
+}
+
+// 键位：Ctrl/Cmd + K 开，Esc 关
+document.addEventListener('keydown', async (e) => {
+  const box = $('globalSearch');
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    openGlobalSearch();
+    return;
+  }
+  if (!box || box.style.display === 'none') return;
+  if (e.key === 'Escape') { e.preventDefault(); closeGlobalSearch(); }
+  if (e.key === 'Enter') { e.preventDefault(); doGlobalSearch(); }
+});
+// 搜索框输入 200ms 防抖自动查
+document.addEventListener('input', (e) => {
+  if (e.target && e.target.id === 'globalSearchInput') {
+    clearTimeout(window.__gsTimer);
+    window.__gsTimer = setTimeout(doGlobalSearch, 200);
   }
 });
 
@@ -885,7 +1016,7 @@ function renderRepoTable() {
   }
   tbody.innerHTML = list.map(x => `
     <tr>
-      <td><strong>${escapeHtml(x.full_name)}</strong>${x.description ? `<div class="gh-desc">${escapeHtml(x.description)}</div>` : ''}</td>
+      <td><strong>${escapeHtml(x.full_name)}</strong>${x.archived ? ' <span class="pill" style="color:var(--text-mute)">已归档</span>' : ''}${x.description ? `<div class="gh-desc">${escapeHtml(x.description)}</div>` : ''}</td>
       <td>${x.private ? '<span class="pill warn">私有</span>' : '<span class="pill ok">公开</span>'}</td>
       <td><code>${escapeHtml(x.clone_url)}</code></td>
       <td>${x.updated_at ? fmtDate(new Date(x.updated_at)) : '—'}</td>
@@ -895,7 +1026,7 @@ function renderRepoTable() {
         <button class="btn btn-default btn-sm" title="复制 HTTP 克隆地址" onclick="copyRepoCloneFull('${ghEsc(x.full_name)}','http')"><span class="icon i-copy"></span> HTTP</button>
         <button class="btn btn-default btn-sm" title="复制 SSH 克隆地址" onclick="copyRepoCloneFull('${ghEsc(x.full_name)}','ssh')">SSH</button>
         <button class="btn btn-default btn-sm" title="复制带凭据 HTTPS（粘贴即用，含内嵌 token）" onclick="copyRepoCloneFull('${ghEsc(x.full_name)}','cred')"><span class="icon i-lock"></span> 带凭据</button>
-        <button class="btn btn-default btn-sm" onclick="editRepo('${ghEsc(x.full_name)}')">编辑</button>
+        <button class="btn btn-default btn-sm" title="${x.archived ? '取消归档恢复读写' : '归档为只读'}" onclick="editRepo('${ghEsc(x.full_name)}')">编辑</button>
         <button class="btn btn-danger btn-sm" onclick="delRepo('${ghEsc(x.full_name)}')">删除</button>
       </div></td>
     </tr>`).join('');
@@ -922,6 +1053,7 @@ function editRepo(fullName) {
   $('editRepoName').placeholder = `当前：${fullName.split('/')[1]}（留空不改名）`;
   $('editRepoDesc').value = x.description || '';
   $('editRepoPrivate').checked = !!x.private;
+  $('editRepoArchived').checked = !!x.archived;
 }
 
 function closeRepoEdit() {
@@ -929,20 +1061,22 @@ function closeRepoEdit() {
   repoEditTarget = '';
 }
 
-/** 保存仓库修改：PUT 更新（改名 / 描述 / 可见性） */
+/** 保存仓库修改：PUT 更新（改名 / 描述 / 可见性 / 归档） */
 async function saveRepoEdit() {
   if (!repoEditTarget) return;
   const newName = $('editRepoName').value.trim();
   const newDesc = $('editRepoDesc').value.trim();
   const isPrivate = $('editRepoPrivate').checked;
+  const archived = $('editRepoArchived').checked;
   const [owner, repo] = repoEditTarget.split('/');
   const body = {};
   if (newName) body.name = newName;
   body.description = newDesc;
   body.private = isPrivate;
+  body.archived = archived; // Gitea EditRepoOption.archived：true 归档（只读）/ false 取消归档
   const r = await window.api.call('PUT', `/api/v1/repos/${owner}/${repo}`, body);
   if (r?.ok) {
-    toast('仓库已更新', true);
+    toast(archived ? '仓库已归档（只读）' : '仓库已更新', true);
     closeRepoEdit();
     await loadRepos();
   } else {
