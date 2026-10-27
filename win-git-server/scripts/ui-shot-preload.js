@@ -146,6 +146,77 @@ const api = {
         }
       };
     }
+    // 全局 Issue / PR（协作面板）
+    if (p.startsWith('/api/v1/issues')) {
+      return { ok: true, data: {
+        data: [
+          { number: 3, title: '仪表盘连接地址复制失败', state: 'open', user: { login: 'zhangsan' }, repo: { full_name: 'gitadmin/frontend' } },
+          { number: 1, title: '首次登录看不到仓库', state: 'closed', user: { login: 'gitadmin' }, repo: { full_name: 'gitadmin/backend-api' } }
+        ]
+      } };
+    }
+    if (p.startsWith('/api/v1/pulls')) {
+      return { ok: true, data: {
+        data: [
+          { number: 5, title: 'feat: 支持局域网 IP 自动探测', state: 'open', merged: false, user: { login: 'zhangsan' }, repo: { full_name: 'gitadmin/frontend' } },
+          { number: 2, title: 'fix: 修复 PG 初始化挂起', state: 'closed', merged: true, user: { login: 'gitadmin' }, repo: { full_name: 'gitadmin/backend-api' } }
+        ]
+      } };
+    }
+    // 组织与权限
+    if (p.startsWith('/api/v1/orgs/')) {
+      if (p.includes('/members') && !/\/members\/[^/]+$/.test(p)) {
+        return { ok: true, data: [
+          { login: 'zhangsan', email: 'zhangsan@example.com', role: 'write' }
+        ] };
+      }
+      return { ok: true, data: {} };
+    }
+    if (p.startsWith('/api/v1/orgs')) {
+      return { ok: true, data: [
+        { full_name: 'acme', description: 'Acme 团队' }
+      ] };
+    }
+    // 仓库详情（Issue / PR / 分支 / 提交）与协作者
+    const detailRe = p.match(/^\/api\/v1\/repos\/([^/]+)\/([^/]+)\/(issues|pulls|branches|commits|collaborators)(\/.*)?$/);
+    if (detailRe) {
+      if (detailRe[3] === 'issues') {
+        return { ok: true, data: [
+          { number: 3, title: '仪表盘连接地址复制失败', state: 'open', pull_request: null, user: { login: 'zhangsan' } }
+        ] };
+      }
+      if (detailRe[3] === 'pulls') {
+        return { ok: true, data: [
+          { number: 5, title: 'feat: 支持局域网 IP 自动探测', state: 'open', merged: false, user: { login: 'zhangsan' } }
+        ] };
+      }
+      if (detailRe[3] === 'branches') {
+        return { ok: true, data: [
+          { name: 'main', protected: true, commit: { message: 'chore: release v1.2.5' } },
+          { name: 'dev', protected: false, commit: { message: 'feat: 新仓库详情下钻' } }
+        ] };
+      }
+      if (detailRe[3] === 'commits') {
+        return { ok: true, data: [
+          { sha: 'a1b2c3d', commit: { message: 'chore: release v1.2.5', author: { name: 'gitadmin', date: '2026-10-24T02:00:00Z' } } }
+        ] };
+      }
+      // collaborators
+      return { ok: true, data: [
+        { login: 'zhangsan', permissions: { read: true, write: true, admin: false } }
+      ] };
+    }
+    // 镜像同步：admin/repos + push_mirrors
+    if (p.startsWith('/api/v1/admin/repos')) {
+      return { ok: true, data: { data: [
+        { owner: { login: 'gitadmin' }, name: 'frontend', mirror: { remote: 'https://github.com/octocat/frontend.git' }, auto_mirror: false }
+      ] } };
+    }
+    if (p.includes('/push_mirrors')) {
+      return { ok: true, data: [
+        { remote_address: 'https://x-access-token:ghp_xxx@github.com/octocat/frontend.git', last_update_date: '2026-10-27T08:00:00Z', last_error: '' }
+      ] };
+    }
     return { ok: true, data: {} };
   },
 

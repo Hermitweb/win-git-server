@@ -1,5 +1,5 @@
 // 备份 / 恢复：PG 数据库 dump + 配置文件，打成单个 tar.gz
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const path = require('path');
 const fs = require('fs-extra');
 const os = require('os');
@@ -231,4 +231,76 @@ function deleteBackup(filePath) {
   return { ok: true };
 }
 
-module.exports = { createBackup, listBackups, restoreBackup, deleteBackup, backupDir };
+/**
+ * 校验备份完整性：
+ *  1. gzip 头 + tar 全列表可枚举（`tar -tzf` 成功 = 文件没截断/损坏）
+ *  2. 必须包含 MANIFEST.json 且能解析
+ *  3. 必须包含 gitea-db.sql（数据库本体，缺了等于没备份）
+ * @returns {{ok:boolean, members:string[], missing:string[], manifest?:object, error?:string}}
+ */
+async function verifyBackup(backupFile) {
+  if (!fs.existsSync(backupFile)) return { ok: false, error: '备份文件不存在' };
+  const members = await new Promise(resolve => {
+    let out = '';
+    const p = spawn('tar', ['-tzf', backupFile], { windowsHide: true });
+    p.stdout.on('data', d => out += d);
+    p.on('exit', code => resolve(code === 0 ? out : null));
+    p.on('error', () => resolve(null));
+  });
+  if (members === null) {
+    return { ok: false, error: '压缩文件无法枚举成员（tar -tzf 失败，文件可能已损坏）' };
+  }
+  const list = members.split('\n').map(s => s.trim()).filter(Boolean);
+  const has = n => list.some(m => m.endsWith(n));
+  const missing = ['MANIFEST.json', 'gitea-db.sql'].filter(n => !has(n));
+  let manifest = null;
+  if (has('MANIFEST.json')) {
+    // 只把 MANIFEST 抽出来解析（不全量解压）
+    const tmp = path.join(os.tmpdir(), `wgs-verify-${Date.now()}`);
+    try {
+      fs.ensureDirSync(tmp);
+      const r = spawnSync('tar', ['-xzf', backupFile, '-C', tmp, 'MANIFEST.json'], { windowsHide: true });
+      if (r.status === 0) manifest = JSON.parse(fs.readFileSync(path.join(tmp, 'MANIFEST.json'), 'utf8'));
+    } catch { /* manifest 解析失败不致命，只标记 */ }
+    finally { fs.removeSync(tmp); }
+  }
+  return {
+    ok: missing.length === 0 && !!manifest,
+    members: list.length,
+    missing,
+    manifest,
+    error: missing.length ? `缺少必要成员：${missing.join(', ')}` : (manifest ? undefined : 'MANIFEST.json 无法解析')
+  };
+}
+
+/**
+ * 按「保留份数 + 总大小上限」清理旧备份。
+ * 始终从最旧的删起，最新的一份永远保留。
+ * @param {{maxTotalBytes?:number, keep?:number}} opts
+ * @returns {{ok:boolean, removed:string[], freed:number}}
+ */
+function cleanupBackups(opts = {}) {
+  const items = listBackups(); // mtime 倒序：items[0] 最新
+  const keep = Number(opts.keep) > 0 ? Number(opts.keep) : 1;
+  const maxBytes = Number(opts.maxTotalBytes) > 0 ? Number(opts.maxTotalBytes) : Infinity;
+  const removed = [];
+  let total = items.reduce((s, i) => s + i.size, 0);
+  // i 从末尾（最旧）往前：份数超 keep 或总大小超限就删；i=0（最新）不动
+  for (let i = items.length - 1; i >= 1; i--) {
+    const overCount = items.length - removed.length > keep;
+    const overSize = total > maxBytes;
+    if (!overCount && !overSize) break;
+    try {
+      fs.removeSync(items[i].path);
+      removed.push(items[i].name);
+      total -= items[i].size;
+    } catch { break; }
+  }
+  return { ok: true, removed, freed: removed.length ? totalFreed(items, removed) : 0 };
+}
+
+function totalFreed(items, removedNames) {
+  return items.filter(i => removedNames.includes(i.name)).reduce((s, i) => s + i.size, 0);
+}
+
+module.exports = { createBackup, listBackups, restoreBackup, deleteBackup, backupDir, verifyBackup, cleanupBackups };

@@ -481,3 +481,14 @@ fieldset legend {
 .gh-sep { border: none; border-top: 1px dashed var(--border); margin: 16px 0; }
 .gh-desc { font-size: 12px; color: var(--text-soft); font-weight: 400; margin-top: 2px; }
 .gh-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* GitHub / 仓库详情 tab 切换 */
+.gh-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 12px; flex-wrap: wrap; }
+.gh-tab {
+  border: none; background: transparent; color: var(--text-soft);
+  font-size: 13px; font-weight: 500; padding: 7px 14px; cursor: pointer;
+  border-bottom: 2px solid transparent; margin-bottom: -1px;
+  transition: color 0.12s, border-color 0.12s;
+}
+.gh-tab:hover { color: var(--text); }
+.gh-tab.active { color: var(--primary); border-bottom-color: var(--primary); }

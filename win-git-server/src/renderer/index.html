@@ -52,8 +52,11 @@
   <div class="nav">
     <div class="nav-item active" data-page="dashboard"><span class="icon i-dashboard"></span>仪表盘</div>
     <div class="nav-item" data-page="repos"><span class="icon i-repo"></span>仓库管理</div>
+    <div class="nav-item" data-page="issues"><span class="icon i-logs"></span>Issue / PR</div>
     <div class="nav-item" data-page="users"><span class="icon i-users"></span>用户管理</div>
+    <div class="nav-item" data-page="permissions"><span class="icon i-shield"></span>组织与权限</div>
     <div class="nav-item" data-page="mirror"><span class="icon i-mirror"></span>GitHub 镜像</div>
+    <div class="nav-item" data-page="mirrorStatus"><span class="icon i-logs"></span>镜像同步</div>
     <div class="nav-item" data-page="storage"><span class="icon i-storage"></span>存储设置</div>
     <div class="nav-item" data-page="giteaCfg"><span class="icon i-gear"></span>Gitea 配置</div>
     <div class="nav-item" data-page="ai"><span class="icon i-ai"></span>AI 集成</div>
@@ -171,6 +174,20 @@
           </div>
         </div>
       </div>
+
+      <!-- 仓库详情下钻：点列表里「详情」进来 -->
+      <div class="card" id="repoDetailCard" style="display:none">
+        <h2>仓库详情 <span class="hint"><button class="btn btn-ghost btn-sm" onclick="closeRepoDetail()">关闭</button>
+          <button class="btn btn-ghost btn-sm" onclick="openRepoWeb(repoDetailFull)"><span class="icon i-external"></span> 在 Gitea 打开</button></span></h2>
+        <div class="gh-hint" id="repoDetailName" style="margin:0 0 10px"></div>
+        <div class="gh-tabs" id="repoDetailTabs">
+          <button class="gh-tab active" data-tab="issues" onclick="setRepoDetailTab('issues')">Issue</button>
+          <button class="gh-tab" data-tab="pulls" onclick="setRepoDetailTab('pulls')">PR</button>
+          <button class="gh-tab" data-tab="branches" onclick="setRepoDetailTab('branches')">分支</button>
+          <button class="gh-tab" data-tab="commits" onclick="setRepoDetailTab('commits')">提交</button>
+        </div>
+        <div id="repoDetailBody"><div class="empty">加载中...</div></div>
+      </div>
     </div>
 
     <!-- 用户管理 -->
@@ -186,6 +203,98 @@
         <h2>用户列表 <span class="hint"><button class="btn btn-ghost btn-sm" onclick="loadUsers()"><span class="icon i-restart"></span> 刷新</button></span></h2>
         <table><thead><tr><th>用户名</th><th>邮箱</th><th>角色</th><th>创建时间</th><th>操作</th></tr></thead>
           <tbody id="userTable"><tr><td colspan="5" class="empty">加载中...</td></tr></tbody></table>
+      </div>
+    </div>
+
+    <!-- Issue / PR 面板（跨仓库全局） -->
+    <div class="page" id="page-issues">
+      <div class="card">
+        <h2><span class="icon i-logs"></span> 全部 Issue <span class="hint"><button class="btn btn-ghost btn-sm" onclick="loadGlobalIssues()"><span class="icon i-restart"></span> 刷新</button></span></h2>
+        <div class="gh-toolbar">
+          <input id="issueFilter" placeholder="按标题 / 仓库筛选…" oninput="renderGlobalIssues()" style="max-width:240px" />
+          <label class="gh-hint" style="display:flex;align-items:center;gap:6px">状态
+            <select id="issueState" onchange="loadGlobalIssues()">
+              <option value="all">全部</option>
+              <option value="open">开放</option>
+              <option value="closed">已关闭</option>
+            </select>
+          </label>
+        </div>
+        <table><thead><tr><th>仓库</th><th>#</th><th>标题</th><th>状态</th><th>操作</th></tr></thead>
+          <tbody id="globalIssueTable"><tr><td colspan="5" class="empty">加载中...</td></tr></tbody></table>
+      </div>
+      <div class="card">
+        <h2><span class="icon i-mirror"></span> 全部 Pull Request <span class="hint"><button class="btn btn-ghost btn-sm" onclick="loadGlobalPulls()"><span class="icon i-restart"></span> 刷新</button></span></h2>
+        <div class="gh-toolbar">
+          <label class="gh-hint" style="display:flex;align-items:center;gap:6px">状态
+            <select id="pullState" onchange="loadGlobalPulls()">
+              <option value="all">全部</option>
+              <option value="open">开放</option>
+              <option value="merged">已合并</option>
+              <option value="closed">已关闭</option>
+            </select>
+          </label>
+        </div>
+        <table><thead><tr><th>仓库</th><th>#</th><th>标题</th><th>状态</th><th>操作</th></tr></thead>
+          <tbody id="globalPullTable"><tr><td colspan="5" class="empty">加载中...</td></tr></tbody></table>
+      </div>
+    </div>
+
+    <!-- 组织与权限 -->
+    <div class="page" id="page-permissions">
+      <div class="card">
+        <h2><span class="icon i-shield"></span> 组织成员 <span class="hint"><button class="btn btn-ghost btn-sm" onclick="loadOrgs()"><span class="icon i-restart"></span> 刷新</button></span></h2>
+        <div class="gh-hint" style="margin:0 0 12px">Gitea 的组织是把多个仓库 / 用户分组授权的单位。给组织加成员后，成员即可访问该组织下的仓库。</div>
+        <div id="orgList">
+          <div class="empty">加载中...</div>
+        </div>
+        <div id="orgMemberPanel" style="display:none;margin-top:14px;border:1px solid var(--border);border-radius:8px;padding:14px">
+          <div class="gh-hint" style="margin:0 0 10px">正在为组织 <b id="orgName"></b> 管理成员（角色：read 只读 / write 读写 / admin 管理）</div>
+          <table><thead><tr><th>成员</th><th>邮箱</th><th>角色</th><th>操作</th></tr></thead>
+            <tbody id="orgMemberTable"></tbody></table>
+          <div class="form-row" style="margin-top:12px">
+            <label>加成员</label>
+            <input id="orgMemberName" placeholder="用户名" style="width:160px" />
+            <select id="orgMemberRole">
+              <option value="read">read（只读）</option>
+              <option value="write" selected>write（读写）</option>
+              <option value="admin">admin（管理）</option>
+            </select>
+            <button class="btn btn-primary btn-sm" onclick="addOrgMember()">加入组织</button>
+          </div>
+          <button class="btn btn-ghost btn-sm" onclick="closeOrgMembers()">收起</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2><span class="icon i-repo"></span> 仓库协作者 <span class="hint"><button class="btn btn-ghost btn-sm" onclick="loadCollabs()"><span class="icon i-restart"></span> 刷新</button></span></h2>
+        <div class="gh-hint" style="margin:0 0 12px">把某个用户授权到单个仓库（比组织更细粒度）。权限：read / write / admin。</div>
+        <div class="form-row">
+          <label>目标仓库</label>
+          <select id="collabRepo"></select>
+        </div>
+        <div class="form-row">
+          <label>授权用户</label>
+          <input id="collabUser" placeholder="用户名" style="width:160px" />
+          <select id="collabRole">
+            <option value="read">read（只读）</option>
+            <option value="write" selected>write（读写）</option>
+            <option value="admin">admin（管理）</option>
+          </select>
+          <button class="btn btn-primary btn-sm" onclick="addCollab()">授权</button>
+          <button class="btn btn-danger btn-sm" onclick="removeCollab()">取消授权</button>
+        </div>
+        <table><thead><tr><th>协作者</th><th>权限</th><th>操作</th></tr></thead>
+          <tbody id="collabTable"><tr><td colspan="3" class="empty">选择仓库后显示当前协作者</td></tr></tbody></table>
+      </div>
+    </div>
+
+    <!-- 镜像同步状态 -->
+    <div class="page" id="page-mirrorStatus">
+      <div class="card">
+        <h2><span class="icon i-mirror"></span> 镜像同步状态 <span class="hint"><button class="btn btn-ghost btn-sm" onclick="loadMirrorSync()"><span class="icon i-restart"></span> 刷新</button></span></h2>
+        <div class="gh-hint" style="margin:0 0 12px">列出所有启用了镜像的仓库及其最近一次同步结果（成功 / 失败 + 时间）。拉取镜像每 10 分钟、推送镜像每 8 小时自动同步一次；失败原因会标在右侧。</div>
+        <table><thead><tr><th>仓库</th><th>类型</th><th>远端</th><th>最近同步</th><th>结果</th></tr></thead>
+          <tbody id="mirrorSyncTable"><tr><td colspan="5" class="empty">加载中...</td></tr></tbody></table>
       </div>
     </div>
 
@@ -355,8 +464,15 @@
       <div class="card">
         <h2><span class="icon i-logs"></span> 备份历史 <span class="hint"><button class="btn btn-ghost btn-sm" onclick="loadBackups()"><span class="icon i-restart"></span> 刷新</button></span></h2>
         <table>
-          <thead><tr><th>文件名</th><th>大小</th><th>时间</th><th>操作</th></tr></thead>
-          <tbody id="backupTable"><tr><td colspan="4" class="empty">加载中...</td></tr></tbody></table>
+          <thead><tr><th>文件名</th><th>大小</th><th>时间</th><th>完整性</th><th>操作</th></tr></thead>
+          <tbody id="backupTable"><tr><td colspan="5" class="empty">加载中...</td></tr></tbody></table>
+        <div class="gh-toolbar" style="margin-top:14px">
+          <span style="font-size:12px;color:var(--text-soft)">按大小 / 份数清理旧备份（最新一份始终保留）：</span>
+          <label style="font-size:12px;color:var(--text-soft);display:flex;align-items:center;gap:4px">保留 <input id="bakKeep" type="number" min="1" value="10" style="width:52px" /> 份</label>
+          <label style="font-size:12px;color:var(--text-soft);display:flex;align-items:center;gap:4px">总大小 ≤ <input id="bakMaxGb" type="number" min="0" step="0.5" value="2" style="width:52px" /> GB</label>
+          <button class="btn btn-default btn-sm" onclick="cleanupBackups()"><span class="icon i-trash"></span> 清理</button>
+          <button class="btn btn-default btn-sm" onclick="verifyAllBackups()">校验全部</button>
+        </div>
       </div>
       <div class="card">
         <h2><span class="icon i-restart"></span> 定时自动备份</h2>

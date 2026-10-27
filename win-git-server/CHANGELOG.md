@@ -6,6 +6,25 @@ All notable changes to WinGitServer are documented here. Format follows
 
 ## [Unreleased]
 
+### Added —— 仓库 / 协作能力第二批（1.2.6 追加）
+
+按用户逐项提出的需求实现，全部走 Gitea API（白名单同步扩充）：
+
+- **仓库详情下钻**：仓库列表每行加「详情」，展开卡内 4 个 tab ——
+  **Issue / PR / 分支 / 提交**；Issue 与开放 PR 可就地关闭 / 重开（PUT state）。
+- **组织与权限**（新导航页）：组织列表 + 组织成员管理（read/write/admin 角色，加入 / 移出）；
+  仓库级协作者授权（选仓库 → 授权 / 取消授权，三档权限）。
+- **备份增强**：备份历史表加「完整性」列 —— 单份**校验**（gzip 可枚举成员 +
+  MANIFEST 可解析 + 必须含 gitea-db.sql）、**全部校验**、**按保留份数 + 总大小 GB 清理**
+  （永远保留最新一份）；**恢复前自动先校验**，损坏的备份不允许覆盖数据库。
+  新增 `backup:verify` / `backup:cleanup` IPC。
+- **Issue / PR 面板**（新导航页）：跨仓库全局 Issue 与 PR 列表，
+  按状态筛选、按标题 / 仓库搜索，就地关闭 / 重开。
+- **镜像同步状态**（新导航页）：列出所有启用镜像的仓库 + 各推送镜像的
+  最近同步时间与结果（成功 / 失败，失败原因悬停可见），GitHub 地址里的 token 自动打码。
+- Gitea API 白名单扩充：issues / pulls / branches / commits / orgs / members /
+  collaborators / admin/repos / push_mirrors 等只读端点 + 授权 / 关闭类写端点。
+
 ## [1.2.6] - 2026-10-27
 
 ### Changed —— 三个体验问题 + 日志可管理 + 仓库管理扩展

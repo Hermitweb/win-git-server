@@ -92,6 +92,9 @@ function gotoPage(p) {
   if (navEl) $('pageTitle').textContent = navEl.textContent.trim();
   if (p === 'dashboard') loadDashboard();
   if (p === 'repos') loadRepos();
+  if (p === 'issues') { loadGlobalIssues(); loadGlobalPulls(); }
+  if (p === 'permissions') { loadOrgs(); loadCollabRepoOptions(); loadCollabs(); }
+  if (p === 'mirrorStatus') loadMirrorSync();
   if (p === 'storage') checkNas();
   if (p === 'users') loadUsers();
   if (p === 'mirror') loadGithub();
@@ -552,6 +555,7 @@ function renderRepoTable() {
       <td><code>${escapeHtml(x.clone_url)}</code></td>
       <td>${x.updated_at ? fmtDate(new Date(x.updated_at)) : '—'}</td>
       <td><div class="gh-actions">
+        <button class="btn btn-default btn-sm" title="看 Issue / PR / 分支 / 提交" onclick="openRepoDetail('${ghEsc(x.full_name)}')">详情</button>
         <button class="btn btn-default btn-sm" title="在 Gitea Web 里打开" onclick="openRepoWeb('${ghEsc(x.full_name)}')"><span class="icon i-external"></span> 打开</button>
         <button class="btn btn-default btn-sm" onclick="copyRepoClone('${ghEsc(x.clone_url || '')}')"><span class="icon i-copy"></span> 复制</button>
         <button class="btn btn-default btn-sm" onclick="editRepo('${ghEsc(x.full_name)}')">编辑</button>
@@ -635,6 +639,327 @@ async function delRepo(full) {
   const r = await window.api.call('DELETE', `/api/v1/repos/${full}`, body);
   if (r.ok) { toast('已删除', true); await loadRepos(); }
   else toast('删除失败：' + ((r.data && r.data.message) || r.error || ''), false);
+}
+
+// ============== 仓库详情下钻（Issue / PR / 分支 / 提交） ==============
+let repoDetailFull = '';
+let repoDetailTab = 'issues';
+
+/** 打开仓库详情（从列表点「详情」进来） */
+async function openRepoDetail(fullName) {
+  repoDetailFull = fullName;
+  repoDetailTab = 'issues';
+  $('repoDetailCard').style.display = '';
+  $('repoDetailName').textContent = fullName;
+  document.querySelectorAll('#repoDetailTabs .gh-tab')
+    .forEach(b => b.classList.toggle('active', b.dataset.tab === 'issues'));
+  await loadRepoDetailTab('issues');
+  $('repoDetailCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function closeRepoDetail() {
+  $('repoDetailCard').style.display = 'none';
+  repoDetailFull = '';
+}
+
+function setRepoDetailTab(tab) {
+  repoDetailTab = tab;
+  document.querySelectorAll('#repoDetailTabs .gh-tab')
+    .forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  loadRepoDetailTab(tab);
+}
+
+/** 加载详情卡的某个 tab 内容 */
+async function loadRepoDetailTab(tab) {
+  const body = $('repoDetailBody');
+  const full = repoDetailFull;
+  if (!full) return;
+  const [owner, repo] = full.split('/');
+  const api = `/api/v1/repos/${owner}/${repo}/`;
+  body.innerHTML = '<div class="empty">加载中...</div>';
+  let r;
+  if (tab === 'issues') {
+    r = await window.api.call('GET', api + 'issues?state=all&limit=50');
+    if (!r?.ok) { body.innerHTML = '<div class="empty">加载失败</div>'; return; }
+    const list = r.data || [];
+    body.innerHTML = list.length ? `<table><thead><tr><th>#</th><th>标题</th><th>状态</th><th>提出人</th><th>操作</th></tr></thead>
+      <tbody>${list.map(x => `
+        <tr>
+          <td>${x.number}</td>
+          <td><strong>${escapeHtml(x.title)}</strong></td>
+          <td>${x.pull_request ? '<span class="pill">PR</span>'
+            : x.state === 'open' ? '<span class="pill ok">开放</span>' : '<span class="pill">已关闭</span>'}</td>
+          <td>${escapeHtml(x.user?.login || '-')}</td>
+          <td><button class="btn btn-default btn-sm" onclick="toggleIssue('${full}',${x.number})">${x.state === 'open' ? '关闭' : '重开'}</button></td>
+        </tr>`).join('')}</tbody></table>`
+      : '<div class="empty">该仓库没有 Issue</div>';
+  } else if (tab === 'pulls') {
+    r = await window.api.call('GET', api + 'pulls?state=all&limit=50');
+    if (!r?.ok) { body.innerHTML = '<div class="empty">加载失败</div>'; return; }
+    const list = r.data || [];
+    body.innerHTML = list.length ? `<table><thead><tr><th>#</th><th>标题</th><th>状态</th><th>提交者</th><th>操作</th></tr></thead>
+      <tbody>${list.map(x => `
+        <tr>
+          <td>${x.number}</td>
+          <td><strong>${escapeHtml(x.title)}</strong></td>
+          <td>${x.merged ? '<span class="pill ok">已合并</span>'
+            : x.state === 'open' ? '<span class="pill ok">开放</span>' : '<span class="pill">已关闭</span>'}</td>
+          <td>${escapeHtml(x.user?.login || '-')}</td>
+          <td>${x.state === 'open' ? `<button class="btn btn-default btn-sm" onclick="toggleIssue('${full}',${x.number})">关闭</button>` : ''}</td>
+        </tr>`).join('')}</tbody></table>`
+      : '<div class="empty">该仓库没有 PR</div>';
+  } else if (tab === 'branches') {
+    r = await window.api.call('GET', api + 'branches?limit=100');
+    if (!r?.ok) { body.innerHTML = '<div class="empty">加载失败</div>'; return; }
+    const list = r.data || [];
+    body.innerHTML = list.length ? `<table><thead><tr><th>分支</th><th>保护</th><th>HEAD 提交</th></tr></thead>
+      <tbody>${list.map(x => `
+        <tr>
+          <td><code>${escapeHtml(x.name)}</code></td>
+          <td>${x.protected ? '<span class="pill warn">受保护</span>' : ''}</td>
+          <td>${escapeHtml((x.commit?.message || '').split('\n')[0].slice(0, 60))}</td>
+        </tr>`).join('')}</tbody></table>`
+      : '<div class="empty">该仓库还没有分支</div>';
+  } else if (tab === 'commits') {
+    r = await window.api.call('GET', api + 'commits?limit=30');
+    if (!r?.ok) { body.innerHTML = '<div class="empty">加载失败</div>'; return; }
+    const list = r.data || [];
+    body.innerHTML = list.length ? `<table><thead><tr><th>提交</th><th>作者</th><th>时间</th><th>说明</th></tr></thead>
+      <tbody>${list.map(x => `
+        <tr>
+          <td><code>${escapeHtml(x.sha?.slice(0, 7) || '-')}</code></td>
+          <td>${escapeHtml(x.author?.name || x.commit?.author?.name || '-')}</td>
+          <td>${x.commit?.author?.date ? fmtDate(new Date(x.commit.author.date)) : '—'}</td>
+          <td>${escapeHtml((x.commit?.message || '').split('\n')[0].slice(0, 80))}</td>
+        </tr>`).join('')}</tbody></table>`
+      : '<div class="empty">该仓库还没有提交</div>';
+  }
+}
+
+/** 关闭 / 重开单个 Issue 或 PR（PUT state） */
+async function toggleIssue(fullName, number) {
+  const [owner, repo] = fullName.split('/');
+  const cur = await window.api.call('GET', `/api/v1/repos/${owner}/${repo}/issues/${number}`);
+  const next = cur?.data?.state === 'open' ? 'closed' : 'open';
+  const r = await window.api.call('PUT', `/api/v1/repos/${owner}/${repo}/issues/${number}`, { state: next });
+  if (r?.ok) {
+    toast(next === 'closed' ? `#${number} 已关闭` : `#${number} 已重开`, true);
+    loadRepoDetailTab(repoDetailTab);
+  } else {
+    toast('操作失败：' + ((r?.data?.message) || r?.error || ''), false);
+  }
+}
+
+// ============== Issue / PR 全局面板 ==============
+let globalIssues = [];
+
+async function loadGlobalIssues() {
+  const state = $('issueState').value;
+  // Gitea 全局 /api/v1/issues 的 state 只认 open/closed（all 要在参数上）
+  const r = await window.api.call('GET', `/api/v1/issues?state=${state === 'all' ? 'all' : state}&limit=50`);
+  globalIssues = r?.ok ? (r.data?.data || []) : [];
+  renderGlobalIssues();
+}
+
+function renderGlobalIssues() {
+  const tbody = $('globalIssueTable');
+  if (!tbody) return;
+  const q = ($('issueFilter')?.value || '').trim().toLowerCase();
+  const list = q ? globalIssues.filter(x =>
+    ((x.repo?.full_name || '').toLowerCase().includes(q) || (x.title || '').toLowerCase().includes(q)))
+    : globalIssues;
+  if (!list.length) { tbody.innerHTML = '<tr><td colspan="5" class="empty">没有符合条件的 Issue</td></tr>'; return; }
+  tbody.innerHTML = list.map(x => `
+    <tr>
+      <td><strong>${escapeHtml(x.repo?.full_name || '-')}</strong></td>
+      <td>#${x.number}</td>
+      <td>${escapeHtml(x.title)}</td>
+      <td>${x.pull_request ? '<span class="pill">PR</span>'
+        : x.state === 'open' ? '<span class="pill ok">开放</span>' : '<span class="pill">已关闭</span>'}</td>
+      <td><button class="btn btn-default btn-sm" onclick="toggleGlobalIssue('${ghEsc(x.repo?.full_name || '')}',${x.number})">
+        ${x.state === 'open' ? '关闭' : '重开'}</button></td>
+    </tr>`).join('');
+}
+
+async function toggleGlobalIssue(fullName, number) {
+  if (!fullName) return;
+  const [owner, repo] = fullName.split('/');
+  const cur = await window.api.call('GET', `/api/v1/repos/${owner}/${repo}/issues/${number}`);
+  const next = cur?.data?.state === 'open' ? 'closed' : 'open';
+  const r = await window.api.call('PUT', `/api/v1/repos/${owner}/${repo}/issues/${number}`, { state: next });
+  if (r?.ok) { toast(`${fullName} #${number} 已${next === 'closed' ? '关闭' : '重开'}`, true); loadGlobalIssues(); }
+  else toast('操作失败：' + ((r?.data?.message) || r?.error || ''), false);
+}
+
+async function loadGlobalPulls() {
+  let state = $('pullState').value;
+  // Gitea /api/v1/pulls 的 state 参数：open/closed/all；merged 是 filter
+  const qs = state === 'merged'
+    ? `state=all&limit=50` : `state=${state === 'all' ? 'all' : state}&limit=50`;
+  const r = await window.api.call('GET', `/api/v1/pulls?${qs}`);
+  const list = r?.ok ? (r.data?.data || []) : [];
+  const tbody = $('globalPullTable');
+  const merged = state === 'merged' ? list.filter(x => x.merged) : list;
+  if (!merged.length) { tbody.innerHTML = '<tr><td colspan="5" class="empty">没有符合条件的 PR</td></tr>'; return; }
+  tbody.innerHTML = merged.map(x => `
+    <tr>
+      <td><strong>${escapeHtml(x.repo?.full_name || '-')}</strong></td>
+      <td>#${x.number}</td>
+      <td>${escapeHtml(x.title)}</td>
+      <td>${x.merged ? '<span class="pill ok">已合并</span>'
+        : x.state === 'open' ? '<span class="pill ok">开放</span>' : '<span class="pill">已关闭</span>'}</td>
+      <td>${!x.merged && x.state === 'open'
+        ? `<button class="btn btn-default btn-sm" onclick="closeGlobalPull('${ghEsc(x.repo?.full_name || '')}',${x.number})">关闭</button>` : ''}</td>
+    </tr>`).join('');
+}
+
+async function closeGlobalPull(fullName, number) {
+  if (!fullName) return;
+  const [owner, repo] = fullName.split('/');
+  const r = await window.api.call('PUT', `/api/v1/repos/${owner}/${repo}/pulls/${number}`, { state: 'closed' });
+  if (r?.ok) { toast(`${fullName} #${number} 已关闭`, true); loadGlobalPulls(); }
+  else toast('操作失败：' + ((r?.data?.message) || r?.error || ''), false);
+}
+
+// ============== 组织与权限 ==============
+let currentOrg = '';
+
+async function loadOrgs() {
+  const r = await window.api.call('GET', '/api/v1/orgs');
+  const el = $('orgList');
+  if (!r?.ok) { el.innerHTML = '<div class="empty">加载失败（服务未启动？）</div>'; return; }
+  const list = r.data || [];
+  el.innerHTML = list.length ? list.map(o => `
+    <div class="gh-toolbar" style="margin:0 0 8px">
+      <strong>${escapeHtml(o.full_name)}</strong>
+      <span class="gh-hint" style="margin:0">${escapeHtml(o.description || '')}</span>
+      <span style="flex:1"></span>
+      <button class="btn btn-default btn-sm" onclick="manageOrgMembers('${ghEsc(o.full_name)}')">管理成员</button>
+    </div>`).join('')
+    : '<div class="empty">还没有组织 —— 组织可在 Gitea Web 端创建（控制台提供成员/协作者授权能力）</div>';
+}
+
+async function manageOrgMembers(orgName) {
+  currentOrg = orgName;
+  $('orgMemberPanel').style.display = '';
+  $('orgName').textContent = orgName;
+  await loadOrgMembers();
+  $('orgMemberPanel').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+async function loadOrgMembers() {
+  if (!currentOrg) return;
+  const r = await window.api.call('GET', `/api/v1/orgs/${currentOrg}/members`);
+  const tbody = $('orgMemberTable');
+  const list = r?.ok ? (r.data || []) : [];
+  if (!r?.ok) { tbody.innerHTML = '<tr><td colspan="4" class="empty">加载失败</td></tr>'; return; }
+  tbody.innerHTML = list.length ? list.map(m => `
+    <tr>
+      <td><strong>${escapeHtml(m.login)}</strong></td>
+      <td>${escapeHtml(m.email || '-')}</td>
+      <td><span class="pill">${escapeHtml(m.role || 'read')}</span></td>
+      <td><button class="btn btn-danger btn-sm" onclick="removeOrgMember('${ghEsc(currentOrg)}','${ghEsc(m.login)}')">移出</button></td>
+    </tr>`).join('') : '<tr><td colspan="4" class="empty">该组织还没有成员</td></tr>';
+}
+
+async function addOrgMember() {
+  const name = $('orgMemberName').value.trim();
+  if (!name) return toast('请输入用户名', false);
+  const r = await window.api.call('POST', `/api/v1/orgs/${currentOrg}/members`, {
+    username: name, role: $('orgMemberRole').value
+  });
+  if (r?.ok) { toast(`已将 ${name} 加入组织 ${currentOrg}`, true); $('orgMemberName').value = ''; await loadOrgMembers(); }
+  else toast('授权失败：' + ((r?.data?.message) || r?.error || ''), false);
+}
+
+async function removeOrgMember(orgName, username) {
+  if (!confirm(`将 ${username} 移出组织 ${orgName}？`)) return;
+  const r = await window.api.call('DELETE', `/api/v1/orgs/${orgName}/members/${username}`);
+  if (r?.ok) { toast('已移出', true); await loadOrgMembers(); }
+  else toast('操作失败：' + ((r?.data?.message) || r?.error || ''), false);
+}
+
+function closeOrgMembers() { $('orgMemberPanel').style.display = 'none'; currentOrg = ''; }
+
+/** 协作者区：仓库下拉（复用 repoCache，保证有数据） */
+async function loadCollabRepoOptions() {
+  await loadRepos();
+  const sel = $('collabRepo');
+  sel.innerHTML = repoCache.map(x =>
+    `<option value="${ghEsc(x.full_name)}">${ghEsc(x.full_name)}（${x.private ? '私有' : '公开'}）</option>`).join('');
+  if (repoCache.length) loadCollabs();
+}
+
+async function loadCollabs() {
+  const full = $('collabRepo').value;
+  const tbody = $('collabTable');
+  if (!full) { tbody.innerHTML = '<tr><td colspan="3" class="empty">选择仓库后显示当前协作者</td></tr>'; return; }
+  const [owner, repo] = full.split('/');
+  const r = await window.api.call('GET', `/api/v1/repos/${owner}/${repo}/collaborators`);
+  const list = r?.ok ? (r.data || []) : [];
+  tbody.innerHTML = list.length ? list.map(m => `
+    <tr>
+      <td><strong>${escapeHtml(m.login)}</strong></td>
+      <td><span class="pill">${escapeHtml(m.permissions?.write ? 'write' : m.permissions?.admin ? 'admin' : 'read')}</span></td>
+      <td><button class="btn btn-danger btn-sm" onclick="removeCollabOne('${ghEsc(full)}','${ghEsc(m.login)}')">取消</button></td>
+    </tr>`).join('')
+    : '<tr><td colspan="3" class="empty">该仓库还没有协作者（仓库 owner 除外）</td></tr>';
+}
+
+async function addCollab() {
+  const full = $('collabRepo').value;
+  const user = $('collabUser').value.trim();
+  if (!full || !user) return toast('请选择仓库并输入用户名', false);
+  const [owner, repo] = full.split('/');
+  const r = await window.api.call('POST', `/api/v1/repos/${owner}/${repo}/collaborators/${user}`, {
+    permission: $('collabRole').value
+  });
+  if (r?.ok) { toast(`已将 ${user} 授权到 ${full}（${$('collabRole').value}）`, true); await loadCollabs(); }
+  else toast('授权失败：' + ((r?.data?.message) || r?.error || ''), false);
+}
+
+async function removeCollab() {
+  await removeCollabOne($('collabRepo').value, $('collabUser').value.trim());
+}
+
+async function removeCollabOne(full, username) {
+  if (!full || !username) return;
+  const [owner, repo] = full.split('/');
+  if (!confirm(`取消 ${username} 对 ${full} 的授权？`)) return;
+  const r = await window.api.call('DELETE', `/api/v1/repos/${owner}/${repo}/collaborators/${username}`);
+  if (r?.ok) { toast('已取消授权', true); await loadCollabs(); }
+  else toast('操作失败：' + ((r?.data?.message) || r?.error || ''), false);
+}
+
+// ============== 镜像同步状态 ==============
+async function loadMirrorSync() {
+  const tbody = $('mirrorSyncTable');
+  const r = await window.api.call('GET', '/api/v1/admin/repos?limit=100');
+  if (!r?.ok) { tbody.innerHTML = '<tr><td colspan="5" class="empty">加载失败（需 admin token 且服务已启动）</td></tr>'; return; }
+  const repos = r.data?.data || [];
+  // 只留启用了拉取/推送镜像的仓库（mirror 非空 = 拉取镜像；auto_mirror = 自动推送到远程镜像）
+  const mirrored = repos.filter(x => x.mirror || x.auto_mirror);
+  // 逐仓库查 push_mirrors（远程镜像列表，含最近同步状态）
+  const rows = [];
+  for (const x of mirrored.slice(0, 30)) {
+    const pm = await window.api.call('GET', `/api/v1/repos/${x.owner?.login}/${x.name}/push_mirrors`);
+    for (const m of (pm?.ok ? pm.data : [])) {
+      rows.push({ full: `${x.owner?.login}/${x.name}`, kind: '推送 → GitHub', remote: m.remote_address, at: m.last_update_date, err: m.last_error, ok: !m.last_error });
+    }
+  }
+  if (!rows.length) {
+    tbody.innerHTML = '<tr><td colspan="5" class="empty">还没有启用镜像同步的仓库 —— 在「GitHub 镜像」页配置后这里会显示每个镜像最近的成功 / 失败</td></tr>';
+    return;
+  }
+  tbody.innerHTML = rows.map(m => `
+    <tr>
+      <td><strong>${ghEsc(m.full)}</strong></td>
+      <td>${ghEsc(m.kind)}</td>
+      <td><code>${ghEsc(m.remote?.replace(/x-access-token:[^@]+@/, 'x-access-token:***@'))}</code></td>
+      <td>${m.at ? new Date(m.at).toLocaleString() : '从未同步'}</td>
+      <td>${m.ok ? '<span class="pill ok">成功</span>'
+        : `<span class="pill err" title="${ghEsc(m.err || '')}">失败</span>`}</td>
+    </tr>`).join('');
 }
 
 // ============== 用户 ==============
@@ -969,17 +1294,87 @@ async function loadBackups() {
     $('lastAutoBackup').textContent = '尚未执行过自动备份';
   }
   const tbody = $('backupTable');
-  if (!r.items?.length) { tbody.innerHTML = '<tr><td colspan="4" class="empty">暂无备份</td></tr>'; return; }
+  if (!r.items?.length) { tbody.innerHTML = '<tr><td colspan="5" class="empty">暂无备份</td></tr>'; return; }
   tbody.innerHTML = r.items.map(b => `
     <tr>
       <td><code>${escapeHtml(b.name)}</code></td>
       <td>${fmtSize(b.size)}</td>
       <td>${new Date(b.mtime).toLocaleString()}</td>
-      <td>
+      <td><span id="bakCheck_${ghEsc(b.name)}" style="font-size:12px">未校验</span></td>
+      <td><div class="gh-actions">
+        <button class="btn btn-default btn-sm" title="校验 gzip 完整性 + 成员 + MANIFEST" onclick="verifyBackupOne('${ghEsc(b.name)}','${b.path.replace(/\\/g, '\\\\')}')">校验</button>
         <button class="btn btn-default btn-sm" onclick="doRestore('${b.path.replace(/\\/g, '\\\\')}')">恢复</button>
         <button class="btn btn-danger btn-sm" onclick="doDeleteBackup('${b.path.replace(/\\/g, '\\\\')}')">删除</button>
-      </td>
+      </div></td>
     </tr>`).join('');
+  const bk = $('bakKeep'); if (bk) bk.value = config.autoBackupKeep || 10;
+}
+
+/** 校验单个备份完整性，结果写进该行「完整性」列 */
+async function verifyBackupOne(name, path) {
+  const cell = $('bakCheck_' + name);
+  if (cell) cell.textContent = '校验中…';
+  const r = await window.api.backupVerify(path);
+  if (!r || !r.ok) {
+    if (cell) { cell.innerHTML = '<span class="pill err">损坏</span>'; cell.title = r?.error || ''; }
+    return toast(`校验失败：${r?.error || '未知'}`, false);
+  }
+  if (cell) cell.innerHTML = '<span class="pill ok">完整</span>';
+  toast(`${name} 校验通过（${r.members} 个成员）`, true);
+}
+
+/** 恢复前先校验一次，损坏的备份不覆盖数据库 */
+async function doRestore(path) {
+  if (!confirm('恢复将停止 Gitea 服务并覆盖当前数据库，确认继续？')) return;
+  const v = await window.api.backupVerify(path);
+  if (v && !v.ok) {
+    toast('恢复中断：备份不完整（' + (v.error || '未知原因') + '），请换一份或重新备份', false);
+    return;
+  }
+  const name = String(path).split(/[\\/]/).pop();
+  const cell = $('bakCheck_' + name);
+  if (cell && v && v.ok) cell.innerHTML = '<span class="pill ok">完整</span>';
+  const r = await window.api.backupRestore(path);
+  if (r.ok) {
+    let msg = '恢复完成，请点顶部「启动服务」';
+    if (r.preRecoveryBackup) msg += `\n恢复前快照：${r.preRecoveryBackup}`;
+    toast(msg, true);
+  } else {
+    toast('恢复失败：' + (r.error || ''), false);
+  }
+  await refreshStatus();
+}
+
+/** 顺序校验全部备份并标记状态 */
+async function verifyAllBackups() {
+  const r = await window.api.backupList();
+  const items = r?.items || [];
+  if (!items.length) return toast('没有可校验的备份', false);
+  toast(`正在校验 ${items.length} 份备份…`);
+  let bad = 0;
+  for (const b of items) {
+    const rv = await window.api.backupVerify(b.path);
+    const cell = $('bakCheck_' + b.name);
+    if (rv?.ok) { if (cell) cell.innerHTML = '<span class="pill ok">完整</span>'; }
+    else { bad++; if (cell) { cell.innerHTML = '<span class="pill err">损坏</span>'; cell.title = rv?.error || ''; } }
+  }
+  toast(bad ? `校验完成：${bad} 份异常（见各行标记）` : '校验完成：全部完整', bad === 0);
+}
+
+/** 按保留份数 + 总大小上限清理旧备份（最新一份始终保留） */
+async function cleanupBackups() {
+  const keep = Math.max(1, parseInt($('bakKeep').value, 10) || 1);
+  const maxGb = parseFloat($('bakMaxGb').value) || 0;
+  const maxBytes = maxGb > 0 ? Math.floor(maxGb * 1073741824) : 0;
+  const desc = `保留最新 ${keep} 份${maxGb > 0 ? `、总大小 ≤ ${maxGb} GB` : ''}`;
+  if (!confirm(`确认按规则清理旧备份？（${desc}，最新一份始终保留）`)) return;
+  const r = await window.api.backupCleanup({ keep, maxTotalBytes: maxBytes });
+  if (r?.ok) {
+    toast(`清理完成：删除 ${r.removed.length} 份，释放 ${fmtSize(r.freed)}`, true);
+    await loadBackups();
+  } else {
+    toast('清理失败：' + (r?.error || ''), false);
+  }
 }
 
 async function doBackup() {

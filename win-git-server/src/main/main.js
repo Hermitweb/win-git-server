@@ -57,14 +57,29 @@ let tray = null;
 let isQuitting = false;  // 区分"关窗到托盘"和"真正退出"
 
 // ============== Gitea API 白名单 ==============
-// 防止渲染端被注入后调任意 Gitea API。方法 + 路径双约束：
-// PUT 只放行「更新单个仓库」（改描述/可见性/改名），DELETE 只放行删仓库/删用户
+// 防止渲染端被注入后调任意 Gitea API。方法 + 路径双约束。
 const METHOD_WHITELIST = {
   GET: [
     /^\/api\/v1\/repos\/search/,
     /^\/api\/v1\/repos\/[^/]+\/[^/]+$/,             // get repo
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/mirrors$/,
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/push_mirrors$/,
+    // 仓库详情下钻（Issue / PR / 分支 / 提交）
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/issues$/,
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/issues\/\d+$/,
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/pulls$/,
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/pulls\/\d+$/,
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/branches/,
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/commits/,
+    // 协作面板（全局 Issue / PR）
+    /^\/api\/v1\/issues$/,
+    /^\/api\/v1\/pulls$/,
+    // 组织与权限
+    /^\/api\/v1\/orgs$/,
+    /^\/api\/v1\/orgs\/[^/]+\/members$/,
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/collaborators$/,
+    // 镜像同步状态（admin 视角看所有镜像仓库的同步结果）
+    /^\/api\/v1\/admin\/repos/,
     /^\/api\/v1\/admin\/users$/,
     /^\/api\/v1\/users\/[^/]+\/tokens$/,            // 列出 token
     /^\/api\/v1\/version$/,
@@ -76,14 +91,21 @@ const METHOD_WHITELIST = {
     /^\/api\/v1\/user\/repos$/,                     // 创建仓库
     /^\/api\/v1\/users\/[^/]+\/tokens$/,            // 创建 token
     /^\/api\/v1\/repos\/migrate$/,                  // 拉取镜像
-    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/push_mirrors$/ // 推送镜像（Gitea 1.22 端点）
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/push_mirrors$/, // 推送镜像（Gitea 1.22 端点）
+    // 权限授权
+    /^\/api\/v1\/orgs\/[^/]+\/members$/,            // 组织加成员（role: read/write/admin）
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/collaborators\/[^/]+$/ // 仓库加协作者（permission）
   ],
   PUT: [
-    /^\/api\/v1\/repos\/[^/]+\/[^/]+$/              // 更新仓库（改名/描述/可见性）
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+$/,             // 更新仓库（改名/描述/可见性）
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/issues\/\d+$/, // 关闭/重开 Issue
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/pulls\/\d+$/   // 关闭 PR
   ],
   DELETE: [
     /^\/api\/v1\/repos\/[^/]+\/[^/]+$/,             // 删除仓库（body 可带 auto_mirror/remove_mirror）
-    /^\/api\/v1\/admin\/users\/[^/]+$/              // 删除用户
+    /^\/api\/v1\/admin\/users\/[^/]+$/,             // 删除用户
+    /^\/api\/v1\/orgs\/[^/]+\/members\/[^/]+$/,     // 移出组织
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/collaborators\/[^/]+$/ // 取消协作者
   ]
 };
 function isAllowed(method, p) {
@@ -786,6 +808,8 @@ safeHandle('backup:create', () => backup.createBackup());
 ipcMain.handle('backup:list', () => ({ ok: true, items: backup.listBackups(), dir: backup.backupDir() }));
 safeHandle('backup:restore', (_e, filePath) => backup.restoreBackup(filePath));
 safeHandle('backup:delete', (_e, filePath) => backup.deleteBackup(filePath));
+safeHandle('backup:verify',  (_e, filePath) => backup.verifyBackup(filePath));
+safeHandle('backup:cleanup',  (_e, opts) => backup.cleanupBackups(opts || {}));
 
 // 定时
 safeHandle('scheduler:runNow', () => scheduler.runOnce());

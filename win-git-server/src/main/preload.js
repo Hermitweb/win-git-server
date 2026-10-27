@@ -146,6 +146,8 @@ const api = {
   backupList:    () => invoke('backup:list'),
   backupRestore: (p) => invoke('backup:restore', p),
   backupDelete:  (p) => invoke('backup:delete', p),
+  backupVerify:  (p) => invoke('backup:verify', p),
+  backupCleanup: (p) => invoke('backup:cleanup', p),
   schedulerRunNow: () => invoke('scheduler:runNow'),
 
   // ===== 密码策略 =====
