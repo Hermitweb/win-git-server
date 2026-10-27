@@ -399,26 +399,36 @@
     <!-- 系统设置 -->
     <div class="page" id="page-settings">
       <div class="card">
-        <h2>PostgreSQL 连接</h2>
-        <div class="form-row"><label>主机</label><input id="cfgPgHost" /></div>
-        <div class="form-row"><label>端口</label><input id="cfgPgPort" /></div>
-        <div class="form-row"><label>数据库用户</label><input id="cfgPgUser" /></div>
-        <div class="form-row"><label>密码</label><input id="cfgPgPwd" type="password" /></div>
-        <div class="form-row"><label>数据库名</label><input id="cfgPgDb" /></div>
+        <h2><span class="icon i-storage"></span> PostgreSQL 连接 <span class="hint">本机便携版通常无需修改</span></h2>
+        <p class="gh-hint" style="margin:0 0 12px">开箱即用时应用已自动初始化并拉起本机便携版 PG；以下参数用于连接<b>外部 PostgreSQL</b> 或调整端口等高级场景。</p>
+        <div class="form-row"><label>主机</label><input id="cfgPgHost" placeholder="127.0.0.1" /></div>
+        <div class="form-row"><label>端口</label><input id="cfgPgPort" type="number" min="1" max="65535" placeholder="5432" /></div>
+        <div class="form-row"><label>数据库用户</label><input id="cfgPgUser" placeholder="gitea" /></div>
+        <div class="form-row"><label>密码</label><input id="cfgPgPwd" type="password" placeholder="留空 = 不修改" /></div>
+        <div class="form-row"><label>数据库名</label><input id="cfgPgDb" placeholder="gitea" /></div>
       </div>
       <div class="card">
-        <h2>服务端口与域名</h2>
-        <div class="form-row"><label>HTTP 端口</label><input id="cfgHttpPort" /></div>
-        <div class="form-row"><label>SSH 端口</label><input id="cfgSshPort" /></div>
-        <div class="form-row"><label>局域网 IP</label><input id="cfgDomain" /></div>
+        <h2><span class="icon i-gear"></span> 服务端口与域名</h2>
+        <div class="form-row"><label>HTTP 端口</label><input id="cfgHttpPort" type="number" min="1" max="65535" placeholder="3000" /></div>
+        <div class="form-row"><label>SSH 端口</label><input id="cfgSshPort" type="number" min="1" max="65535" placeholder="2222" /></div>
+        <div class="form-row">
+          <label>局域网 IP</label>
+          <input id="cfgDomain" list="ipList" placeholder="对外服务的 IP，其他电脑靠它克隆" />
+          <button class="btn btn-default btn-sm" onclick="autoDetectDomain()" title="探测本机局域网 IP"><span class="icon i-search"></span> 自动探测</button>
+          <datalist id="ipList"></datalist>
+        </div>
+        <p class="gh-hint" style="margin:0 0 0 142px">改端口后需要重新放行防火墙（仪表盘可一键处理）；改 IP 后其他电脑的克隆地址会跟着变。</p>
       </div>
       <div class="card">
-        <h2>管理员账号</h2>
-        <div class="form-row"><label>用户名</label><input id="cfgAdminUser" /></div>
+        <h2><span class="icon i-users"></span> 管理员账号</h2>
+        <div class="form-row"><label>用户名</label><input id="cfgAdminUser" placeholder="gitadmin（admin 是 Gitea 1.22 保留名）" /></div>
         <div class="form-row"><label>初始密码</label><input id="cfgAdminPwd" type="password" placeholder="留空 = 不修改（当前密码见下方凭据卡）" /></div>
-        <p style="font-size:12px;color:var(--text-mute);margin:4px 0 0 140px">策略：≥ 8 位，含字母+数字，避开常见弱密码</p>
+        <p style="font-size:12px;color:var(--text-mute);margin:4px 0 0 142px">策略：≥ 8 位，含字母+数字，避开常见弱密码</p>
       </div>
-      <button class="btn btn-primary" onclick="saveSettings()">保存并重启服务</button>
+      <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:4px">
+        <button class="btn btn-primary" onclick="saveSettings()">保存并重启服务</button>
+        <span class="gh-hint" style="margin:0">服务运行中会自动重启使配置生效；未运行则下次启动生效。</span>
+      </div>
 
       <div class="card" id="bootstrapCard" style="margin-top:14px;display:none">
         <h2><span class="icon i-shield"></span> 开箱即用凭据 <span class="hint" id="bootstrapHint"></span></h2>
@@ -477,7 +487,7 @@
       </div>
 
       <div class="card" style="margin-top:14px">
-        <h2><span class="icon i-mirror"></span> 版本检测</h2>
+        <h2><span class="icon i-search"></span> 版本检测</h2>
         <p style="font-size:13px;color:var(--text-soft);margin-bottom:12px">
           检查 Gitea / PostgreSQL 是否有新版本可用。
         </p>
@@ -489,7 +499,7 @@
       </div>
 
       <div class="card" style="margin-top:14px">
-        <h2><span class="icon i-mirror"></span> 自动更新</h2>
+        <h2><span class="icon i-download"></span> 自动更新</h2>
         <p style="font-size:13px;color:var(--text-soft);line-height:1.6;margin-bottom:12px">
           当前版本：<b id="updAppVersion">-</b>　状态：<span id="updStatus">未检查</span>
         </p>

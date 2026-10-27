@@ -99,7 +99,7 @@ function gotoPage(p) {
   if (p === 'backup') loadBackups();
   if (p === 'logs') loadLogs();
   if (p === 'giteaCfg') loadGiteaCfg();
-  if (p === 'settings') { loadSystemInfo(); giteaInstallInit(); pgInstallInit(); loadAbout(); loadBootstrapCard(); }
+  if (p === 'settings') { loadSystemInfo(); giteaInstallInit(); pgInstallInit(); loadAbout(); loadIpOptions(); loadBootstrapCard(); }
 }
 
 // ============== 开箱即用凭据卡 ==============
@@ -464,8 +464,35 @@ async function saveSettings() {
   if (adminPwd) patch.adminPassword = adminPwd;
 
   await window.api.setConfig(patch);
-  toast(adminPwd ? '配置已保存，请手动重启服务' : '配置已保存（管理员密码未改动），请手动重启服务');
+  // 按钮写的是「保存并重启服务」——服务在跑就当场重启，别让用户自己去点
+  const st = await window.api.status();
+  if (st && st.running) {
+    toast('配置已保存，正在重启 Gitea…', true);
+    const r = await window.api.giteaRestart();
+    if (r && r.ok) toast('重启完成，配置已生效', true);
+    else toast('重启失败：' + ((r && r.error) || '未知错误') + '，可到日志页排查', false);
+  } else {
+    toast('配置已保存，下次启动服务时生效', true);
+  }
   await loadConfig();
+  await refreshStatus();
+}
+
+/** 局域网 IP 自动探测（服务端口与域名卡） */
+async function autoDetectDomain() {
+  const info = await window.api.networkInfo();
+  if (!info?.ok) return toast('探测失败：' + ((info && info.error) || '网络信息不可用'), false);
+  $('cfgDomain').value = info.lanIp || info.domain || '';
+  toast('已探测到本机局域网 IP：' + $('cfgDomain').value, true);
+}
+
+/** 填充局域网 IP 候选下拉（datalist，进设置页时刷新一次） */
+async function loadIpOptions() {
+  const dl = $('ipList');
+  if (!dl) return;
+  const info = await window.api.networkInfo();
+  const ips = (info && Array.isArray(info.ipv4List)) ? info.ipv4List : [];
+  dl.innerHTML = ips.map(ip => `<option value="${ghEsc(ip)}"></option>`).join('');
 }
 
 // ============== 仓库 ==============
