@@ -1,0 +1,153 @@
+// 一键体检：把「连不上 / 起不来 / 快满了」拆成逐项可核查的检查
+// 每项返回 {key, label, status(ok|warn|fail), detail}，不做任何写操作
+const net = require('net');
+const path = require('path');
+const store = require('./store');
+const network = require('./network');
+const gitea = require('./gitea');
+const backup = require('./backup');
+const storageInfo = require('./storage-info');
+
+/** 探测端口是否被监听（1s 超时，只读不写） */
+function probePort(host, port, timeoutMs = 1000) {
+  return new Promise((resolve) => {
+    const s = net.connect({ host, port });
+    let done = false;
+    const fin = (v) => { if (!done) { done = true; s.destroy(); resolve(v); } };
+    s.setTimeout(timeoutMs, () => fin(false));
+    s.on('connect', () => fin(true));
+    s.on('error', () => fin(false));
+  });
+}
+
+/** 带超时的 Gitea API 探测，返回 {ok, ms, error} */
+async function pingGitea(timeoutMs = 2500) {
+  const fetch = require('node-fetch');
+  const t0 = Date.now();
+  try {
+    const res = await fetch(`http://127.0.0.1:${store.get('giteaPort')}/api/healthz`,
+      { signal: AbortSignal.timeout(timeoutMs) });
+    const ms = Date.now() - t0;
+    return res.status === 200 ? { ok: true, ms } : { ok: false, ms, error: 'HTTP ' + res.status };
+  } catch (e) {
+    return { ok: false, ms: Date.now() - t0, error: e.name === 'TimeoutError' ? '超时' : e.message };
+  }
+}
+
+/**
+ * 跑全部检查（并发，单项失败不影响其它项）
+ * @returns {Promise<Array<{key:string, label:string, status:string, detail:string}>>}
+ */
+async function runChecks() {
+  const giteaPort = store.get('giteaPort');
+  const pgPort = store.get('pgPort');
+
+  // 1) Gitea API
+  const giteaPing = await pingGitea();
+  const giteaStatus = giteaPing.ok
+    ? { key: 'gitea', label: 'Gitea 服务', status: 'ok', detail: `响应正常（${giteaPing.ms}ms）` }
+    : { key: 'gitea', label: 'Gitea 服务', status: gitea.isRunning() ? 'warn' : 'fail',
+        detail: gitea.isRunning() ? `进程在跑但 API 异常（${giteaPing.error || '未知'}），看日志页` : '未运行' };
+
+  // 2) 防火墙规则
+  let fw = { exists: false, error: '' };
+  try { fw = await network.firewallRuleExists(network.ruleName(giteaPort)); } catch { /* 查不到视为未放行 */ }
+  const fwStatus = fw.exists ? 'ok' : 'warn';
+  const fwDetail = fw.exists ? '入站已放行' : (fw.error ? `检测失败：${fw.error}` : '未放行（局域网访问会失败）');
+
+  // 3) PostgreSQL 端口
+  const pgUp = await probePort(store.get('pgHost') || '127.0.0.1', pgPort);
+  const pgStatus = {
+    key: 'pg', label: 'PostgreSQL',
+    status: pgUp ? 'ok' : 'fail',
+    detail: pgUp ? `${store.get('pgHost')}:${pgPort} 在监听` : `端口无响应（${store.get('pgHost')}:${pgPort}）`
+  };
+
+  // 4) 仓库目录所在磁盘余量
+  const root = String(store.get('repoRoot') || '');
+  let disk = { key: 'disk', label: '仓库磁盘', status: 'ok', detail: '未检测到仓库路径' };
+  try {
+    if (root && /^[A-Za-z]:/.test(root)) {
+      const drives = await storageInfo.driveStats();
+      // CIM Win32_LogicalDisk 字段：DeviceID（形如 "C:"）、Size、FreeSpace
+      const letter = root[0].toUpperCase() + ':';
+      const d = (drives || []).find(x => String(x.DeviceID || '').toUpperCase() === letter);
+      if (d && d.Size > 0) {
+        const pct = Math.round((d.FreeSpace / d.Size) * 100);
+        disk = {
+          key: 'disk', label: `磁盘 ${letter}`,
+          status: pct < 10 ? 'warn' : 'ok',
+          detail: `剩余 ${(d.FreeSpace / 1024 / 1024 / 1024).toFixed(1)} GB（${pct}%）` + (pct < 10 ? '，低于 10% 建议清理' : '')
+        };
+      } else if (drives.length) {
+        disk = { key: 'disk', label: '仓库磁盘', status: 'ok', detail: '容量信息不可用（PowerShell 未返回该盘）' };
+      }
+    }
+  } catch { /* 磁盘检查失败不影响其它项 */ }
+
+  // 5) Gitea 版本
+  const ver = store.get('giteaInstalledVersion') || '';
+  const verStatus = {
+    key: 'version', label: 'Gitea 版本',
+    status: ver ? 'ok' : 'warn',
+    detail: ver ? '已安装 ' + ver : '未检测到内置 Gitea（lite 版或未下载）'
+  };
+
+  // 6) 备份最近一次是否成功
+  const autoBackupItem = {
+    key: 'backup', label: '自动备份',
+    status: store.get('autoBackupEnabled')
+      ? (store.get('lastAutoBackupOk') ? 'ok' : 'warn')
+      : 'ok',
+    detail: store.get('autoBackupEnabled')
+      ? (store.get('lastAutoBackupOk') ? '上次备份成功' : '上次备份失败，看日志页')
+      : '未开启（备份恢复页可设置）'
+  };
+
+  // 7) 最新备份可用性演练：校验最近一份备份能否解开（恢复前先知道它没坏）
+  let backupD = { key: 'backupIntegrity', label: '备份可用性', status: 'ok', detail: '无备份文件，跳过演练' };
+  try {
+    const items = backup.listBackups() || [];
+    const files = items.map(x => x.path || x.name || x);
+    if (files.length) {
+      const v = await backup.verifyBackup(files[files.length - 1]);
+      if (v.ok) {
+        backupD = { key: 'backupIntegrity', label: '备份可用性', status: 'ok',
+          detail: `最新备份 ${files[files.length - 1]} 校验通过` };
+      } else {
+        backupD = { key: 'backupIntegrity', label: '备份可用性', status: 'warn',
+          detail: `最新备份校验异常（${v.error || '未知'}），恢复前请重新备份` };
+      }
+    }
+  } catch { /* 备份目录不可读不影响其它项 */ }
+
+  // 8) Gitea 进程资源（团队大仓多时 PG/Gitea 吃内存是常见故障，看得见才好查）
+  let proc = { key: 'proc', label: '进程资源', status: 'ok', detail: 'Gitea 未运行' };
+  try {
+    const p = gitea.processRef ? gitea.processRef() : null;
+    if (p && p.pid != null && !p.killed && p.exitCode == null) {
+      const mem = p.memoryUsage ? p.memoryUsage() : null;
+      if (mem && mem.rss) {
+        const mb = Math.round(mem.rss / 1024 / 1024);
+        proc = {
+          key: 'proc', label: 'Gitea 内存',
+          status: mb > 1024 ? 'warn' : 'ok',
+          detail: `RSS ${mb} MB` + (mb > 1024 ? '，偏高建议观察日志' : '')
+        };
+      }
+    }
+  } catch { /* 资源读取失败不影响其它项 */ }
+
+  return [giteaStatus,
+    { key: 'firewall', label: '防火墙', status: fwStatus, detail: fwDetail },
+    pgStatus, disk, verStatus, autoBackupItem, backupD, proc];
+}
+
+/** 整体结论：全 ok = 正常；有 warn = 有隐患；有 fail = 有问题 */
+function summarize(items) {
+  if (items.some(i => i.status === 'fail')) return 'fail';
+  if (items.some(i => i.status === 'warn')) return 'warn';
+  return 'ok';
+}
+
+module.exports = { runChecks, summarize, pingGitea, probePort };

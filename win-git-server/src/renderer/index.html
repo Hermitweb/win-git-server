@@ -131,6 +131,23 @@
         <table><thead><tr><th>仓库</th><th>可见性</th><th>最近更新</th><th>操作</th></tr></thead>
           <tbody id="recentRepoTable"><tr><td colspan="4" class="empty">加载中...</td></tr></tbody></table>
       </div>
+      <div class="card" id="healthCard">
+        <h2><span class="icon i-check"></span> 服务体检 <span class="hint" id="healthOverall"></span></h2>
+        <div id="healthList" style="font-size:12px;line-height:2"><span class="empty">未检查</span></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+          <button class="btn btn-primary btn-sm" onclick="runHealth()"><span class="icon i-search"></span> 一键体检</button>
+          <button class="btn btn-default btn-sm" onclick="exportDiag()"><span class="icon i-download"></span> 导出故障报告</button>
+        </div>
+        <p class="gh-hint" style="margin:8px 0 0">体检项：Gitea 响应 / 防火墙 / PostgreSQL / 仓库磁盘 / Gitea 版本 / 备份。故障报告会把配置（密码打码）+ 版本 + 体检结果 + 最近日志打包成 zip，发 issue 时用得上。</p>
+      </div>
+      <div class="card" id="ipChangeCard" style="display:none;border-left:4px solid var(--warning)">
+        <h2 style="color:var(--warning)"><span class="icon i-alert"></span> 局域网 IP 已变化</h2>
+        <p id="ipChangeMsg" style="font-size:13px;color:var(--text-soft);margin-bottom:8px">-</p>
+        <div style="display:flex;gap:8px">
+          <button class="btn btn-primary btn-sm" onclick="applyNewLanIp()">应用新 IP</button>
+          <button class="btn btn-default btn-sm" onclick="dismissIpChange()">知道了</button>
+        </div>
+      </div>
       <div class="card">
         <h2>快速操作</h2>
         <button class="btn btn-primary" onclick="gotoPage('repos')"><span class="icon i-repo"></span> 新建仓库</button>
@@ -763,6 +780,15 @@
           </select>
         </div>
         <p class="gh-hint" style="margin:0">标题栏的日/夜按钮与此同步。</p>
+      </div>
+      <div class="card">
+        <h2><span class="icon i-backup"></span> 配置导入 / 导出</h2>
+        <p class="gh-hint" style="margin:0 0 12px">换机器或重装后不用再重新填：导出会把全部设置（敏感项在 WINGIT_ENCRYPT=1 时已加密）存成一个 json；导入是逐项合并，已有配置不会被清空。</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-default btn-sm" onclick="exportConfig()"><span class="icon i-download"></span> 导出配置</button>
+          <label class="btn btn-default btn-sm" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px"><span class="icon i-repo"></span> 导入配置<input type="file" id="cfgImportFile" accept="application/json" style="display:none" onchange="importConfig(this)" /></label>
+          <span class="gh-hint" id="cfgMigrateMsg" style="margin:0;align-self:center"></span>
+        </div>
       </div>
 
       <div class="card" style="margin-top:14px">

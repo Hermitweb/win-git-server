@@ -14,6 +14,33 @@ const api = {
   stop: async () => ({ ok: true }),
   status: async () => ({ running: true }),
   serviceStatus: async () => ({ ok: true, gitea: { running: true, port: 3000 }, pg: { ok: true, msg: '已连接 127.0.0.1:5432' } }),
+  healthCheck: async () => ({
+    ok: true, overall: 'warn',
+    checks: [
+      { key: 'gitea', label: 'Gitea 服务', status: 'ok', detail: '响应正常（12ms）' },
+      { key: 'firewall', label: '防火墙', status: 'ok', detail: '入站已放行' },
+      { key: 'pg', label: 'PostgreSQL', status: 'ok', detail: '127.0.0.1:5432 在监听' },
+      { key: 'disk', label: '磁盘 C:', status: 'warn', detail: '剩余 6.6 GB（4%），低于 10% 建议清理' },
+      { key: 'version', label: 'Gitea 版本', status: 'ok', detail: '已安装 1.22.0' },
+      { key: 'backup', label: '自动备份', status: 'ok', detail: '未开启（备份恢复页可设置）' },
+      { key: 'backupIntegrity', label: '备份可用性', status: 'ok', detail: '最新备份 wgs-20261025-030000.tar.gz 校验通过' },
+      { key: 'proc', label: 'Gitea 内存', status: 'ok', detail: 'RSS 86 MB' }
+    ]
+  }),
+  diagReport: async () => ({ ok: true, path: 'C:\\Users\\Admin\\Documents\\wingitserver-diag-20261026.zip' }),
+  configExport: async () => ({ ok: true, data: { giteaPort: 3000, sshPort: 2222 } }),
+  configImport: async () => ({ ok: true, touched: ['giteaPort'] }),
+  cloneUrls: async (fullName) => ({
+    ok: true,
+    http: 'http://192.168.15.205:3000/' + fullName + '.git',
+    ssh: 'ssh://git@192.168.15.205:2222/' + fullName + '.git',
+    cred: 'http://gitadmin:***@192.168.15.205:3000/' + fullName + '.git',
+    credAvailable: true
+  }),
+  createToken: async () => ({ ok: true, token: 'gitea-access-token-abc123' }),
+  createIssue: async () => ({ ok: true, number: 4 }),
+  commentIssue: async () => ({ ok: true }),
+  lanIp: async () => '192.168.15.205',
   getLogs: async () => ({ ok: true, stdout: [], stderr: [] }),
   clearLogs: async () => ({ ok: true }),
   getLogFiles: async () => ({

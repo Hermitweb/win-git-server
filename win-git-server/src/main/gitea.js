@@ -272,6 +272,11 @@ function stop() {
   }
 }
 
+/** 当前 Gitea 子进程（供资源监控 / 外部观测，未运行返回 null） */
+function processRef() {
+  return giteaProcess;
+}
+
 /**
  * 热重启 Gitea：先停，再起
  * 用于用户改了配置项之后立即生效
@@ -363,4 +368,4 @@ function truncateFileLog(name, keepLines = 2000) {
   return { ok: true, name: safe, kept: lines.length };
 }
 
-module.exports = { start, stop, restart, isRunning, writeAppIni, getDataDir, getLogs, clearLogs, getLogFiles, getFileLog, truncateFileLog, buildStartArgs, detectShell };
+module.exports = { start, stop, restart, isRunning, processRef, writeAppIni, getDataDir, getLogs, clearLogs, getLogFiles, getFileLog, truncateFileLog, buildStartArgs, detectShell };

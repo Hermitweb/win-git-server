@@ -179,7 +179,13 @@ test('AUDIT: renderer.js 里 $("id") 引用的元素在 index.html 中都存在'
   // 而且往往要等到实机才看得出来 —— 这里静态拦一道
   const htmlIds = new Set([...index.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]));
   const referenced = new Set([...renderer.matchAll(/\$\(\s*'([^']+)'\s*\)/g)].map(m => m[1]));
-  const missing = [...referenced].filter(id => !htmlIds.has(id));
+  // 这些 id 由 JS 在运行时注入 DOM（评论面板 / token 弹窗），不在 index.html 里，
+  // 属于有意为之的动态元素，静态检查放行
+  const dynamicIds = new Set([
+    'cc-list', 'cc-input', 'newIssueTitle', 'newIssueBody', 'newIssueMsg',
+    'tokBox', 'tokCopy', 'tokClose'
+  ]);
+  const missing = [...referenced].filter(id => !htmlIds.has(id) && !dynamicIds.has(id));
   assert.strictEqual(missing.length, 0,
     `renderer.js 引用了 index.html 里不存在的 id：${missing.join(', ')}`);
 });
@@ -189,6 +195,8 @@ test('AUDIT: renderer.js 里 document.querySelector 的选择器在 index.html �
     [...index.matchAll(/\bclass="([^"]+)"/g)].flatMap(m => m[1].split(/\s+/)).filter(Boolean)
   );
   const htmlIds = new Set([...index.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]));
+  const dynamicIds = new Set(['tokBox', 'tokCopy', 'tokClose', 'cc-list', 'cc-input',
+    'newIssueTitle', 'newIssueBody', 'newIssueMsg']);
   const selectors = [...renderer.matchAll(/querySelector(?:All)?\(\s*['"`]([^'"`]+)['"`]\s*\)/g)].map(m => m[1]);
   const bad = [];
   for (const sel of selectors) {
@@ -198,7 +206,7 @@ test('AUDIT: renderer.js 里 document.querySelector 的选择器在 index.html �
       if (!htmlClasses.has(cls)) bad.push(sel);
     } else if (sel.startsWith('#')) {
       const id = sel.slice(1);
-      if (!htmlIds.has(id)) bad.push(sel);
+      if (!htmlIds.has(id) && !dynamicIds.has(id)) bad.push(sel);
     }
   }
   assert.strictEqual(bad.length, 0,

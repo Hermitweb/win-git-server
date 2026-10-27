@@ -68,6 +68,7 @@ const METHOD_WHITELIST = {
     // 仓库详情下钻（Issue / PR / 分支 / 提交）
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/issues$/,
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/issues\/\d+$/,
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/issues\/\d+\/comments$/,
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/pulls$/,
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/pulls\/\d+$/,
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/branches/,
@@ -92,7 +93,9 @@ const METHOD_WHITELIST = {
   POST: [
     /^\/api\/v1\/admin\/users$/,                    // 创建用户
     /^\/api\/v1\/user\/repos$/,                     // 创建仓库
-    /^\/api\/v1\/users\/[^/]+\/tokens$/,            // 创建 token
+    /^\/api\/v1\/users\/[^/]+\/tokens$/,            // 创建 token（每个用户的 token）
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/issues$/,      // 新建 Issue
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/issues\/\d+\/comments$/, // 发 Issue 评论
     /^\/api\/v1\/repos\/migrate$/,                  // 拉取镜像
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/push_mirrors$/, // 推送镜像（Gitea 1.22 端点）
     // 权限授权
@@ -664,6 +667,123 @@ safeHandle('app:openRepo', async (_e, fullName) => {
   const url = `http://127.0.0.1:${store.get('giteaPort')}/${repo}`;
   await shell.openExternal(url);
   return { ok: true, url };
+});
+
+// ============== 一键体检 / 故障报告 / 配置迁移 ==============
+const health = require('./health');
+const diagReport = require('./diag-report');
+safeHandle('health:check', async () => {
+  const checks = await health.runChecks();
+  return { ok: true, checks, overall: health.summarize(checks) };
+});
+safeHandle('diag:report', async () => {
+  const r = await diagReport.buildReport();
+  return r;
+});
+// 配置导入/导出：导出走 secret-store 加密视图（WINGIT_ENCRYPT=1 时敏感值已加密），
+// 导入是整包覆盖前取并集——避免把已有键清空掉
+safeHandle('config:export', () => {
+  const data = store.store;
+  return { ok: true, data };
+});
+safeHandle('config:import', (_e, patch) => {
+  if (!patch || typeof patch !== 'object') return { ok: false, error: '导入内容不是对象' };
+  // 只接受 schema 里已定义的键，拒绝任意路径的 key
+  const keys = Object.keys(store.schema || {});
+  const touched = [];
+  for (const [k, v] of Object.entries(patch)) {
+    if (!keys.includes(k)) continue;
+    store.set(k, v);
+    touched.push(k);
+  }
+  if (gitea.isRunning()) gitea.writeAppIni();
+  return { ok: true, touched };
+});
+// 局域网 IP 变化探测（渲染端周期性拉，变了就提示）
+ipcMain.handle('net:lanIp', () => network.getLanIPv4());
+
+// 克隆地址生成（HTTP / SSH / 带凭据 HTTPS；token 只在主进程拼接，不暴露到渲染端）
+const cloneUrls = require('./clone-urls');
+safeHandle('clone:urls', (_e, fullName) => cloneUrls.cloneUrls(fullName));
+
+// 新建 Issue / 发评论（走白名单的 POST，统一在主进程拼，避免渲染端手拼 URL）
+safeHandle('issue:create', async (_e, p) => {
+  const repo = String(p?.fullName || '').trim().replace(/^\/+/, '');
+  if (!/^[^/\s]+\/[^/\s]+$/.test(repo)) return { ok: false, error: '仓库全名应为 owner/repo' };
+  const title = String(p?.title || '').trim();
+  if (!title) return { ok: false, error: '标题不能为空' };
+  const fetch = require('node-fetch');
+  try {
+    const res = await fetch(`http://127.0.0.1:${store.get('giteaPort')}/api/v1/repos/${repo}/issues`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `token ${store.get('giteaApiToken')}`
+      },
+      body: JSON.stringify({ title, body: String(p?.body || '') })
+    });
+    const text = await res.text();
+    let data; try { data = JSON.parse(text); } catch { data = text; }
+    if (!res.ok) return { ok: false, error: (data && data.message) || `HTTP ${res.status}` };
+    return { ok: true, number: data.number, url: data.html_url };
+  } catch (e) { return { ok: false, error: e.message || String(e) }; }
+});
+safeHandle('issue:comment', async (_e, p) => {
+  const repo = String(p?.fullName || '').trim().replace(/^\/+/, '');
+  if (!/^[^/\s]+\/[^/\s]+$/.test(repo)) return { ok: false, error: '仓库全名应为 owner/repo' };
+  const number = Number(p?.issueNumber);
+  if (!Number.isInteger(number) || number <= 0) return { ok: false, error: 'Issue 编号不合法' };
+  const body = String(p?.body || '').trim();
+  if (!body) return { ok: false, error: '评论内容不能为空' };
+  const fetch = require('node-fetch');
+  try {
+    const res = await fetch(`http://127.0.0.1:${store.get('giteaPort')}/api/v1/repos/${repo}/issues/${number}/comments`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `token ${store.get('giteaApiToken')}`
+      },
+      body: JSON.stringify({ body })
+    });
+    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+    return { ok: true };
+  } catch (e) { return { ok: false, error: e.message || String(e) }; }
+});
+
+// 给指定用户生成 personal access token（返回明文 token，渲染端一次性展示后复制到剪贴板）
+// 走 api:call 白名单里的 POST /api/v1/users/x/tokens 也行，但这里统一走主进程，
+// 避免渲染端把 token 列表请求串起来。
+safeHandle('user:createToken', async (_e, p) => {
+  const login = String(p?.username || '').trim();
+  if (!/^[A-Za-z0-9_-]+$/.test(login)) return { ok: false, error: '用户名不合法' };
+  const scopes = Array.isArray(p?.scopes) ? p.scopes : [];
+  const allowedScopes = ['repo', 'issues', 'projects', 'orgs', 'admin:repo', 'admin:gitea'];
+  const body = {
+    scopes: (scopes.length ? scopes : allowedScopes).filter(s => allowedScopes.includes(s)),
+    // Gitea 强制每个 token 至少有一个 scope；默认全给，方便开箱即用
+    scopes_exist: true
+  };
+  const fetch = require('node-fetch');
+  try {
+    const res = await fetch(`http://127.0.0.1:${store.get('giteaPort')}/api/v1/users/${login}/tokens`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `token ${store.get('giteaApiToken')}`
+      },
+      body: JSON.stringify({ name: p?.name || 'win-git-server', ...body })
+    });
+    const text = await res.text();
+    let data;
+    try { data = JSON.parse(text); } catch { data = text; }
+    if (!res.ok) {
+      const msg = (data && data.message) || `HTTP ${res.status}`;
+      return { ok: false, error: msg };
+    }
+    return { ok: true, token: data.sha1, login };
+  } catch (e) {
+    return { ok: false, error: e.message || String(e) };
+  }
 });
 
 // ============== About 信息 ==============

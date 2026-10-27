@@ -50,6 +50,15 @@ const api = {
   removeFirewall: () => invoke('firewall:remove'),
   openGitea:      () => invoke('app:openGitea'),
   openRepo:      (fullName) => invoke('app:openRepo', fullName),
+  cloneUrls:     (fullName) => invoke('clone:urls', fullName),
+  createToken:   (p) => invoke('user:createToken', p),
+  createIssue:   (p) => invoke('issue:create', p),
+  commentIssue:  (p) => invoke('issue:comment', p),
+  lanIp:         () => invoke('net:lanIp'),
+  healthCheck:   () => invoke('health:check'),
+  diagReport:    () => invoke('diag:report'),
+  configExport:  () => invoke('config:export'),
+  configImport:  (data) => invoke('config:import', data),
 
   // ===== 主进程提示 =====
   onToast: (cb) => {

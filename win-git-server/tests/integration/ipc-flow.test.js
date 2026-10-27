@@ -58,7 +58,9 @@ const METHOD_WHITELIST = {
     /^\/api\/v1\/user\/repos$/,
     /^\/api\/v1\/users\/[^/]+\/tokens$/,
     /^\/api\/v1\/repos\/migrate$/,
-    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/mirrors$/
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/mirrors$/,
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/issues$/,
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/issues\/\d+\/comments$/
   ],
   PUT: [
     /^\/api\/v1\/admin\/users\/[^/]+$/

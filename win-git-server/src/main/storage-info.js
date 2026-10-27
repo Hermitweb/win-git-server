@@ -80,9 +80,10 @@ let driveCache = null;
 let driveCacheAt = 0;
 
 /**
- * 各固定盘的总容量 / 可用空间（字节）。
+ * 各固定盘的总容量 / 可用空间。
  * 走 CIM Win32_LogicalDisk（一次拿全所有盘）；查询失败返回缓存或空。
- * @returns {Promise<Array<{drive:string, total:number, free:number}>>}
+ * 返回的是 CIM 原始字段（DeviceID / Size / FreeSpace），UI 侧两种命名都兼容。
+ * @returns {Promise<Array<{DeviceID?:string, drive?:string, Size?:number, total?:number, FreeSpace?:number, free?:number}>>}
  */
 function driveStats() {
   if (driveCache && Date.now() - driveCacheAt < 60000) {

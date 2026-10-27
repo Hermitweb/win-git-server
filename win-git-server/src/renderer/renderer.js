@@ -188,6 +188,42 @@ async function saveAppTheme() {
   toast('主题已切换为' + (v === 'dark' ? '深色' : v === 'light' ? '浅色' : '跟随系统'));
 }
 
+// ============== 配置导入 / 导出 ==============
+
+/** 导出：主进程取加密视图，浏览器触发下载 */
+async function exportConfig() {
+  const r = await window.api.configExport();
+  if (!r?.ok) return toast('导出失败：' + (r?.error || '未知错误'), false);
+  const data = JSON.stringify(r.data, null, 2);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
+  a.download = 'wingitserver-config.json';
+  a.click();
+  URL.revokeObjectURL(a.href);
+  toast('配置已导出（敏感项在 WINGIT_ENCRYPT=1 时为密文）', true);
+}
+
+/** 导入：选 json 文件 → 逐项合并（未知键主进程会丢弃）→ 重载配置 */
+async function importConfig(input) {
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  let data;
+  try { data = JSON.parse(await file.text()); }
+  catch { return toast('文件不是合法 JSON', false); }
+  const r = await window.api.configImport(data);
+  const msg = $('cfgMigrateMsg');
+  if (r?.ok) {
+    toast(`导入完成，更新 ${r.touched?.length || 0} 项`, true);
+    if (msg) { msg.textContent = '已导入 ' + (r.touched?.length || 0) + ' 项'; msg.style.color = 'var(--success)'; setTimeout(() => { msg.textContent = ''; }, 3000); }
+    config = await window.api.getConfig();
+    loadConfig();
+    await refreshStatus();
+  } else {
+    toast('导入失败：' + (r?.error || '未知错误'), false);
+  }
+}
+
 // ============== 开箱即用凭据卡 ==============
 let bootstrapDismissed = false;
 
@@ -362,6 +398,31 @@ async function copyRepoClone(url) {
   }
 }
 
+/**
+ * 仓库三地址复制：HTTP（局域网通用）/ SSH / 带凭据 HTTPS（粘贴即用）。
+ * 带凭据地址由主进程拼（token 不落地到渲染端），未生成 token 时该项给提示。
+ */
+async function copyRepoCloneFull(fullName, kind) {
+  const r = await window.api.cloneUrls(fullName);
+  if (!r?.ok) return toast('获取克隆地址失败：' + (r?.error || ''), false);
+  if (kind === 'http') return copyTextStr(r.http, 'HTTP 克隆地址已复制');
+  if (kind === 'ssh') return copyTextStr(r.ssh, 'SSH 克隆地址已复制');
+  if (!r.credAvailable) {
+    toast('尚未生成 Gitea API token，无法拼带凭据地址（可在系统设置启动服务后生成）', false);
+    return;
+  }
+  return copyTextStr(r.cred, '带凭据 HTTP 地址已复制（用户名:token 内嵌）');
+}
+
+async function copyTextStr(text, okMsg) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(okMsg, true);
+  } catch {
+    toast('复制失败，请手动选中', false);
+  }
+}
+
 // ============== 服务启停 ==============
 $('btnStart').onclick = safeCall(async () => {
   const btn = $('btnStart');
@@ -466,6 +527,81 @@ function fmtDate(d) {
 async function loadDashboard() {
   await Promise.all([loadDashboardStats(), loadRecentRepos()]);
   refreshServiceStatus();
+  runHealth();
+  checkLanIpChange();
+}
+
+/** 一键体检：仪表盘「服务体检」卡，单项失败不影响整张卡 */
+async function runHealth() {
+  const list = $('healthList');
+  const overall = $('healthOverall');
+  if (!list) return;
+  list.innerHTML = '<span class="empty">检查中…</span>';
+  const r = await window.api.healthCheck();
+  if (!r?.ok) {
+    list.innerHTML = `<span style="color:var(--danger)">体检失败：${escapeHtml(r?.error || '未知错误')}</span>`;
+    if (overall) overall.textContent = '';
+    return;
+  }
+  const icon = { ok: 'i-check', warn: 'i-alert', fail: 'i-close' };
+  const color = { ok: 'var(--success)', warn: 'var(--warning)', fail: 'var(--danger)' };
+  list.innerHTML = r.checks.map(c =>
+    `<div><span class="icon ${icon[c.status] || 'i-close'}" style="color:${color[c.status]};margin-right:6px"></span>` +
+    `<b>${escapeHtml(c.label)}</b>　<span style="color:var(--text-mute)">${escapeHtml(c.detail)}</span></div>`
+  ).join('');
+  if (overall) {
+    const t = { ok: '全部正常', warn: '有隐患', fail: '有故障' }[r.overall] || r.overall;
+    overall.innerHTML = `<span class="pill ${r.overall === 'ok' ? 'ok' : ''}" style="color:${color[r.overall]}">${t}</span>`;
+    overall.style.color = color[r.overall];
+  }
+}
+
+/** 导出故障报告 zip 到用户文档目录 */
+async function exportDiag() {
+  const btn = document.querySelector('#healthCard .btn-default');
+  if (btn) { btn.disabled = true; btn.textContent = '打包中…'; }
+  const r = await window.api.diagReport();
+  if (btn) { btn.disabled = false; btn.innerHTML = '<span class="icon i-download"></span> 导出故障报告'; }
+  if (r?.ok) toast('故障报告已导出：' + r.path, true);
+  else toast('导出失败：' + (r?.error || '未知错误'), false);
+}
+
+// ============== 局域网 IP 变化感知 ==============
+let lanIpBase = '';
+let ipChangeDismissed = false;
+
+/** 每 60s 探一次（仪表盘停留时），当前配置里的 domain 和实际网卡 IP 对不上就提示 */
+async function checkLanIpChange() {
+  if (ipChangeDismissed) return;
+  const cur = await window.api.lanIp();
+  if (!cur) return;
+  if (!lanIpBase) { lanIpBase = cur; return; }
+  const setDomain = String(config?.domain || '').trim();
+  const card = $('ipChangeCard');
+  if (card && card.style.display === 'block') return;
+  if (setDomain && setDomain !== cur && !cur.includes(setDomain)) {
+    $('ipChangeMsg').textContent =
+      `本机局域网 IP 已变为 ${cur}，但配置里对外地址仍是 ${setDomain}。` +
+      '其他电脑之前复制的克隆地址会失效，点「应用新 IP」即时更新所有克隆地址。';
+    card.style.display = '';
+  }
+}
+
+async function applyNewLanIp() {
+  const cur = await window.api.lanIp();
+  if (!cur) return toast('未探测到局域网 IP', false);
+  await window.api.setConfig({ domain: cur });
+  config.domain = cur;
+  ipChangeDismissed = true;
+  $('ipChangeCard').style.display = 'none';
+  lanIpBase = cur;
+  toast('对外地址已更新为 ' + cur, true);
+  refreshLanCard();
+}
+
+function dismissIpChange() {
+  ipChangeDismissed = true;
+  $('ipChangeCard').style.display = 'none';
 }
 
 /** 「连接与克隆」卡里的服务状态行：Gitea / PG 各自就绪没 */
@@ -756,7 +892,9 @@ function renderRepoTable() {
       <td><div class="gh-actions">
         <button class="btn btn-default btn-sm" title="看 Issue / PR / 分支 / 提交" onclick="openRepoDetail('${ghEsc(x.full_name)}')">详情</button>
         <button class="btn btn-default btn-sm" title="在 Gitea Web 里打开" onclick="openRepoWeb('${ghEsc(x.full_name)}')"><span class="icon i-external"></span> 打开</button>
-        <button class="btn btn-default btn-sm" onclick="copyRepoClone('${ghEsc(x.clone_url || '')}')"><span class="icon i-copy"></span> 复制</button>
+        <button class="btn btn-default btn-sm" title="复制 HTTP 克隆地址" onclick="copyRepoCloneFull('${ghEsc(x.full_name)}','http')"><span class="icon i-copy"></span> HTTP</button>
+        <button class="btn btn-default btn-sm" title="复制 SSH 克隆地址" onclick="copyRepoCloneFull('${ghEsc(x.full_name)}','ssh')">SSH</button>
+        <button class="btn btn-default btn-sm" title="复制带凭据 HTTPS（粘贴即用，含内嵌 token）" onclick="copyRepoCloneFull('${ghEsc(x.full_name)}','cred')"><span class="icon i-lock"></span> 带凭据</button>
         <button class="btn btn-default btn-sm" onclick="editRepo('${ghEsc(x.full_name)}')">编辑</button>
         <button class="btn btn-danger btn-sm" onclick="delRepo('${ghEsc(x.full_name)}')">删除</button>
       </div></td>
@@ -868,6 +1006,65 @@ function setRepoDetailTab(tab) {
   loadRepoDetailTab(tab);
 }
 
+/** 发评论：展开某 Issue 行的评论框，拉历史 + 可发新评论 */
+async function openIssueComments(full, number) {
+  const host = Array.from(document.querySelectorAll('#repoDetailBody tr[data-issue]'))
+    .find(tr => tr.dataset.issue === String(number));
+  if (!host) return;
+  let panel = host.nextElementSibling?.id === 'issueCommentPanel-' + number
+    ? host.nextElementSibling : null;
+  if (panel) { panel.remove(); return; } // 再点一次收起
+  const extra = document.createElement('tr');
+  extra.id = 'issueCommentPanel-' + number;
+  extra.innerHTML = `<td colspan="5" style="background:var(--bg);border-radius:6px;padding:10px">
+    <div id="cc-list" style="font-size:12px;color:var(--text-soft);line-height:1.7;margin-bottom:8px">加载历史评论…</div>
+    <textarea id="cc-input" rows="2" placeholder="回复…" style="width:100%;box-sizing:border-box;padding:7px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:13px;resize:vertical"></textarea>
+    <div style="margin-top:6px"><button class="btn btn-primary btn-sm" onclick="postIssueComment('${full}',${number})">发表</button></div>
+  </td>`;
+  host.after(extra);
+  // 拉历史
+  const rr = await window.api.call('GET', `/api/v1/repos/${full}/issues/${number}/comments?limit=30`);
+  const list = $('cc-list');
+  if (list) {
+    const items = rr?.ok ? rr.data : [];
+    list.innerHTML = items.length
+      ? items.map(c => `<div><b>${escapeHtml(c.user?.login || '?')}</b>：${escapeHtml(c.body || '')}</div>`).join('')
+      : '暂无评论';
+  }
+}
+
+/** 发评论到某 Issue */
+async function postIssueComment(full, number) {
+  const body = $('cc-input')?.value.trim();
+  if (!body) return toast('评论内容为空', false);
+  const r = await window.api.commentIssue({ fullName: full, issueNumber: number, body });
+  if (r?.ok) {
+    toast('评论已发表', true);
+    const panel = $('issueCommentPanel-' + number);
+    if (panel) panel.remove();
+    setRepoDetailTab('issues'); // 重拉 issues 表
+  } else {
+    toast('发评论失败：' + (r?.error || '未知错误'), false);
+  }
+}
+
+/** 新建 Issue（仓库详情 issues tab 顶部表单） */
+async function createIssueForRepo(full) {
+  const title = $('newIssueTitle')?.value.trim();
+  const body = $('newIssueBody')?.value.trim();
+  const msg = $('newIssueMsg');
+  if (!title) { if (msg) { msg.textContent = '标题不能为空'; msg.style.color = 'var(--danger)'; } return; }
+  if (msg) { msg.textContent = '提交中…'; msg.style.color = 'var(--text-mute)'; }
+  const r = await window.api.createIssue({ fullName: full, title, body });
+  if (r?.ok) {
+    toast('Issue #' + r.number + ' 已创建', true);
+    setRepoDetailTab('issues'); // 刷新列表
+  } else {
+    if (msg) { msg.textContent = '失败：' + (r?.error || '未知错误'); msg.style.color = 'var(--danger)'; }
+    toast('创建失败：' + (r?.error || ''), false);
+  }
+}
+
 /** 加载详情卡的某个 tab 内容 */
 async function loadRepoDetailTab(tab) {
   const body = $('repoDetailBody');
@@ -881,17 +1078,31 @@ async function loadRepoDetailTab(tab) {
     r = await window.api.call('GET', api + 'issues?state=all&limit=50');
     if (!r?.ok) { body.innerHTML = '<div class="empty">加载失败</div>'; return; }
     const list = r.data || [];
+    const form = `
+      <div style="display:grid;grid-template-columns:1fr;gap:8px;margin-bottom:14px;max-width:560px">
+        <input id="newIssueTitle" placeholder="新建 Issue 标题" style="width:100%;box-sizing:border-box;padding:7px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:13px" />
+        <textarea id="newIssueBody" rows="3" placeholder="正文（可选，支持 Markdown）" style="width:100%;box-sizing:border-box;padding:7px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:13px;resize:vertical"></textarea>
+        <div style="display:flex;gap:8px">
+          <button class="btn btn-primary btn-sm" onclick="createIssueForRepo('${full}')"><span class="icon i-plus"></span> 提交 Issue</button>
+          <span id="newIssueMsg" style="font-size:12px;color:var(--text-mute);align-self:center"></span>
+        </div>
+      </div>`;
     body.innerHTML = list.length ? `<table><thead><tr><th>#</th><th>标题</th><th>状态</th><th>提出人</th><th>操作</th></tr></thead>
       <tbody>${list.map(x => `
-        <tr>
+        <tr data-issue="${x.number}">
           <td>${x.number}</td>
           <td><strong>${escapeHtml(x.title)}</strong></td>
           <td>${x.pull_request ? '<span class="pill">PR</span>'
             : x.state === 'open' ? '<span class="pill ok">开放</span>' : '<span class="pill">已关闭</span>'}</td>
           <td>${escapeHtml(x.user?.login || '-')}</td>
-          <td><button class="btn btn-default btn-sm" onclick="toggleIssue('${full}',${x.number})">${x.state === 'open' ? '关闭' : '重开'}</button></td>
+          <td style="white-space:nowrap">
+            <button class="btn btn-default btn-sm" onclick="openIssueComments('${full}',${x.number})">评论</button>
+            <button class="btn btn-default btn-sm" onclick="toggleIssue('${full}',${x.number})">${x.state === 'open' ? '关闭' : '重开'}</button>
+          </td>
         </tr>`).join('')}</tbody></table>`
       : '<div class="empty">该仓库没有 Issue</div>';
+    // 列表上方插入新建表单（Gitea 支持 PR 仓库也走 issues 通道，这里只对新仓库开放避免歧义）
+    body.insertAdjacentHTML('afterbegin', form);
   } else if (tab === 'pulls') {
     r = await window.api.call('GET', api + 'pulls?state=all&limit=50');
     if (!r?.ok) { body.innerHTML = '<div class="empty">加载失败</div>'; return; }
@@ -1200,6 +1411,7 @@ function renderUserRow(x) {
     '<button class="btn btn-default btn-sm" data-act="pwd">改密</button>',
     `<button class="btn btn-default btn-sm" data-act="role">${x.is_admin ? '设为成员' : '设为管理员'}</button>`,
     `<button class="btn btn-default btn-sm" data-act="lock">${x.login_disabled ? '解锁' : '锁定'}</button>`,
+    '<button class="btn btn-default btn-sm" data-act="token" title="生成可用于推送的访问 token">生成 token</button>',
     '<button class="btn btn-danger btn-sm" data-act="del">删除</button>'
   ].join('');
   return `
@@ -1239,6 +1451,7 @@ document.addEventListener('click', async (e) => {
   if (btn.dataset.act === 'role') return userToggleRole(login, isAdmin, btn);
   if (btn.dataset.act === 'lock') return userToggleLock(login, btn);
   if (btn.dataset.act === 'del') return delUser(login);
+  if (btn.dataset.act === 'token') return userGenerateToken(login);
 });
 
 /** 改密：新密码在输入框里给，走 CLI（OpenAPI 改不了别人的密码） */
@@ -1318,6 +1531,38 @@ async function createUser() {
   } else {
     toast('失败：' + (r.error || ''), false);
   }
+}
+
+/** 为该用户生成 personal access token（明文一次性展示 + 复制） */
+async function userGenerateToken(login) {
+  const r = await window.api.createToken({ username: login, name: 'win-git-server' });
+  if (!r?.ok) {
+    toast('生成 token 失败：' + (r?.error || '未知错误'), false);
+    return;
+  }
+  const tok = r.token || '';
+  try { await navigator.clipboard.writeText(tok); } catch {}
+  const box = document.createElement('div');
+  box.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:99';
+  const tip = 'git push 时密码位填这个 token（用户名保持 ' + ghEsc(login) + '，不要带尖括号）。';
+  box.innerHTML = `
+    <div style="background:var(--bg,#1b1f24);border:1px solid var(--border);border-radius:10px;padding:20px;max-width:460px">
+      <div style="font-weight:600;margin-bottom:8px">已为用户 ${ghEsc(login)} 生成访问 token</div>
+      <div style="font-size:12px;color:var(--text-soft);margin-bottom:10px;line-height:1.6">${tip}<br/>token 只显示这一次，已自动复制到剪贴板，请妥善保存。</div>
+      <code id="tokBox" style="display:block;user-select:all;background:rgba(127,127,127,.12);padding:8px;border-radius:6px;word-break:break-all;font-size:12px">${escapeHtml(tok)}</code>
+      <div style="display:flex;gap:8px;margin-top:14px">
+        <button class="btn btn-primary btn-sm" id="tokCopy">复制 token</button>
+        <button class="btn btn-default btn-sm" id="tokClose">关闭</button>
+      </div>
+    </div>`;
+  document.body.appendChild(box);
+  const close = () => box.remove();
+  box.querySelector('#tokCopy').onclick = async () => {
+    try { await navigator.clipboard.writeText(tok); toast('token 已复制', true); }
+    catch { toast('复制失败，请手动选中', false); }
+  };
+  box.querySelector('#tokClose').onclick = close;
+  box.onclick = (e) => { if (e.target === box) close(); };
 }
 
 async function delUser(name) {
