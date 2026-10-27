@@ -95,7 +95,7 @@ function gotoPage(p) {
   if (p === 'issues') { loadGlobalIssues(); loadGlobalPulls(); }
   if (p === 'permissions') { loadOrgs(); loadCollabRepoOptions(); loadCollabs(); }
   if (p === 'mirrorStatus') loadMirrorSync();
-  if (p === 'storage') checkNas();
+  if (p === 'storage') { checkNas(); loadStorageInfo(); }
   if (p === 'users') loadUsers();
   if (p === 'mirror') loadGithub();
   if (p === 'ai') loadAiPage();
@@ -460,7 +460,117 @@ async function saveStorage() {
     attachmentPath: $('cfgAttach').value,
     avatarPath: $('cfgAvatar').value
   });
-  toast('存储路径已保存（重启服务后生效）');
+  // 服务运行中改的是 Gitea 数据位置——提示重启才生效，并给按钮直达
+  const st = await window.api.status();
+  if (st && st.running) {
+    toast('存储路径已保存。正在重启服务使新路径生效…', true);
+    const r = await window.api.giteaRestart();
+    if (r && r.ok) { toast('重启完成，新路径已生效', true); await loadStorageInfo(); }
+    else toast('重启失败，可稍后手动「停止 / 启动服务」再试', false);
+  } else {
+    toast('存储路径已保存（下次启动服务时生效）');
+  }
+}
+
+/** 在资源管理器中打开某个存储路径（只认四个已知键，主进程再校验一次） */
+async function openStorageDir(key) {
+  const r = await window.api.storageOpenDir(key);
+  if (r && !r.ok) toast('打开失败：' + r.error, false);
+}
+
+/**
+ * 存储体检 + 磁盘容量（存储设置页）。
+ * 路径体检（stat 快）同步做；占用统计（walk 慢）异步回填，避免卡界面。
+ */
+async function loadStorageInfo(force) {
+  const tbody = $('storageHealthTable');
+  if (tbody) tbody.innerHTML = '<tr><td colspan="4" class="empty">体检中...</td></tr>';
+  const pathsR = await window.api.storagePaths();
+  const paths = pathsR?.ok ? pathsR.paths : null;
+  renderStorageHealthTable(paths);
+  renderStorageDrives();
+
+  // 只统计前两项（仓库根 / LFS 大头），逐个异步回填，限量 10 万文件
+  const targets = (paths || []).filter(p => p.path && p.status === 'ok');
+  for (const p of targets.slice(0, 4)) {
+    const size = await window.api.storageDirSize(p.path);
+    updateStorageHealthRow(p.key, size);
+  }
+}
+
+function storageHealthCell(p, force = false) {
+  if (!p || !p.path) return '<span class="pill">未配置</span>';
+  switch (p.status) {
+    case 'ok':       return '<span class="pill ok">就绪</span>';
+    case 'missing':  return '<span class="pill err">不存在</span>';
+    case 'notdir':   return '<span class="pill err">不是目录</span>';
+    case 'network':  return '<span class="pill warn">网络路径</span>';
+    default:         return '<span class="pill">-</span>';
+  }
+}
+
+function renderStorageHealthTable(paths) {
+  const tbody = $('storageHealthTable');
+  if (!tbody || !paths) return;
+  tbody.innerHTML = paths.map(p => `
+    <tr id="storageRow_${p.key}">
+      <td><b>${p.label}</b><div class="gh-desc">${escapeHtml(p.path || '（未配置）')}</div></td>
+      <td>${storageHealthCell(p)}</td>
+      <td data-sizecell>—</td>
+      <td data-drivcell></td>
+    </tr>`).join('');
+}
+
+/** 占用统计完成后回填对应行（walk 是慢操作，结果后到） */
+function updateStorageHealthRow(key, size) {
+  const row = $('storageRow_' + key);
+  if (!row) return;
+  const sizeCell = row.querySelector('[data-sizecell]');
+  if (!size) {
+    if (sizeCell) sizeCell.textContent = '—';
+    return;
+  }
+  const text = size.error
+    ? `不可统计（${escapeHtml(size.error)}）`
+    : `${fmtSize(size.bytes)}${size.truncated ? ' ↑（统计受限，实际可能更多）' : ''} · ${size.files} 个文件`;
+  if (sizeCell) sizeCell.innerHTML = text;
+}
+
+/** 磁盘容量表：按使用率着色（>90% 红、>75% 黄） */
+async function renderStorageDrives() {
+  const r = await window.api.storageDrives();
+  const tbody = $('storageDriveTable');
+  if (!tbody) return;
+  const drives = (r?.drives || []);
+  if (!drives.length) {
+    tbody.innerHTML = '<tr><td colspan="4" class="empty">未检测到固定磁盘</td></tr>';
+    return;
+  }
+  tbody.innerHTML = drives.map(d => {
+    const total = Number(d.Size) || 0;
+    const free = Number(d.FreeSpace) || 0;
+    const usedPct = total ? Math.round((total - free) / total * 100) : 0;
+    const color = usedPct >= 90 ? 'var(--error)' : (usedPct >= 75 ? 'var(--warning)' : 'var(--success)');
+    return `<tr>
+      <td><b>${escapeHtml(d.DeviceID || d.drive || '')}</b></td>
+      <td>${fmtSize(free)}</td>
+      <td>${fmtSize(total)}</td>
+      <td><div class="progress" style="margin-bottom:4px"><div class="progress-bar" style="width:${usedPct}%;background:${color}"></div></div>
+        <div style="font-size:11px;color:var(--text-mute)">${usedPct}% 已用</div></td>
+    </tr>`;
+  }).join('');
+
+  // 给体检表「所在磁盘」列填可用空间（按盘符匹配）
+  for (const p of (r?.paths || [])) {
+    const row = $('storageRow_' + p.key);
+    if (!row || !p.drive) continue;
+    const cell = row.querySelector('[data-drivcell]');
+    if (!cell) continue;
+    const d = drives.find(x => String(x.DeviceID || x.drive || '').toUpperCase() === p.drive);
+    cell.innerHTML = d
+      ? `${p.drive}: 可用 <b>${fmtSize(Number(d.FreeSpace) || 0)}</b>`
+      : p.drive;
+  }
 }
 
 /**

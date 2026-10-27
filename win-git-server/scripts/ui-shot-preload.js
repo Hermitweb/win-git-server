@@ -280,6 +280,32 @@ const api = {
   }),
   nasCompatibility: async () => ({ warnings: [] }),
 
+  // ===== 存储体检（走查桩） =====
+  storagePaths: async () => ({
+    ok: true,
+    paths: [
+      { key: 'repoRoot', label: '仓库根目录', desc: '', path: 'C:\\Users\\Admin\\AppData\\Roaming\\WinGitServer\\data\\repositories', status: 'ok' },
+      { key: 'lfsPath', label: 'LFS 路径', desc: '', path: 'C:\\Users\\Admin\\AppData\\Roaming\\WinGitServer\\data\\lfs', status: 'ok' },
+      { key: 'attachmentPath', label: '附件路径', desc: '', path: 'C:\\Users\\Admin\\AppData\\Roaming\\WinGitServer\\data\\attachments', status: 'ok' },
+      { key: 'avatarPath', label: '头像路径', desc: '', path: 'C:\\Users\\Admin\\AppData\\Roaming\\WinGitServer\\data\\avatars', status: 'ok' }
+    ]
+  }),
+  storageDirSize: async (p) => ({ ok: true, bytes: 157286400, files: 4213, truncated: false }),
+  storageDrives: async () => ({
+    ok: true,
+    drives: [
+      { DeviceID: 'C:', Size: 499963497984, FreeSpace: 171798691840 },
+      { DeviceID: 'E:', Size: 999650457600, FreeSpace: 429496729600 }
+    ],
+    paths: [
+      { key: 'repoRoot', drive: 'C:' },
+      { key: 'lfsPath', drive: 'C:' },
+      { key: 'attachmentPath', drive: 'C:' },
+      { key: 'avatarPath', drive: 'C:' }
+    ]
+  }),
+  storageOpenDir: async () => ({ ok: true }),
+
   // ===== 网络 / 防火墙 =====
   networkInfo: async () => ({
     ok: true, lanIp: '192.168.15.205', ipv4List: ['192.168.15.205'], domain: '192.168.15.205',

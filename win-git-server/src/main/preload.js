@@ -177,6 +177,12 @@ const api = {
   schedulerStatus:   () => invoke('system:schedulerStatus'),
   nasCompatibility:  (path) => invoke('system:nasCompatibility', path),
 
+  // ===== 存储体检 =====
+  storagePaths:   () => invoke('storage:paths'),
+  storageDirSize: (p) => invoke('storage:dirSize', p),
+  storageDrives:  () => invoke('storage:drives'),
+  storageOpenDir: (key) => invoke('storage:openDir', key),
+
   // ===== 元数据 =====
   platform: process.platform,
   versions: {

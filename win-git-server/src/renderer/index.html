@@ -381,7 +381,27 @@
         <div class="form-row" style="margin-top:12px"><label>LFS 路径</label><input id="cfgLfs" /></div>
         <div class="form-row"><label>附件路径</label><input id="cfgAttach" /></div>
         <div class="form-row"><label>头像路径</label><input id="cfgAvatar" /></div>
-        <button class="btn btn-primary" onclick="saveStorage()">保存</button>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <button class="btn btn-primary" onclick="saveStorage()">保存</button>
+          <button class="btn btn-default" onclick="openStorageDir('repoRoot')"><span class="icon i-external"></span> 打开仓库目录</button>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:14px">
+        <h2><span class="icon i-logs"></span> 存储状态体检 <span class="hint"><button class="btn btn-ghost btn-sm" onclick="loadStorageInfo(true)"><span class="icon i-restart"></span> 重新体检</button></span></h2>
+        <p class="gh-hint" style="margin:0 0 12px">各路径是否存在、当前占用多少、所在磁盘还剩多少空间。
+        仓库占用统计限量（最多 10 万文件 / 20 秒），超出时数值为「已统计部分」；NAS 大仓库首次统计可能稍慢。</p>
+        <table>
+          <thead><tr><th>路径</th><th>状态</th><th>当前占用</th><th>所在磁盘</th></tr></thead>
+          <tbody id="storageHealthTable"><tr><td colspan="4" class="empty">体检中...</td></tr></tbody></table>
+      </div>
+
+      <div class="card" style="margin-top:14px">
+        <h2><span class="icon i-storage"></span> 磁盘容量</h2>
+        <p class="gh-hint" style="margin:0 0 12px">各固定盘的总容量与可用空间（60 秒缓存）。仓库要长期落盘，建议目标盘可用空间 ≥ 30 GB。</p>
+        <table>
+          <thead><tr><th>盘符</th><th>可用</th><th>总容量</th><th style="width:220px">使用率</th></tr></thead>
+          <tbody id="storageDriveTable"><tr><td colspan="4" class="empty">检测中...</td></tr></tbody></table>
       </div>
     </div>
 

@@ -25,6 +25,19 @@ All notable changes to WinGitServer are documented here. Format follows
 - Gitea API 白名单扩充：issues / pulls / branches / commits / orgs / members /
   collaborators / admin/repos / push_mirrors 等只读端点 + 授权 / 关闭类写端点。
 
+### Added —— 存储设置完善
+
+存储页从「四个输入框 + 保存」扩展成能体检存储的页面：
+
+- **存储状态体检**：各路径（仓库 / LFS / 附件 / 头像）是否存在、
+  当前占用（多文件 walk 有上限 10 万文件 / 20 秒限时，超出标注「统计受限」；
+  NAS UNC 路径不统计并提示网络路径不可统计）。
+- **磁盘容量表**：各固定盘总容量 / 可用空间 / 使用率（颜色分档），
+  提示「仓库落盘建议可用 ≥ 30 GB」。
+- **一键打开目录**：在资源管理器中定位仓库根目录。
+- 保存路径后自动同步重启 Gitea（而非只是「重启才生效」的哑提示）。
+- 新增 `storage-info.js` 模块（路径体检 / 目录占用 / 磁盘容量）+ 3 个 IPC。
+
 ## [1.2.6] - 2026-10-27
 
 ### Changed —— 三个体验问题 + 日志可管理 + 仓库管理扩展

@@ -14,6 +14,7 @@ const backup = require('./backup');
 const scheduler = require('./scheduler');
 const updater = require('./updater');
 const github = require('./github');
+const storageInfo = require('./storage-info');
 const api = require('../shared/api');
 
 // ============== 应用身份（去 Electron 特征） ==============
@@ -733,6 +734,31 @@ ipcMain.handle('system:schedulerStatus', () => scheduler.status());
 
 safeHandle('system:nasCompatibility', (_e, nasPath) => {
   return { warnings: winver.checkNasCompatibility(nasPath) };
+});
+
+// 存储体检（存储设置页用）
+safeHandle('storage:paths', () => ({ ok: true, paths: storageInfo.pathsInfo() }));
+safeHandle('storage:dirSize', (_e, p) => storageInfo.dirSize(p || ''));
+safeHandle('storage:drives', async () => {
+  const drives = await storageInfo.driveStats();
+  // 把四个路径的盘符附带上，渲染层直接匹配
+  const paths = storageInfo.pathsInfo().map(pth => ({
+    key: pth.key, drive: storageInfo.driveOf(pth.path)
+  }));
+  return { ok: true, drives, paths };
+});
+safeHandle('storage:openDir', async (_e, key) => {
+  // 只允许开这四个已知的存储路径，不接受任意路径
+  const allowed = ['repoRoot', 'lfsPath', 'attachmentPath', 'avatarPath'];
+  if (!allowed.includes(key)) return { ok: false, error: '未知路径' };
+  const p = String(store.get(key) || '').trim();
+  if (!p || /^\\\\/i.test(p)) {
+    // UNC 网络路径 / 空：直接打开资源管理器定位
+    await shell.openExternal(p || 'explorer:');
+    return { ok: true };
+  }
+  await shell.showItemInFolder(p);
+  return { ok: true };
 });
 
 // ============== 窗口控制（无边框模式用 IPC 操作窗口） ==============
