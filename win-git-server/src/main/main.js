@@ -57,12 +57,14 @@ let tray = null;
 let isQuitting = false;  // 区分"关窗到托盘"和"真正退出"
 
 // ============== Gitea API 白名单 ==============
-// 防止渲染端被注入后调任意 Gitea API（POST/PUT/DELETE 都受约束）
+// 防止渲染端被注入后调任意 Gitea API。方法 + 路径双约束：
+// PUT 只放行「更新单个仓库」（改描述/可见性/改名），DELETE 只放行删仓库/删用户
 const METHOD_WHITELIST = {
   GET: [
     /^\/api\/v1\/repos\/search/,
     /^\/api\/v1\/repos\/[^/]+\/[^/]+$/,             // get repo
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/mirrors$/,
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/push_mirrors$/,
     /^\/api\/v1\/admin\/users$/,
     /^\/api\/v1\/users\/[^/]+\/tokens$/,            // 列出 token
     /^\/api\/v1\/version$/,
@@ -76,8 +78,11 @@ const METHOD_WHITELIST = {
     /^\/api\/v1\/repos\/migrate$/,                  // 拉取镜像
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/push_mirrors$/ // 推送镜像（Gitea 1.22 端点）
   ],
+  PUT: [
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+$/              // 更新仓库（改名/描述/可见性）
+  ],
   DELETE: [
-    /^\/api\/v1\/repos\/[^/]+\/[^/]+$/,             // 删除仓库
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+$/,             // 删除仓库（body 可带 auto_mirror/remove_mirror）
     /^\/api\/v1\/admin\/users\/[^/]+$/              // 删除用户
   ]
 };
@@ -458,11 +463,51 @@ safeHandle('gitea:start', async () => {
   // 统一走 startService：手动点击与首启自动引导共用一条路径
   return startService({ auto: false });
 });
-ipcMain.handle('gitea:stop', () => { gitea.stop(); return { ok: true }; });
+safeHandle('gitea:stop', () => { gitea.stop(); return { ok: true }; });
 ipcMain.handle('gitea:status', () => ({ running: gitea.isRunning() }));
+
+// 仪表盘「服务状态」行：Gitea 运行态 + PG 端口探活
+ipcMain.handle('service:status', async () => {
+  const giteaRunning = gitea.isRunning();
+  const host = store.get('pgHost') || '127.0.0.1';
+  const port = Number(store.get('pgPort')) || 5432;
+  const net = require('net');
+  const pg = await new Promise(resolve => {
+    const s = new net.Socket();
+    let done = false;
+    const finish = (ok, msg) => { if (done) return; done = true; s.destroy(); resolve({ ok, msg }); };
+    s.setTimeout(1000);
+    s.once('connect', () => finish(true, `已连接 ${host}:${port}`));
+    s.once('timeout', () => finish(false, `${host}:${port} 连接超时`));
+    s.once('error', (e) => finish(false, ((/** @type {any} */ (e)).code || e.message)));
+    s.connect(port, host);
+  });
+  return { ok: true, gitea: { running: giteaRunning, port: store.get('giteaPort') }, pg };
+});
 
 safeHandle('gitea:logs',     () => ({ ok: true, ...gitea.getLogs() }));
 ipcMain.handle('gitea:logs:clear', () => { gitea.clearLogs(); return { ok: true }; });
+
+// Gitea 落盘日志（logs/ 目录）：列表 + 读尾端 + 截断/删除 + 打开位置。界面「日志」页两个来源都管
+ipcMain.handle('gitea:logs:files', () => ({ ok: true, files: gitea.getLogFiles() }));
+ipcMain.handle('gitea:logs:read', (_e, name) => gitea.getFileLog(name || ''));
+ipcMain.handle('gitea:logs:truncate', (_e, name) => gitea.truncateFileLog(name || ''));
+ipcMain.handle('gitea:logs:delete', (_e, name) => {
+  const dir = path.join(gitea.getDataDir(), 'logs');
+  const safe = String(name || '').replace(/[\\/]+/g, '').replace(/^\.+/g, '');
+  if (!/^[A-Za-z0-9._ -]+\.log$/i.test(safe)) return { ok: false, error: '非法的日志文件名' };
+  const root = path.resolve(dir);
+  const target = path.resolve(dir, safe);
+  if (target !== root && !target.startsWith(root + path.sep)) return { ok: false, error: '非法的日志文件名' };
+  try { fs.unlinkSync(target); return { ok: true, name: safe }; }
+  catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('gitea:logs:openDir', async () => {
+  const dir = path.join(gitea.getDataDir(), 'logs');
+  try { fs.ensureDirSync(dir); } catch {}
+  await shell.openPath(dir);
+  return { ok: true, dir };
+});
 
 // Gitea 二进制安装
 ipcMain.handle('gitea:install:status',   () => giteaInstaller.getStatus());
@@ -584,10 +629,24 @@ safeHandle('app:openGitea', async () => {
   return { ok: true, url };
 });
 
+// 打开某个仓库的 Web 页（本机回环，不依赖局域网可达）
+safeHandle('app:openRepo', async (_e, fullName) => {
+  const repo = String(fullName || '').trim().replace(/^\/+/, '');
+  if (!/^[^/\s]+\/[^/\s]+$/.test(repo)) return { ok: false, error: '仓库全名应为 owner/repo' };
+  const url = `http://127.0.0.1:${store.get('giteaPort')}/${repo}`;
+  await shell.openExternal(url);
+  return { ok: true, url };
+});
+
 // ============== About 信息 ==============
 ipcMain.handle('app:about', () => {
   const path = require('path');
   const pkg = require('../package.json');
+  // 安装包形态：resources/ 里带了哪些运行时组件
+  const resDir = process.resourcesPath || path.join(__dirname, '..', '..', 'resources');
+  const hasGiteaBin = fs.existsSync(path.join(resDir, 'gitea.exe'));
+  const hasPgBin = fs.existsSync(path.join(resDir, 'pgsql', 'bin', 'postgres.exe'));
+  const variant = hasGiteaBin && hasPgBin ? 'full' : (hasGiteaBin ? 'gitea' : 'lite');
   return {
     name: 'WinGitServer',
     productName: 'WinGitServer',
@@ -604,7 +663,14 @@ ipcMain.handle('app:about', () => {
     nodeVersion: process.versions.node,
     platform: `${process.platform} ${process.arch}`,
     locale: app.getLocale(),
-    uptime: Math.floor(process.uptime())
+    uptime: Math.floor(process.uptime()),
+    // 组件 / 目录信息
+    giteaVersion: giteaInstaller.getInstalledVersion() || (hasGiteaBin ? giteaInstaller.DEFAULT_VERSION : null),
+    pgInstalled: hasPgBin || pgInstaller.isInstalled(),
+    variant,
+    dataDir: path.join(process.env.APPDATA || process.env.USERPROFILE || '', 'WinGitServer'),
+    backupDir: path.join(process.env.APPDATA || process.env.USERPROFILE || '', 'WinGitServer', 'backups'),
+    programDir: process.execPath ? path.dirname(process.execPath) : resDir
   };
 });
 

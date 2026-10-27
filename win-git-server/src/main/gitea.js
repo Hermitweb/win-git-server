@@ -101,7 +101,8 @@ SCHEDULE = @every 10m
 ENABLED = true
 
 [log]
-MODE = console
+; 写文件而不是只打 console：进程常驻后台，日志必须落盘才能随时查看
+MODE = file
 LEVEL = Info
 ROOT_PATH = ${path.join(dataDir, 'logs').replace(/\\/g, '/')}
 `;
@@ -116,8 +117,12 @@ ROOT_PATH = ${path.join(dataDir, 'logs').replace(/\\/g, '/')}
     for (const sec of parsed.__sections || []) {
       overrides[sec.name] = parsed[sec.name];
     }
-    const merged = giteaConfig.applyIni(existing, overrides);
-    fs.writeFileSync(iniPath, merged, 'utf8');
+    let merged = giteaConfig.applyIni(existing, overrides);
+    // 一次性迁移：老版本写的是 MODE = console（日志不落盘，界面没法管理），
+    // 改成 file；其余键一律不动
+    merged = merged.replace(/(\[log\]\s*\n(?:[^\n]+\n)*?)MODE\s*=\s*console\s*\n/m,
+      (m) => m.replace('MODE = console', 'MODE = file'));
+    fs.writeFileSync(iniPath, merged);
   }
   return iniPath;
 }
@@ -295,4 +300,67 @@ function clearLogs() {
   stderrBuf.length = 0;
 }
 
-module.exports = { start, stop, restart, isRunning, writeAppIni, getDataDir, getLogs, clearLogs, buildStartArgs, detectShell };
+/**
+ * Gitea 实际写盘的日志文件（[log] MODE=file 生成在 dataDir/logs/ 下）。
+ * 内存环形缓冲只留进程存活期的输出；历史/崩溃现场要看这些文件。
+ * 返回按修改时间倒序的列表：[{ name, path, size, mtime }]。
+ */
+function getLogFiles() {
+  const dir = path.join(getDataDir(), 'logs');
+  const out = [];
+  try {
+    for (const f of fs.readdirSync(dir)) {
+      if (!/\.log$/i.test(f)) continue;
+      const full = path.join(dir, f);
+      const st = fs.statSync(full);
+      out.push({ name: f, path: full, size: st.size, mtime: st.mtime });
+    }
+  } catch { /* 目录不存在 = 服务从未以 file 模式跑过 */ }
+  out.sort((a, b) => b.mtime - a.mtime);
+  return out;
+}
+
+/**
+ * 读某个日志文件的最后 N 行（只读尾端，避免把几百 MB 全塞进内存）。
+ * 文件名白名单校验：只允许 logs/ 目录下、纯 basename 的 .log 文件。
+ */
+function getFileLog(name, limit = 1000) {
+  const dir = path.join(getDataDir(), 'logs');
+  // 只接受合法 basename（不含分隔符/..），防路径穿越
+  const safe = String(name || '').replace(/[\\/]+/g, '').replace(/^\.+/g, '');
+  if (!/^[A-Za-z0-9._ -]+\.log$/i.test(safe)) {
+    return { ok: false, error: '非法的日志文件名' };
+  }
+  const root = path.resolve(dir);
+  const target = path.resolve(dir, safe);
+  if (target !== root && !target.startsWith(root + path.sep)) {
+    return { ok: false, error: '非法的日志文件名' };
+  }
+  if (!fs.existsSync(target)) return { ok: false, error: '日志文件不存在' };
+  const buf = fs.readFileSync(target);
+  const lines = buf.toString('utf8').split(/\r?\n/).filter(Boolean).slice(-limit);
+  return { ok: true, name: safe, lines };
+}
+
+/**
+ * 截断某个日志文件（保留最后 N 行，防止单个文件无限膨胀）。
+ * 文件名安全校验与 getFileLog 一致。
+ */
+function truncateFileLog(name, keepLines = 2000) {
+  const dir = path.join(getDataDir(), 'logs');
+  const safe = String(name || '').replace(/[\\/]+/g, '').replace(/^\.+/g, '');
+  if (!/^[A-Za-z0-9._ -]+\.log$/i.test(safe)) {
+    return { ok: false, error: '非法的日志文件名' };
+  }
+  const root = path.resolve(dir);
+  const target = path.resolve(dir, safe);
+  if (target !== root && !target.startsWith(root + path.sep)) {
+    return { ok: false, error: '非法的日志文件名' };
+  }
+  if (!fs.existsSync(target)) return { ok: false, error: '日志文件不存在' };
+  const lines = fs.readFileSync(target, 'utf8').split(/\r?\n/).filter(Boolean).slice(-keepLines);
+  fs.writeFileSync(target, lines.join('\n') + '\n', 'utf8');
+  return { ok: true, name: safe, kept: lines.length };
+}
+
+module.exports = { start, stop, restart, isRunning, writeAppIni, getDataDir, getLogs, clearLogs, getLogFiles, getFileLog, truncateFileLog, buildStartArgs, detectShell };

@@ -278,20 +278,35 @@ async function copyRepoClone(url) {
 
 // ============== 服务启停 ==============
 $('btnStart').onclick = safeCall(async () => {
-  $('btnStart').disabled = true;
-  $('btnStart').textContent = '启动中…';
+  const btn = $('btnStart');
+  btn.disabled = true;
+  btn.textContent = '启动中…';
   try {
     const r = await window.api.start();
     if (r.ok) {
       toast(r.firstTime ? '首启初始化完成，已拉起 Gitea' : 'Gitea 启动成功', true);
+      // 启动成功后所有依赖 Gitea 的展示数据全部刷新
+      refreshStatus();
       loadDashboard();
+      refreshLanCard();
+      loadBootstrapCard();
+    } else if (r.needInstall) {
+      // 缺 Gitea 二进制：直接把用户带到安装面板，而不是干一句报错
+      toast(r.error || '缺少 Gitea 二进制', false);
+      gotoPage('settings');
+      // 滚到 Gitea 安装卡
+      setTimeout(() => {
+        const el = $('giteaInstallCard');
+        if (el) el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      }, 200);
     } else {
       toast('启动失败：' + (r.error || '未知错误'), false);
+      refreshStatus();
     }
-    await refreshStatus();
+    refreshServiceStatus();
   } finally {
-    $('btnStart').disabled = false;
-    $('btnStart').textContent = '▶ 启动服务';
+    btn.disabled = false;
+    btn.textContent = '▶ 启动服务';
   }
 });
 
@@ -361,6 +376,21 @@ function fmtDate(d) {
 // ============== 仪表盘 ==============
 async function loadDashboard() {
   await Promise.all([loadDashboardStats(), loadRecentRepos()]);
+  refreshServiceStatus();
+}
+
+/** 「连接与克隆」卡里的服务状态行：Gitea / PG 各自就绪没 */
+async function refreshServiceStatus() {
+  const row = $('svcStatusRow');
+  if (!row) return;
+  const r = await window.api.serviceStatus();
+  if (!r?.ok) { row.innerHTML = ''; return; }
+  const gOk = !!r.gitea?.running;
+  const pOk = !!r.pg?.ok;
+  row.innerHTML =
+    `<span class="icon ${gOk ? 'i-check' : 'i-close'}"></span> Gitea：${gOk ? `运行中（端口 ${r.gitea.port}）` : '未运行'}` +
+    `　·　<span class="icon ${pOk ? 'i-check' : 'i-close'}"></span> PostgreSQL：${pOk ? '已连接' : '不可达'}`;
+  row.style.color = (gOk && pOk) ? 'var(--text-soft)' : 'var(--warning)';
 }
 
 /**
@@ -522,10 +552,61 @@ function renderRepoTable() {
       <td><code>${escapeHtml(x.clone_url)}</code></td>
       <td>${x.updated_at ? fmtDate(new Date(x.updated_at)) : '—'}</td>
       <td><div class="gh-actions">
+        <button class="btn btn-default btn-sm" title="在 Gitea Web 里打开" onclick="openRepoWeb('${ghEsc(x.full_name)}')"><span class="icon i-external"></span> 打开</button>
         <button class="btn btn-default btn-sm" onclick="copyRepoClone('${ghEsc(x.clone_url || '')}')"><span class="icon i-copy"></span> 复制</button>
+        <button class="btn btn-default btn-sm" onclick="editRepo('${ghEsc(x.full_name)}')">编辑</button>
         <button class="btn btn-danger btn-sm" onclick="delRepo('${ghEsc(x.full_name)}')">删除</button>
       </div></td>
     </tr>`).join('');
+}
+
+/** 在 Gitea Web 界面里打开仓库（经主进程 shell.openExternal，本机回环、不受 CSP 限制） */
+async function openRepoWeb(fullName) {
+  const r = await window.api.openRepo(fullName);
+  if (!r?.ok) toast('打开失败：' + (r?.error || ''), false);
+}
+
+// 仓库编辑
+let repoEditTarget = '';
+
+/** 打开编辑面板，预填当前值（全名 = owner/repo） */
+function editRepo(fullName) {
+  const x = repoCache.find(r => r.full_name === fullName) || {
+    full_name: fullName, description: '', private: true
+  };
+  repoEditTarget = fullName;
+  $('repoEditPanel').style.display = '';
+  $('repoEditTarget').textContent = fullName;
+  $('editRepoName').value = '';
+  $('editRepoName').placeholder = `当前：${fullName.split('/')[1]}（留空不改名）`;
+  $('editRepoDesc').value = x.description || '';
+  $('editRepoPrivate').checked = !!x.private;
+}
+
+function closeRepoEdit() {
+  $('repoEditPanel').style.display = 'none';
+  repoEditTarget = '';
+}
+
+/** 保存仓库修改：PUT 更新（改名 / 描述 / 可见性） */
+async function saveRepoEdit() {
+  if (!repoEditTarget) return;
+  const newName = $('editRepoName').value.trim();
+  const newDesc = $('editRepoDesc').value.trim();
+  const isPrivate = $('editRepoPrivate').checked;
+  const [owner, repo] = repoEditTarget.split('/');
+  const body = {};
+  if (newName) body.name = newName;
+  body.description = newDesc;
+  body.private = isPrivate;
+  const r = await window.api.call('PUT', `/api/v1/repos/${owner}/${repo}`, body);
+  if (r?.ok) {
+    toast('仓库已更新', true);
+    closeRepoEdit();
+    await loadRepos();
+  } else {
+    toast('保存失败：' + ((r && r.data && (r.data.message || r.data)) || (r && r.error) || ''), false);
+  }
 }
 
 async function createRepo() {
@@ -534,7 +615,9 @@ async function createRepo() {
   const r = await window.api.call('POST', '/api/v1/user/repos', {
     name,
     private: $('newRepoPrivate').checked,
-    description: $('newRepoDesc').value.trim()
+    description: $('newRepoDesc').value.trim(),
+    auto_init: $('newRepoInit').checked,
+    default_branch: 'main'
   });
   if (r.ok) {
     toast('仓库已创建', true);
@@ -548,7 +631,8 @@ async function createRepo() {
 
 async function delRepo(full) {
   if (!confirm(`确认删除仓库 ${full}？\n\n仓库内的代码、Issue、PR 将一并永久删除，此操作不可恢复！`)) return;
-  const r = await window.api.call('DELETE', `/api/v1/repos/${full}`);
+  const body = { remove_mirror: true, auto_mirror: false };
+  const r = await window.api.call('DELETE', `/api/v1/repos/${full}`, body);
   if (r.ok) { toast('已删除', true); await loadRepos(); }
   else toast('删除失败：' + ((r.data && r.data.message) || r.error || ''), false);
 }
@@ -649,16 +733,33 @@ function renderGhAccount(user, unverified) {
 }
 
 async function ghLogin() {
+  const btns = [...document.querySelectorAll('#ghLoggedOut .btn')];
   const token = $('ghToken').value.trim();
-  if (!token) return toast('请先粘贴 Token', false);
-  toast('正在验证 Token…');
-  const r = await window.api.githubLogin(token);
+  if (!token) {
+    toast('请先粘贴 Token', false);
+    $('ghToken').focus();
+    return;
+  }
+  // 验证中：按钮进加载态，避免"点了没反应"的观感
+  btns.forEach(b => { b.disabled = true; });
+  const primary = btns[0];
+  if (primary) primary.textContent = '验证中…';
+  toast('正在验证 Token（首次约 1-5 秒）…');
+  let r;
+  try {
+    r = await window.api.githubLogin(token);
+  } catch (e) {
+    r = { ok: false, error: e.message || String(e) };
+  }
+  btns.forEach(b => { b.disabled = false; });
+  if (primary) primary.textContent = '登录';
   if (r.ok) {
     $('ghToken').value = '';
     toast(`已登录 GitHub：@${r.user.login}`, true);
     await loadGithub();
   } else {
-    toast('登录失败：' + r.error, false);
+    // 没登录成功就留在输入框里，方便直接改
+    toast('登录失败：' + (r.error || '未知错误'), false);
   }
 }
 
@@ -940,7 +1041,7 @@ async function runNow() {
 }
 
 // ============== 日志 ==============
-async function loadLogs() { await refreshLogs(); }
+async function loadLogs() { await refreshLogs(); await loadLogFiles(); }
 async function refreshLogs() {
   const r = await window.api.getLogs();
   if (!r) return;
@@ -978,6 +1079,81 @@ async function clearLogs() {
   const r = await window.api.clearLogs();
   if (r?.ok) { toast('已清空', true); await refreshLogs(); }
   else toast('清空失败', false);
+}
+
+// ============== 日志文件管理（落盘） ==============
+let logFilesCache = [];
+
+/** 列出 logs/ 目录下的 Gitea 日志文件 */
+async function loadLogFiles() {
+  const tbody = $('logFileTable');
+  if (!tbody) return;
+  const r = await window.api.getLogFiles();
+  logFilesCache = (r?.files || []);
+  // 日志目录路径展示
+  const dirEl = $('logDirPath');
+  if (dirEl && r?.files?.length) {
+    const p = String(r.files[0].path || '');
+    const idx = p.lastIndexOf(/[\\/]/);
+    if (idx > 0) dirEl.textContent = p.slice(0, idx + 1);
+  }
+  if (!logFilesCache.length) {
+    tbody.innerHTML = '<tr><td colspan="4" class="empty">还没有日志文件 —— Gitea 以 file 模式启动服务后即会生成（重启一次服务生效）</td></tr>';
+    return;
+  }
+  tbody.innerHTML = logFilesCache.map(f => `
+    <tr>
+      <td><strong>${ghEsc(f.name)}</strong></td>
+      <td>${fmtSize(f.size)}</td>
+      <td>${fmtDateTime(f.mtime)}</td>
+      <td><div class="gh-actions">
+        <button class="btn btn-default btn-sm" onclick="viewLogFile('${ghEsc(f.name)}')">查看</button>
+        <button class="btn btn-default btn-sm" onclick="truncateLogFile('${ghEsc(f.name)}')" title="只保留最近 2000 行">截断</button>
+        <button class="btn btn-danger btn-sm" onclick="deleteLogFile('${ghEsc(f.name)}')">删除</button>
+      </div></td>
+    </tr>`).join('');
+}
+
+/** 查看某日志文件最后 1000 行 */
+async function viewLogFile(name) {
+  const r = await window.api.readLogTail(name);
+  const view = $('logFileView');
+  const label = $('logFileViewLabel');
+  if (!r?.ok) { toast('读取失败：' + (r?.error || ''), false); return; }
+  view.style.display = '';
+  label.style.display = '';
+  view.innerHTML = (r.lines.length
+    ? r.lines.map(l => escapeHtml(l) + '\n').join('')
+    : '（空文件）');
+  label.textContent = `${name} · 最后 ${r.lines.length} 行`;
+  view.scrollTop = view.scrollHeight;
+}
+
+async function truncateLogFile(name) {
+  if (!confirm(`截断 ${name}？\n\n只保留最近 2000 行，其余历史内容将丢失。`)) return;
+  const r = await window.api.truncateFileLog(name);
+  if (r?.ok) { toast(`${name} 已截断（保留 ${r.kept} 行）`, true); await loadLogFiles(); }
+  else toast('截断失败：' + (r?.error || ''), false);
+}
+
+async function deleteLogFile(name) {
+  if (!confirm(`确认删除日志文件 ${name}？`)) return;
+  const r = await window.api.deleteLogFile(name);
+  if (r?.ok) { toast(`已删除 ${name}`, true); await loadLogFiles(); }
+  else toast('删除失败：' + (r?.error || ''), false);
+}
+
+async function openLogDir() {
+  const r = await window.api.openLogDir();
+  if (r && !r.ok) toast('打开失败：' + r.error, false);
+}
+
+/** 年月日 时分（紧凑） */
+function fmtDateTime(mtime) {
+  const d = new Date(mtime);
+  if (isNaN(d)) return '—';
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
 // ============== Gitea 二进制安装 ==============
@@ -1260,8 +1436,21 @@ async function loadAbout() {
   if (!a) return;
   $('aboutName').textContent = a.name;
   $('aboutVersion').textContent = a.version;
+  $('aboutVariant').textContent = {
+    full: '完整版（内置 Gitea + PG）',
+    gitea: 'Gitea 版（PG 运行时下载）',
+    lite: 'Lite 版（组件运行时下载）'
+  }[a.variant] || String(a.variant || '-');
   $('aboutDescription').textContent = a.description;
   $('aboutLicense').textContent = a.license;
+  const comps = [];
+  if (a.giteaVersion) comps.push(`Gitea ${a.giteaVersion}`);
+  if (a.pgInstalled) comps.push('PostgreSQL 便携版');
+  else comps.push('PostgreSQL 未内置');
+  $('aboutComponents').textContent = comps.join(' · ');
+  $('aboutDataDir').textContent = a.dataDir || '-';
+  $('aboutBackupDir').textContent = a.backupDir || '-';
+  $('aboutProgramDir').textContent = a.programDir || '-';
   $('aboutRepo').innerHTML = `<a href="${a.repository}" target="_blank">${a.repository}</a>`;
   $('aboutReleases').innerHTML = `<a href="${a.releases}" target="_blank">查看 Release 历史</a>`;
   $('aboutDocs').innerHTML = `<a href="${a.docs}" target="_blank">在线文档</a>`;

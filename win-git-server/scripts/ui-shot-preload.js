@@ -13,7 +13,24 @@ const api = {
   start: async () => ({ ok: true, port: 3000 }),
   stop: async () => ({ ok: true }),
   status: async () => ({ running: true }),
+  serviceStatus: async () => ({ ok: true, gitea: { running: true, port: 3000 }, pg: { ok: true, msg: '已连接 127.0.0.1:5432' } }),
   getLogs: async () => ({ ok: true, stdout: [], stderr: [] }),
+  clearLogs: async () => ({ ok: true }),
+  getLogFiles: async () => ({
+    ok: true,
+    files: [
+      { name: 'gitea.log', path: 'C:\\Users\\Admin\\AppData\\Roaming\\WinGitServer\\logs\\gitea.log', size: 524288, mtime: new Date().getTime() / 1000 },
+      { name: 'gitea.log.2026-10-26', path: 'C:\\Users\\Admin\\AppData\\Roaming\\WinGitServer\\logs\\gitea.log.2026-10-26', size: 209715, mtime: new Date(Date.now() - 86400000).getTime() / 1000 }
+    ]
+  }),
+  readLogTail: async (name) => ({ ok: true, name, lines: [
+    `[INFO] Server started on http://127.0.0.1:3000/`,
+    `[INFO] Git version [2.45.0]`,
+    `[INFO] API token generated for gitadmin`
+  ] }),
+  truncateFileLog: async () => ({ ok: true, kept: 2000 }),
+  deleteLogFile: async () => ({ ok: true }),
+  openLogDir: async () => ({ ok: true }),
   clearLogs: async () => ({ ok: true }),
 
   // ===== 首次运行引导 =====
@@ -73,7 +90,12 @@ const api = {
   about: async () => ({
     ok: true, name: 'WinGitServer', version: '1.2.5', license: 'MIT',
     electronVersion: '30.0.0', chromeVersion: '124', nodeVersion: '20.11',
-    platform: 'win32 x64', locale: 'zh-CN', uptime: 3600
+    platform: 'win32 x64', locale: 'zh-CN', uptime: 3600,
+    description: 'Windows 原生图形化代码仓库（Gitea + PG + NAS + GitHub 镜像 + 内置 MCP）',
+    giteaVersion: '1.22.0', pgInstalled: true, variant: 'full',
+    dataDir: 'C:\\Users\\Admin\\AppData\\Roaming\\WinGitServer',
+    backupDir: 'C:\\Users\\Admin\\AppData\\Roaming\\WinGitServer\\backups',
+    programDir: 'C:\\Program Files\\WinGitServer'
   }),
 
   // ===== 窗口 / 主题 =====
@@ -196,6 +218,7 @@ const api = {
   ensureFirewall: async () => ({ ok: true }),
   removeFirewall: async () => ({ ok: true }),
   openGitea: async () => ({ ok: true }),
+  openRepo: async (fullName) => ({ ok: true, url: `http://127.0.0.1:3000/${fullName}` }),
 
   // ===== 初始化 =====
   init: async () => ({ ok: true }),

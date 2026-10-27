@@ -23,8 +23,15 @@ const api = {
   start:    () => invoke('gitea:start'),
   stop:     () => invoke('gitea:stop'),
   status:   () => invoke('gitea:status'),
+  serviceStatus: () => invoke('service:status'),
   getLogs:  () => invoke('gitea:logs'),
   clearLogs:() => invoke('gitea:logs:clear'),
+  // Gitea 落盘日志（logs/ 目录）
+  getLogFiles:  () => invoke('gitea:logs:files'),
+  readLogTail:  (name) => invoke('gitea:logs:read', name),
+  truncateFileLog: (name) => invoke('gitea:logs:truncate', name),
+  deleteLogFile:   (name) => invoke('gitea:logs:delete', name),
+  openLogDir:      () => invoke('gitea:logs:openDir'),
 
   // ===== 首次运行引导（开箱即用） =====
   bootstrapCredentials: () => invoke('bootstrap:credentials'),
@@ -41,6 +48,7 @@ const api = {
   ensureFirewall: () => invoke('firewall:ensure'),
   removeFirewall: () => invoke('firewall:remove'),
   openGitea:      () => invoke('app:openGitea'),
+  openRepo:      (fullName) => invoke('app:openRepo', fullName),
 
   // ===== 主进程提示 =====
   onToast: (cb) => {

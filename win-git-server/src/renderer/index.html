@@ -116,6 +116,7 @@
           </div>
         </div>
         <div id="lanFwRow" class="conn-fw"></div>
+        <div id="svcStatusRow" style="font-size:12px;color:var(--text-soft);margin-bottom:10px;line-height:1.8"></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button class="btn btn-primary" onclick="openGitea()"><span class="icon i-external"></span> 打开 Gitea</button>
           <button class="btn btn-default btn-sm" id="btnFixFirewall" onclick="fixFirewall()"><span class="icon i-shield"></span> 放行防火墙端口</button>
@@ -144,6 +145,7 @@
         <div class="form-row"><label>描述（可选）</label><input id="newRepoDesc" placeholder="一句话说明这个仓库的用途" /></div>
         <div class="gh-checks">
           <label><input type="checkbox" id="newRepoPrivate" checked /> 私有仓库（只有授权用户可见）</label>
+          <label><input type="checkbox" id="newRepoInit" /> 初始化 README</label>
         </div>
         <button class="btn btn-primary" onclick="createRepo()">创建</button>
       </div>
@@ -154,6 +156,20 @@
         </div>
         <table><thead><tr><th>名称</th><th>可见性</th><th>克隆地址</th><th>最近更新</th><th>操作</th></tr></thead>
           <tbody id="repoTable"><tr><td colspan="5" class="empty">加载中...</td></tr></tbody></table>
+
+        <!-- 编辑仓库（改名 / 描述 / 可见性） -->
+        <div id="repoEditPanel" style="display:none;margin-top:14px;border:1px solid var(--border);border-radius:8px;padding:14px">
+          <div class="gh-hint" style="margin:0 0 10px">正在编辑 <b id="repoEditTarget">-</b>（保存后立即生效，克隆地址中的仓库名会跟着变）</div>
+          <div class="form-row"><label>新仓库名</label><input id="editRepoName" placeholder="留空 = 不改名" /></div>
+          <div class="form-row"><label>描述</label><input id="editRepoDesc" placeholder="留空 = 不变" /></div>
+          <div class="gh-checks">
+            <label><input type="checkbox" id="editRepoPrivate" /> 私有（取消勾选 = 公开）</label>
+          </div>
+          <div style="display:flex;gap:8px">
+            <button class="btn btn-primary btn-sm" onclick="saveRepoEdit()">保存修改</button>
+            <button class="btn btn-default btn-sm" onclick="closeRepoEdit()">取消</button>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -382,7 +398,7 @@
     <!-- 日志 -->
     <div class="page" id="page-logs">
       <div class="card">
-        <h2><span class="icon i-logs"></span> Gitea 进程日志 <span class="hint">（最近 2000 行，自动刷新）</span></h2>
+        <h2><span class="icon i-logs"></span> 运行日志（进程实时输出） <span class="hint">（最近 2000 行，自动刷新）</span></h2>
         <div style="display:flex;gap:8px;margin-bottom:12px">
           <button class="btn btn-default btn-sm" onclick="refreshLogs()"><span class="icon i-restart"></span> 刷新</button>
           <button class="btn btn-default btn-sm" onclick="autoRefreshToggle()"><span id="autoRefreshLabel">开启自动刷新</span></button>
@@ -393,6 +409,21 @@
           <span>stderr: <b id="logStderrCount">-</b> 行</span>
         </div>
         <div class="log-view" id="logView"></div>
+      </div>
+
+      <div class="card" style="margin-top:14px">
+        <h2><span class="icon i-storage"></span> 日志文件（落盘，可管理） <span class="hint">
+          <button class="btn btn-ghost btn-sm" onclick="loadLogFiles()"><span class="icon i-restart"></span> 刷新</button>
+          <button class="btn btn-ghost btn-sm" onclick="openLogDir()" title="在资源管理器中打开日志目录"><span class="icon i-external"></span> 打开目录</button>
+        </span></h2>
+        <p class="gh-hint" style="margin:0 0 12px">Gitea 的运行日志写在 <code id="logDirPath">AppData/WinGitServer/logs/</code>。
+        这里可以查看、截断（只留最近内容）或删除历史日志，防止单个文件无限膨胀。</p>
+        <table>
+          <thead><tr><th>文件</th><th>大小</th><th>最后更新</th><th>操作</th></tr></thead>
+          <tbody id="logFileTable"><tr><td colspan="4" class="empty">加载中...</td></tr></tbody>
+        </table>
+        <div id="logFileView" class="log-view" style="display:none;margin-top:12px;max-height:320px"></div>
+        <div id="logFileViewLabel" style="display:none;font-size:12px;color:var(--text-soft);margin-top:6px"></div>
       </div>
     </div>
 
@@ -528,9 +559,13 @@
         <h2><span class="icon i-shield"></span> 关于应用</h2>
         <table style="font-size:12px">
           <tbody>
-            <tr><td style="color:var(--text-soft);width:140px">名称</td><td><b id="aboutName">-</b> <span class="pill ok" id="aboutVersion">-</span></td></tr>
+            <tr><td style="color:var(--text-soft);width:140px">名称</td><td><b id="aboutName">-</b> <span class="pill ok" id="aboutVersion">-</span> <span class="pill" id="aboutVariant">-</span></td></tr>
             <tr><td style="color:var(--text-soft)">说明</td><td id="aboutDescription" style="color:var(--text-soft)">-</td></tr>
             <tr><td style="color:var(--text-soft)">协议</td><td id="aboutLicense">-</td></tr>
+            <tr><td style="color:var(--text-soft)">内置组件</td><td id="aboutComponents">-</td></tr>
+            <tr><td style="color:var(--text-soft)">数据目录</td><td><code id="aboutDataDir">-</code></td></tr>
+            <tr><td style="color:var(--text-soft)">备份目录</td><td><code id="aboutBackupDir">-</code></td></tr>
+            <tr><td style="color:var(--text-soft)">程序目录</td><td><code id="aboutProgramDir">-</code></td></tr>
             <tr><td style="color:var(--text-soft)">仓库</td><td id="aboutRepo">-</td></tr>
             <tr><td style="color:var(--text-soft)">Release</td><td id="aboutReleases">-</td></tr>
             <tr><td style="color:var(--text-soft)">文档</td><td id="aboutDocs">-</td></tr>
