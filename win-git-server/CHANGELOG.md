@@ -6,6 +6,31 @@ All notable changes to WinGitServer are documented here. Format follows
 
 ## [Unreleased]
 
+## [1.2.5] - 2026-10-27
+
+这一版做两件事：**把「开箱即用」做真**——首启链路 6 个真 bug 全部修掉并用实机端到端验证；
+**界面全面翻新**——GitHub 账号化仓库管理、仪表盘重做、全部板块细节打磨。
+
+### Added —— GitHub 账号登录 + 仓库管理
+
+「GitHub 镜像」页从两个裸表单重做为完整的账号化仓库管理：
+
+- **PAT 登录**：粘贴 Personal Access Token 即登录（免注册 OAuth App），
+  显示头像 / 账号 / 权限 scope；Token 走 `secret-store` 加密存盘（`WINGIT_ENCRYPT=1`），
+  永不进渲染层。提供预选 `repo` + `delete_repo` 权限的 Token 生成直连。
+- **仓库管理**：列出账号可见仓库（按最近推送排序、分页、按名筛选），
+  支持新建（私有/公开/描述/初始化 README）、删除（双重确认 + 权限缺失提示）、浏览器打开。
+- **一键镜像**：
+  - 「拉取」→ 内网：migrate 自动带 `auth_token`，**私有仓库也能备份**；
+  - 「推送」→ GitHub：GitHub 目标不存在自动创建 → 内网自动建同名私有仓库 →
+    挂 `push_mirrors`（`sync_on_commit`），提交后自动同步。
+- **手动镜像升级**：目标是 github.com 且已登录时自动嵌凭据；
+  推送镜像从错误的 `/mirrors` 端点修正为 Gitea 1.22 的 `/push_mirrors`。
+- 网络错误 / 401 过期 / 权限不足 / 速率超限全部归一化为中文提示；
+  断网时不清登录态（回退缓存账号 + 「未验证」标记）。
+- 新增 `i-github` 图标、`tests/github.test.js`（19 项，假 fetch 离线跑）、
+  实机走查截图 `docs/ui-audit/github-{dark,light}.png`。
+
 ### Changed —— 系统设置板块优化
 
 - **修复言行不一**：「保存并重启服务」此前只保存不重启（还要用户自己再点）；
@@ -36,32 +61,6 @@ All notable changes to WinGitServer are documented here. Format follows
 - **指标卡换血**：仓库总数 / 用户数 / 最近推送（仓库 · 日期，悬停看完整信息）/ 最近备份
   （状态 + 计划周期，失败标红）替换了没信息量的「HTTP 端口 / 存储路径」。
 - 启动服务、首启初始化完成、回到仪表盘时自动刷新数据；服务未启动时安静占位不报错刷屏。
-
-### Added —— GitHub 账号登录 + 仓库管理
-
-「GitHub 镜像」页从两个裸表单重做为完整的账号化仓库管理：
-
-- **PAT 登录**：粘贴 Personal Access Token 即登录（免注册 OAuth App），
-  显示头像 / 账号 / 权限 scope；Token 走 `secret-store` 加密存盘（`WINGIT_ENCRYPT=1`），
-  永不进渲染层。提供预选 `repo` + `delete_repo` 权限的 Token 生成直连。
-- **仓库管理**：列出账号可见仓库（按最近推送排序、分页、按名筛选），
-  支持新建（私有/公开/描述/初始化 README）、删除（双重确认 + 权限缺失提示）、浏览器打开。
-- **一键镜像**：
-  - 「拉取」→ 内网：migrate 自动带 `auth_token`，**私有仓库也能备份**；
-  - 「推送」→ GitHub：GitHub 目标不存在自动创建 → 内网自动建同名私有仓库 →
-    挂 `push_mirrors`（`sync_on_commit`），提交后自动同步。
-- **手动镜像升级**：目标是 github.com 且已登录时自动嵌凭据；
-  推送镜像从错误的 `/mirrors` 端点修正为 Gitea 1.22 的 `/push_mirrors`。
-- 网络错误 / 401 过期 / 权限不足 / 速率超限全部归一化为中文提示；
-  断网时不清登录态（回退缓存账号 + 「未验证」标记）。
-- 新增 `i-github` 图标、`tests/github.test.js`（19 项，假 fetch 离线跑）、
-  实机走查截图 `docs/ui-audit/github-{dark,light}.png`。
-
-## [1.2.5] - 2026-10-24
-
-这一版的主题是**真·一键开箱即用**。上一版虽然叫「开箱即用」，
-但实机验证发现：装完之后 Gitea 根本起不来、起来也是坏的。
-本版把整条首启链路修通，并用实机脚本端到端验证过。
 
 ### Fixed —— 6 个让首启彻底走不通的真 bug
 
