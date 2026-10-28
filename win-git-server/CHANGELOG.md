@@ -19,6 +19,14 @@ All notable changes to WinGitServer are documented here. Format follows
 - **CI 迁回仓库根** —— workflow 原先放在 `win-git-server/.github/workflows/`，
   GitHub 只识别仓库根的 `.github/workflows/`，导致 CI 从未实际运行；
   迁移后所有步骤加 `working-directory`，npm 缓存指向子目录的 lock 文件。
+  首跑暴露出三个环境差异，已修复并跑绿：
+  1. `package-lock.json` 此前被内层 `.gitignore` 忽略（实际已入库但状态不一致），
+     现从忽略列表移除，CI 缓存才能命中；
+  2. 单测步骤不走 `npm test`（`tests/*.test.js` 通配在 Windows runner 的
+     cmd/PowerShell 下不展开，Node 报 "Could not find"），改由 PowerShell
+     `Get-ChildItem -Recurse` 列文件显式传参；本地开发 `npm test` 不受影响；
+  3. 测试前先 `npm run icons` —— `build/icon.ico` / `resources/icon.png` 是
+     本地生成物不入 git，而审计测试会检查它们齐全。
 - **仓库整理** —— 根目录《设计风格规范》《项目说明》两份文档归档进 `docs/`；
   移除未使用的 `node-cron` 依赖（scheduler 已自带轻量 cron 解析）。
 - **渲染端去重** —— `ghEsc` 与 `escapeHtml` 完全重复，合并为一个实现
