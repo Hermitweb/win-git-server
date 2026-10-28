@@ -45,10 +45,11 @@ jobs:
           }
 
       # === 单测 ===
-      # 用 Git Bash 跑：npm test 里的 tests/*.test.js 是 shell 通配，
-      # PowerShell/cmd 不会展开，必须用支持 glob 的 shell（runner 自带 git-bash）
+      # 用 cmd /c 跑：git-bash 的 npm 是 sh 包装器，会把 * 展开成带双引号的字面量
+      # （Windows 下 node --test 报 "Could not find"）；cmd 原样透传给 npm，
+      # npm 再转给 cmd /c 展开，本地验证过等价 301/301
       - name: Run unit tests
-        shell: 'bash - {0}'
+        shell: 'cmd /c {0}'
         run: npm test
 
       # === 编译两个 MCP Server ===
