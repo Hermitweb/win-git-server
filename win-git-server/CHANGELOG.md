@@ -76,6 +76,18 @@ All notable changes to WinGitServer are documented here. Format follows
 - **空列表原因化** —— Issue / PR / 镜像同步页空表不再一律显示
   「没有符合条件的…」，按实际情况区分：Gitea 服务未启动 / 还没有仓库
   （先去「仓库管理」新建）/ Gitea 低于 1.23 已按仓库聚合查询后确实为空。
+- **修复「切页后内容区一片黑」的真凶：CSS 动画在遮挡窗口被冻结**
+  （第三批反馈，搭建真 main + 真 preload + CDP 的复现环境后抓到）——
+  `.page.active` 带入场动画 `fadeIn 0.2s`，而 Chromium 对「被判定为
+  遮挡 / 后台」的窗口会**暂停 CSS 动画时钟**：托盘 hide→show、远程
+  桌面、被其它窗口覆盖都可能触发。动画停在第一帧 `opacity:0` →
+  页面已激活、DOM 与数据都正常（innerText 有内容、渲染端零报错），
+  **视觉上却是纯黑**；先切过的页动画已完成所以「有内容」，之后再切的
+  页全部黑 —— 完全吻合「只有仪表盘 / 仓库管理 / 用户管理有内容」的
+  现象。修复：去掉 `.page.active` 与 `.toast` 的入场/退场动画
+  （页面切换瞬时显示；toast 消失本就有 JS 3 秒兜底），并在 CSS 里
+  注释禁止加回；新增审计测试拦截。复现环境验证：修复前冻结页
+  computed `opacity: 0`，修复后 9 个受影响页全部 `opacity: 1`。
 
 ### Added —— 仓库 / 协作能力第二批（1.2.6 追加）
 

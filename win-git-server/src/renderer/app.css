@@ -377,9 +377,12 @@ code, .mono {
 }
 
 /* ============ 页面切换 ============ */
+/* 注意：不要给 .page.active / .toast 加 CSS animation。
+   Chromium 对「被判定为遮挡/后台」的窗口会暂停动画时钟（托盘 hide→show、远程桌面、
+   被其它窗口覆盖都可能触发），fadeIn/slideIn 冻结在第一帧 opacity:0 →
+   页面切换后内容区永久全黑、toast 永远不可见。实机复现过，勿加回。 */
 .page { display: none; }
-.page.active { display: block; animation: fadeIn 0.2s; }
-@keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.page.active { display: block; }
 
 /* ============ 提示 ============ */
 .empty { text-align: center; padding: 40px; color: var(--text-mute); }
@@ -391,7 +394,7 @@ code, .mono {
   padding: 10px 16px; border-radius: 8px;
   color: white; font-size: 13px;
   box-shadow: var(--shadow);
-  animation: slideIn 0.2s, fadeOut 0.3s 2.7s forwards;
+  /* 入场/退场动画同 .page.active 注释：遮挡窗口下冻结 → 提示不可见；消失由 JS setTimeout 兜底 */
   display: flex; align-items: center; gap: 8px;
 }
 .toast.ok { background: var(--success-solid); color: var(--toast-ink); }
@@ -400,8 +403,6 @@ code, .mono {
 .toast .close { cursor: pointer; opacity: 0.7; padding: 0 4px; }
 .toast .close:hover { opacity: 1; }
 .toast .icon { width: 14px; height: 14px; }
-@keyframes slideIn { from { transform: translateX(100%); opacity: 0; } to { transform: none; opacity: 1; } }
-@keyframes fadeOut { to { opacity: 0; transform: translateX(50px); } }
 
 /* ============ 进度条 / 状态条 ============ */
 .progress {

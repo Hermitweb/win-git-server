@@ -595,3 +595,15 @@ test('AUDIT: 渲染端错误持久化链路齐全（main 落盘 + preload 桥 + 
   assert.ok(/function\s+persistRendererError/.test(renderer), 'renderer 缺 persistRendererError');
   assert.ok(index.includes('id="rendererErrView"'), '日志页缺渲染端错误卡片');
 });
+
+test('AUDIT: .page.active 与 .toast 禁用 CSS animation（遮挡窗口动画冻结 → opacity:0 永久黑屏）', () => {
+  const css = fs.readFileSync(path.join(RENDERER_DIR, 'app.css'), 'utf8');
+  const pageRule = css.match(/\.page\.active\s*\{[^}]*\}/);
+  assert.ok(pageRule, 'app.css 缺 .page.active 规则');
+  assert.ok(!/animation/.test(pageRule[0]),
+    '.page.active 带 animation —— Chromium 暂停遮挡窗口的动画时钟后 fadeIn 冻结在 opacity:0，页面永久全黑（实机复现过）');
+  const toastRule = css.match(/\.toast\s*\{[^}]*\}/);
+  assert.ok(toastRule, 'app.css 缺 .toast 规则');
+  assert.ok(!/animation/.test(toastRule[0]),
+    '.toast 带 animation —— 遮挡窗口下冻结在 slideIn 第一帧，提示永远不可见');
+});
