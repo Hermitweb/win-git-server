@@ -3,7 +3,10 @@ node_modules/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
-# package-lock.json 保持入库（CI 缓存与可复现安装依赖它，不再忽略）
+# 根 package-lock.json 保持入库（CI 缓存与可复现安装依赖它）；
+# 两个 MCP 子项目安装时各自生成 lock，仍忽略（构建前 npm install 会重新生成）
+mcp-server/package-lock.json
+toolbox-mcp/package-lock.json
 
 # Build outputs
 dist/
