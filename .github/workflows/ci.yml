@@ -45,12 +45,14 @@ jobs:
           }
 
       # === 单测 ===
-      # 用 cmd /c 跑：git-bash 的 npm 是 sh 包装器，会把 * 展开成带双引号的字面量
-      # （Windows 下 node --test 报 "Could not find"）；cmd 原样透传给 npm，
-      # npm 再转给 cmd /c 展开，本地验证过等价 301/301
+      # 不用 npm test：其中的 tests/*.test.js 是 shell 通配，cmd / PowerShell /
+      # git-bash-npm 都不展开（Node 收到字面量报 "Could not find"）。
+      # 这里由 PowerShell 自己递归列出文件再传参，跨 shell 可靠。
       - name: Run unit tests
-        shell: 'cmd /c {0}'
-        run: npm test
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem -Path tests -Recurse -Filter *.test.js | ForEach-Object { $_.FullName }
+          node --test --test-concurrency=1 $files scripts/audit.js scripts/audit-undef.js
 
       # === 编译两个 MCP Server ===
       - name: Build gitea-mcp
