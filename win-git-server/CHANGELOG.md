@@ -4,7 +4,7 @@ All notable changes to WinGitServer are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.2.6] - 2026-10-28
 
 ### Fixed / Changed —— 工程化整合 + 细节打磨
 
@@ -99,8 +99,6 @@ AI 页从「三个按钮 + 一段说明」扩展成可核查、可自测的接�
 - **一键打开目录**：在资源管理器中定位仓库根目录。
 - 保存路径后自动同步重启 Gitea（而非只是「重启才生效」的哑提示）。
 - 新增 `storage-info.js` 模块（路径体检 / 目录占用 / 磁盘容量）+ 3 个 IPC。
-
-## [1.2.6] - 2026-10-27
 
 ### Changed —— 三个体验问题 + 日志可管理 + 仓库管理扩展
 
