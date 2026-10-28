@@ -22,27 +22,25 @@ function detect() {
   const build = parts[2] || 0;
   const revision = parts[3] || 0;
 
-  // 探测 Server vs Client：通过 wmic（兼容到 Win11 / Server 2025）
-  let isServer = false;
+  // 探测 Server vs Client / Server Core：优先注册表 InstallationType
+  // （所有受支持版本都有；wmic 在 Win11 24H2+ 已移除，只作回退）
+  const QUIET = { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] };
+  let installationType = '';
   try {
-    const out = execSync('wmic os get Caption /value', { encoding: 'utf8', timeout: 3000 });
-    isServer = /Microsoft Windows Server/i.test(out);
-  } catch (e) {
-    // wmic 在新版 Windows 已移除，回退到注册表或环境
+    installationType = execSync(
+      'reg query "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion" /v InstallationType',
+      QUIET
+    );
+  } catch (e) { /* 注册表不可读时走下面的回退 */ }
+  if (!installationType) {
     try {
-      const instId = execSync('reg query "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion" /v InstallationType', { encoding: 'utf8', timeout: 3000 });
-      isServer = /Server/i.test(instId);
-    } catch (e2) {
-      isServer = /Server/i.test(os.version());
+      installationType = execSync('wmic os get Caption /value', QUIET);
+    } catch (e) {
+      installationType = os.version() || '';
     }
   }
-
-  // 探测 Server Core / 桌面环境
-  let isServerCore = false;
-  try {
-    const inst = execSync('reg query "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion" /v InstallationType', { encoding: 'utf8', timeout: 3000 });
-    isServerCore = /Server Core/i.test(inst) || /Nano Server/i.test(inst);
-  } catch (e) { /* 忽略 */ }
+  const isServer = /Server/i.test(installationType);
+  const isServerCore = /Server Core|Nano Server/i.test(installationType);
 
   // 是否在 GUI 会话中
   let isGuiSession = !!process.env.SESSIONNAME && /Console|RDP/i.test(process.env.SESSIONNAME);

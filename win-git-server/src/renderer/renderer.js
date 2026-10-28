@@ -40,14 +40,18 @@ function toast(msg, ok = true) {
 }
 
 function escapeHtml(s) {
-  return s.replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+  return String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
 }
+// GitHub 区沿用同一转义实现（别名保留旧调用点；放顶部避免 const 不提升）
+const ghEsc = escapeHtml;
 
 function fmtSize(bytes) {
   if (!bytes) return '0 B';
   if (bytes < 1024) return bytes + ' B';
   if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
-  return (bytes / 1024 / 1024).toFixed(2) + ' MB';
+  if (bytes < 1073741824) return (bytes / 1024 / 1024).toFixed(2) + ' MB';
+  if (bytes < 1099511627776) return (bytes / 1073741824).toFixed(2) + ' GB';
+  return (bytes / 1099511627776).toFixed(2) + ' TB';
 }
 
 // ============== 主题 ==============
@@ -511,22 +515,12 @@ async function copyText(elId) {
   const el = $(elId);
   const text = el ? el.textContent.trim() : '';
   if (!text || text === '-') return toast('地址还没就绪，请先启动服务', false);
-  try {
-    await navigator.clipboard.writeText(text);
-    toast('已复制：' + text, true);
-  } catch {
-    toast('复制失败，请手动选中', false);
-  }
+  return copyTextStr(text, '已复制：' + text);
 }
 
 /** 复制仓库克隆地址（仪表盘最近仓库用） */
 async function copyRepoClone(url) {
-  try {
-    await navigator.clipboard.writeText(url);
-    toast('克隆地址已复制：' + url, true);
-  } catch {
-    toast('复制失败，请手动选中', false);
-  }
+  return copyTextStr(url, '克隆地址已复制：' + url);
 }
 
 /**
@@ -1181,20 +1175,29 @@ async function saveRepoEdit() {
 async function createRepo() {
   const name = $('newRepoName').value.trim();
   if (!name) return toast('请输入仓库名', false);
-  const r = await window.api.call('POST', '/api/v1/user/repos', {
-    name,
-    private: $('newRepoPrivate').checked,
-    description: $('newRepoDesc').value.trim(),
-    auto_init: $('newRepoInit').checked,
-    default_branch: 'main'
-  });
-  if (r.ok) {
-    toast('仓库已创建', true);
-    $('newRepoName').value = '';
-    $('newRepoDesc').value = '';
-    await loadRepos();
-  } else {
-    toast('失败：' + ((r.data && r.data.message) || r.error || ''), false);
+  const btn = $('btnCreateRepo');
+  if (btn.disabled) return;
+  btn.disabled = true;
+  btn.textContent = '创建中…';
+  try {
+    const r = await window.api.call('POST', '/api/v1/user/repos', {
+      name,
+      private: $('newRepoPrivate').checked,
+      description: $('newRepoDesc').value.trim(),
+      auto_init: $('newRepoInit').checked,
+      default_branch: 'main'
+    });
+    if (r.ok) {
+      toast('仓库已创建', true);
+      $('newRepoName').value = '';
+      $('newRepoDesc').value = '';
+      await loadRepos();
+    } else {
+      toast('失败：' + ((r.data && r.data.message) || r.error || ''), false);
+    }
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '创建';
   }
 }
 
@@ -1781,15 +1784,24 @@ async function createUser() {
   if (!email) return toast('请输入邮箱', false);
   const pw = await window.api.validatePassword(pwd);
   if (!pw.ok) return toast('密码不符合策略：' + pw.reason, false);
-  const r = await window.api.call('POST', '/api/v1/admin/users', {
-    username, password: pwd, email, send_notify: false
-  });
-  if (r.ok) {
-    toast('用户已创建', true);
-    $('newUser').value = $('newPwd').value = $('newEmail').value = '';
-    await loadUsers();
-  } else {
-    toast('失败：' + (r.error || ''), false);
+  const btn = $('btnCreateUser');
+  if (btn.disabled) return;
+  btn.disabled = true;
+  btn.textContent = '创建中…';
+  try {
+    const r = await window.api.call('POST', '/api/v1/admin/users', {
+      username, password: pwd, email, send_notify: false
+    });
+    if (r.ok) {
+      toast('用户已创建', true);
+      $('newUser').value = $('newPwd').value = $('newEmail').value = '';
+      await loadUsers();
+    } else {
+      toast('失败：' + (r.error || ''), false);
+    }
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '创建';
   }
 }
 
@@ -1838,10 +1850,7 @@ let ghPage = 1;
 let ghHasMore = false;
 
 // onclick 属性里的字符串参数转义
-function ghEsc(s) {
-  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-}
+// （ghEsc 已并入顶部 escapeHtml）
 
 async function loadGithub() {
   $('ghExpiredHint').style.display = 'none';
@@ -2369,19 +2378,6 @@ async function doBackup() {
     $('btnDoBackup').disabled = false;
     $('btnDoBackup').textContent = '开始备份';
   }
-}
-
-async function doRestore(path) {
-  if (!confirm('恢复将停止 Gitea 服务并覆盖当前数据库，确认继续？')) return;
-  const r = await window.api.backupRestore(path);
-  if (r.ok) {
-    let msg = '恢复完成，请点顶部"启动服务"';
-    if (r.preRecoveryBackup) msg += `\n恢复前快照：${r.preRecoveryBackup}`;
-    toast(msg, true);
-  } else {
-    toast('恢复失败：' + (r.error || ''), false);
-  }
-  await refreshStatus();
 }
 
 async function doDeleteBackup(path) {

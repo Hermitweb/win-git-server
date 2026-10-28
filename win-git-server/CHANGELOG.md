@@ -6,6 +6,29 @@ All notable changes to WinGitServer are documented here. Format follows
 
 ## [Unreleased]
 
+### Fixed / Changed —— 工程化整合 + 细节打磨
+
+- **修复回归：恢复前校验失效** —— `doRestore` 在渲染端被定义了两次，
+  旧版（无校验、直接覆盖数据库）覆盖了带「恢复前自动校验」的新版；
+  删除旧版后，损坏备份再次无法覆盖数据库（与 1.2.6 备份增强描述一致）。
+- **修复 Windows 版本探测在新系统上的报错噪音** —— `wmic` 在 Win11 24H2+ / 新版
+  Server 已移除，原实现每次探测都先吃一条 `'wmic' 不是内部或外部命令` 再回退；
+  现改为注册表 `InstallationType` 优先（所有受支持版本都有，且同时判定
+  Server / Server Core，原来两次 `reg query` 合并为一次），wmic 仅作回退，
+  所有子进程失败静默、不往控制台漏错误输出。
+- **CI 迁回仓库根** —— workflow 原先放在 `win-git-server/.github/workflows/`，
+  GitHub 只识别仓库根的 `.github/workflows/`，导致 CI 从未实际运行；
+  迁移后所有步骤加 `working-directory`，npm 缓存指向子目录的 lock 文件。
+- **仓库整理** —— 根目录《设计风格规范》《项目说明》两份文档归档进 `docs/`；
+  移除未使用的 `node-cron` 依赖（scheduler 已自带轻量 cron 解析）。
+- **渲染端去重** —— `ghEsc` 与 `escapeHtml` 完全重复，合并为一个实现
+  （`escapeHtml` 升级为容忍非字符串输入）；`copyText` / `copyRepoClone`
+  收敛到 `copyTextStr` 单一剪贴板实现，提示文案不变。
+- **文件大小显示补 GB / TB 档** —— 原来 3 GB 的备份显示为 `3072.00 MB`，
+  现在 `fmtSize` 支持 B / KB / MB / GB / TB 五档。
+- **防重复提交** —— 「新建仓库」「新建用户」按钮在请求期间禁用并显示
+  「创建中…」，避免服务响应慢时连点创建出重复仓库 / 用户。
+
 ### Added —— 仓库 / 协作能力第二批（1.2.6 追加）
 
 按用户逐项提出的需求实现，全部走 Gitea API（白名单同步扩充）：

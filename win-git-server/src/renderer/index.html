@@ -204,7 +204,7 @@
           <label><input type="checkbox" id="newRepoPrivate" checked /> 私有仓库（只有授权用户可见）</label>
           <label><input type="checkbox" id="newRepoInit" /> 初始化 README</label>
         </div>
-        <button class="btn btn-primary" onclick="createRepo()">创建</button>
+        <button class="btn btn-primary" id="btnCreateRepo" onclick="createRepo()">创建</button>
       </div>
       <div class="card">
         <h2>仓库列表 <span class="hint"><button class="btn btn-ghost btn-sm" onclick="loadRepos()"><span class="icon i-restart"></span> 刷新</button></span></h2>
@@ -258,7 +258,7 @@
         <div class="form-row"><label>用户名</label><input id="newUser" placeholder="例如：zhangsan（字母开头，可含数字）" /></div>
         <div class="form-row"><label>密码</label><input id="newPwd" type="password" placeholder="至少 8 位，需同时包含字母和数字" /></div>
         <div class="form-row"><label>邮箱</label><input id="newEmail" placeholder="用于 Gitea 通知，例如 zhangsan@company.local" /></div>
-        <button class="btn btn-primary" onclick="createUser()">创建</button>
+        <button class="btn btn-primary" id="btnCreateUser" onclick="createUser()">创建</button>
       </div>
       <div class="card">
         <h2>用户列表 <span class="hint"><button class="btn btn-ghost btn-sm" onclick="loadUsers()"><span class="icon i-restart"></span> 刷新</button></span></h2>
