@@ -3,7 +3,7 @@ node_modules/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
-package-lock.json
+# package-lock.json 保持入库（CI 缓存与可复现安装依赖它，不再忽略）
 
 # Build outputs
 dist/
