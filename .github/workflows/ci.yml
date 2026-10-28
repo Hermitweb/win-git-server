@@ -44,6 +44,11 @@ jobs:
             Write-Host "OK: $($_.FullName)"
           }
 
+      # === 生成标识资产（build/icon.ico、resources/icon.png 是本地生成物，
+      #     不入 git；audit.js 会检查它们齐全）===
+      - name: Generate icon assets
+        run: npm run icons
+
       # === 单测 ===
       # 不用 npm test：其中的 tests/*.test.js 是 shell 通配，cmd / PowerShell /
       # git-bash-npm 都不展开（Node 收到字面量报 "Could not find"）。
