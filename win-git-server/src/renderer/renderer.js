@@ -2,12 +2,21 @@
 // 所有 onclick / 事件处理都集中在这里
 
 // ============== 全局错误捕获（诊断"点击没反应"） ==============
+// 除了 toast，还落到主进程磁盘日志（日志页「渲染端错误」可回看）；toast 有 3 秒自动消失，写盘才能留着排障
+function persistRendererError(level, reason) {
+  try {
+    const msg = (reason && (reason.stack || reason.message)) || String(reason);
+    window.api.rendererLog?.(level, msg);
+  } catch {}
+}
 window.addEventListener('error', (e) => {
   console.error('[renderer error]', e.error || e.message);
+  persistRendererError('script', e.error || e.message);
   toast('脚本错误：' + (e.error?.message || e.message), false);
 });
 window.addEventListener('unhandledrejection', (e) => {
   console.error('[renderer unhandled]', e.reason);
+  persistRendererError('unhandled', e.reason);
   toast('异步错误：' + (e.reason?.message || e.reason), false);
 });
 
@@ -772,7 +781,9 @@ let ipChangeDismissed = false;
 /** 每 60s 探一次（仪表盘停留时），当前配置里的 domain 和实际网卡 IP 对不上就提示 */
 async function checkLanIpChange() {
   if (ipChangeDismissed) return;
-  const cur = await window.api.lanIp();
+  // preload invoke 统一包装：主进程返回 {ok, ip}，裸字符串不会再被包成 {ok, data}
+  const r = await window.api.lanIp();
+  const cur = r && r.ok ? String(r.ip) : '';
   if (!cur) return;
   if (!lanIpBase) { lanIpBase = cur; return; }
   const setDomain = String(config?.domain || '').trim();
@@ -787,7 +798,8 @@ async function checkLanIpChange() {
 }
 
 async function applyNewLanIp() {
-  const cur = await window.api.lanIp();
+  const r = await window.api.lanIp();
+  const cur = r && r.ok ? String(r.ip) : '';
   if (!cur) return toast('未探测到局域网 IP', false);
   await window.api.setConfig({ domain: cur });
   config.domain = cur;
@@ -1428,6 +1440,7 @@ async function toggleIssue(fullName, number) {
 
 // ============== Issue / PR 全局面板 ==============
 let globalIssues = [];
+let globalIssuesWhy = ''; // 空表时给用户的原因（服务未启动 / 没仓库 / 旧版聚合为空）
 
 // Gitea 1.22 没有全局 /api/v1/issues（1.23+ 才有）：先探测一次，
 // 不可用就按仓库逐个聚合，两种后端都能出数据
@@ -1437,6 +1450,19 @@ async function supportsGlobalIssues() {
   const r = await window.api.call('GET', '/api/v1/issues?state=open&limit=1');
   globalIssuesApi = !!(r && r.ok);
   return globalIssuesApi;
+}
+
+// 空列表原因化：空 ≠ 一律「还没有…」。先分清 服务未启动 / 还没有仓库 / 旧版 Gitea 聚合后为空 / 真没数据
+async function emptyListReason(noun, opts = {}) {
+  const st = await window.api.status().catch(() => null);
+  if (st && st.running === false) return 'Gitea 服务未启动 —— 启动服务后这里会显示数据';
+  if (opts.needsRepo) {
+    const rr = await window.api.call('GET', '/api/v1/repos/search?limit=1');
+    if (!rr?.ok) return 'Gitea 接口不可用 —— 到「仪表盘」确认服务状态后刷新';
+    if (!(rr.data?.data || []).length) return '还没有仓库 —— 先到「仓库管理」新建仓库，这里才会有内容';
+  }
+  if (opts.legacy) return `Gitea 低于 1.23（无全局端点）：已按仓库聚合查询，结果为空说明确实还没有${noun}`;
+  return `没有符合条件的${noun}`;
 }
 
 // 按仓库聚合 Issue（旧版 Gitea 回退路径）；states = ['open'] / ['closed'] / 两者
@@ -1467,6 +1493,7 @@ async function loadGlobalIssues() {
     if (state !== 'all') list = list.filter(x => x.state === state);
   }
   globalIssues = list;
+  globalIssuesWhy = list.length ? '' : await emptyListReason('Issue', { needsRepo: !globalIssuesApi, legacy: !globalIssuesApi });
   renderGlobalIssues();
 }
 
@@ -1477,7 +1504,7 @@ function renderGlobalIssues() {
   const list = q ? globalIssues.filter(x =>
     ((x.repo?.full_name || '').toLowerCase().includes(q) || (x.title || '').toLowerCase().includes(q)))
     : globalIssues;
-  if (!list.length) { tbody.innerHTML = '<tr><td colspan="5" class="empty">没有符合条件的 Issue</td></tr>'; return; }
+  if (!list.length) { tbody.innerHTML = `<tr><td colspan="5" class="empty">${escapeHtml(globalIssuesWhy || '没有符合条件的 Issue')}</td></tr>`; return; }
   tbody.innerHTML = list.map(x => `
     <tr>
       <td><strong>${escapeHtml(x.repo?.full_name || '-')}</strong></td>
@@ -1539,7 +1566,11 @@ async function loadGlobalPulls() {
     if (state === 'merged') list = list.filter(x => x.merged);
   }
   const tbody = $('globalPullTable');
-  if (!list.length) { tbody.innerHTML = '<tr><td colspan="5" class="empty">没有符合条件的 PR</td></tr>'; return; }
+  if (!list.length) {
+    const why = await emptyListReason('PR', { needsRepo: !globalPullsApi, legacy: !globalPullsApi });
+    tbody.innerHTML = `<tr><td colspan="5" class="empty">${escapeHtml(why)}</td></tr>`;
+    return;
+  }
   tbody.innerHTML = list.map(x => `
     <tr>
       <td><strong>${ghEsc(x.repo?.full_name || '-')}</strong></td>
@@ -1695,7 +1726,10 @@ async function loadMirrorSync() {
     }
   }
   if (!rows.length) {
-    tbody.innerHTML = '<tr><td colspan="5" class="empty">还没有启用镜像同步的仓库 —— 在「GitHub 镜像」页配置后这里会显示每个镜像最近的成功 / 失败</td></tr>';
+    const why = repos.length
+      ? '还没有启用镜像同步的仓库 —— 在「GitHub 镜像」页配置后这里会显示每个镜像最近的成功 / 失败'
+      : '还没有仓库 —— 先到「仓库管理」新建仓库，再到「GitHub 镜像」页配置同步';
+    tbody.innerHTML = `<tr><td colspan="5" class="empty">${why}</td></tr>`;
     return;
   }
   tbody.innerHTML = rows.map(m => `
@@ -2481,7 +2515,7 @@ async function runNow() {
 }
 
 // ============== 日志 ==============
-async function loadLogs() { await refreshLogs(); await loadLogFiles(); }
+async function loadLogs() { await refreshLogs(); await loadLogFiles(); await loadRendererErrors(); }
 async function refreshLogs() {
   const r = await window.api.getLogs();
   if (!r) return;
@@ -2586,6 +2620,21 @@ async function deleteLogFile(name) {
 async function openLogDir() {
   const r = await window.api.openLogDir();
   if (r && !r.ok) toast('打开失败：' + r.error, false);
+}
+
+// 渲染端错误（落盘的诊断日志）：出过「脚本错误 / 异步错误」就留在这里，重启也还在
+async function loadRendererErrors() {
+  const box = $('rendererErrView');
+  if (!box) return;
+  const r = await window.api.rendererLogTail();
+  if (!r || !r.ok) { box.textContent = '加载失败：' + (r?.error || ''); return; }
+  $('rendererErrFile').textContent = r.file || '';
+  if (!r.lines.length) {
+    box.innerHTML = '<span class="placeholder">暂无渲染端错误 —— 一切正常</span>';
+  } else {
+    box.innerHTML = r.lines.map(escapeHtml).join('\n');
+  }
+  box.scrollTop = box.scrollHeight;
 }
 
 /** 年月日 时分（紧凑） */

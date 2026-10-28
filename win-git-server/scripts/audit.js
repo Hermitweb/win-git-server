@@ -570,3 +570,28 @@ test('AUDIT: prebuild 钩子存在并跳过降级', () => {
 test('AUDIT: 关窗转托盘：main.js 拦截 close 事件并 hide()', () => {
   assert.ok(/win\.on\(\s*['"]close['"]/.test(main) && /event\.preventDefault\(\)/.test(main), '缺少 close → preventDefault + hide');
 });
+
+// ==== v1.2.6 空白页修复回归：裸值 IPC 消费（cur.includes 事故）+ 渲染端错误持久化 ====
+
+test('AUDIT: net:lanIp 必须返回 {ok, ip} 对象（裸字符串会被 preload 包成 {ok,data}，renderer 当字符串用就崩）', () => {
+  const m = main.match(/ipcMain\.handle\(\s*['"]net:lanIp['"]\s*,\s*\(\)\s*=>\s*(.+?)\);/s);
+  assert.ok(m, 'main.js 缺 net:lanIp handler');
+  assert.ok(/\{\s*ok:\s*true/.test(m[1]), `net:lanIp 返回裸值（${m[1].trim()}）—— preload 统一包装后 renderer 调 .includes 会 TypeError`);
+});
+
+test('AUDIT: renderer 的 lanIp 消费点必须读 r.ip（cur.includes 回归防线）', () => {
+  const uses = renderer.match(/await\s+window\.api\.lanIp\(\)/g) || [];
+  assert.ok(uses.length >= 2, 'renderer 应至少有 2 处 lanIp 消费（checkLanIpChange / applyNewLanIp）');
+  assert.ok(!/const\s+cur\s*=\s*await\s+window\.api\.lanIp\(\)/.test(renderer),
+    '禁止 const cur = await window.api.lanIp() 裸消费 —— 返回值是 {ok,ip} 对象，cur.includes 会崩');
+  assert.ok(renderer.includes('String(r.ip)'), 'lanIp 消费点应 String(r.ip) 取值');
+});
+
+test('AUDIT: 渲染端错误持久化链路齐全（main 落盘 + preload 桥 + renderer 钩子 + 日志页卡片）', () => {
+  assert.ok(/ipcMain\.on\(\s*['"]app:rendererLog['"]/.test(main), 'main 缺 app:rendererLog 落盘通道');
+  assert.ok(/app:rendererLog:tail/.test(main), 'main 缺 app:rendererLog:tail');
+  assert.ok(preload.includes('rendererLog:'), 'preload 缺 rendererLog 桥接');
+  assert.ok(preload.includes('rendererLogTail'), 'preload 缺 rendererLogTail 桥接');
+  assert.ok(/function\s+persistRendererError/.test(renderer), 'renderer 缺 persistRendererError');
+  assert.ok(index.includes('id="rendererErrView"'), '日志页缺渲染端错误卡片');
+});

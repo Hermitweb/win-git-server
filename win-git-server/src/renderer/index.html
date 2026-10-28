@@ -675,6 +675,15 @@
         <div id="logFileView" class="log-view" style="display:none;margin-top:12px;max-height:320px"></div>
         <div id="logFileViewLabel" style="display:none;font-size:12px;color:var(--text-soft);margin-top:6px"></div>
       </div>
+
+      <div class="card" style="margin-top:14px">
+        <h2><span class="icon i-logs"></span> 渲染端错误（界面诊断） <span class="hint">
+          <button class="btn btn-ghost btn-sm" onclick="loadRendererErrors()"><span class="icon i-restart"></span> 刷新</button>
+        </span></h2>
+        <p class="gh-hint" style="margin:0 0 12px">页面空白、点击没反应时，界面抛过的错误都留在这里（落盘，重启也在）。
+        反馈问题时把本卡片内容一并截图。文件：<code id="rendererErrFile">-</code></p>
+        <div id="rendererErrView" class="log-view" style="max-height:280px"></div>
+      </div>
     </div>
 
     <!-- 系统设置 -->

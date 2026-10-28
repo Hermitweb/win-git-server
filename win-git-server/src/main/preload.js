@@ -61,6 +61,10 @@ const api = {
   configExport:  () => invoke('config:export'),
   configImport:  (data) => invoke('config:import', data),
 
+  // ===== 渲染端错误持久化（诊断页面空白 / 点击没反应） =====
+  rendererLog:     (level, message) => { try { ipcRenderer.send('app:rendererLog', { level, message }); } catch {} },
+  rendererLogTail: () => invoke('app:rendererLog:tail'),
+
   // ===== 主进程提示 =====
   onToast: (cb) => {
     const handler = (_e, payload) => cb(payload);

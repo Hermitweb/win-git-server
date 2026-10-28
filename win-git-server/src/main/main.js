@@ -547,6 +547,30 @@ ipcMain.handle('gitea:logs:openDir', async () => {
   return { ok: true, dir };
 });
 
+// 渲染端错误持久化：页面空白 / 点击没反应这类「关窗就丢」的问题，落到磁盘后日志页可直接回看
+const rendererErrLog = () => path.join(app.getPath('userData'), 'logs', 'renderer-errors.log');
+ipcMain.on('app:rendererLog', (_e, entry) => {
+  try {
+    const p = rendererErrLog();
+    fs.ensureDirSync(path.dirname(p));
+    const level = (entry && entry.level) || 'error';
+    const msg = String((entry && entry.message) || entry || '').slice(0, 2000);
+    fs.appendFileSync(p, `[${new Date().toISOString()}] [${level}] ${msg}\n`);
+    // 单文件上限 256KB，超了只保留后半（诊断日志不该无限膨胀）
+    try {
+      const st = fs.statSync(p);
+      if (st.size > 256 * 1024) fs.writeFileSync(p, fs.readFileSync(p).slice(-128 * 1024));
+    } catch {}
+  } catch {} // 日志写入失败绝不影响主流程
+});
+safeHandle('app:rendererLog:tail', () => {
+  const p = rendererErrLog();
+  try {
+    const lines = fs.readFileSync(p, 'utf8').trim().split('\n').filter(Boolean);
+    return { ok: true, lines: lines.slice(-80), file: p };
+  } catch { return { ok: true, lines: [], file: p }; }
+});
+
 // Gitea 二进制安装
 ipcMain.handle('gitea:install:status',   () => giteaInstaller.getStatus());
 ipcMain.handle('gitea:install:openDir',  () => {
@@ -711,7 +735,7 @@ safeHandle('config:import', (_e, patch) => {
   return { ok: true, touched };
 });
 // 局域网 IP 变化探测（渲染端周期性拉，变了就提示）
-ipcMain.handle('net:lanIp', () => network.getLanIPv4());
+ipcMain.handle('net:lanIp', () => ({ ok: true, ip: network.getLanIPv4() }));
 
 // 克隆地址生成（HTTP / SSH / 带凭据 HTTPS；token 只在主进程拼接，不暴露到渲染端）
 const cloneUrls = require('./clone-urls');

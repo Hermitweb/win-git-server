@@ -57,6 +57,25 @@ All notable changes to WinGitServer are documented here. Format follows
      下即全实例仓库）；用户表「最近活动」`actions` 404 时优雅降级显示
      「—」，不再卡整页。回退逻辑已对 live Gitea 1.22 做 Electron
      渲染验证：13 个页面 + 详情 4 tab + 全局搜索全部出数据。
+- **修复「异步错误：cur.includes is not a function」**（空白页反馈的
+  第二批，忠实探针在已发布构建上完整复现）—— `net:lanIp` 主进程返回
+  **裸字符串**，preload 的统一包装会把裸值包成 `{ok, data}`，渲染端
+  `checkLanIpChange` 却当字符串调 `cur.includes(...)` → TypeError。
+  首次调用因 `lanIpBase` 为空提前返回不崩，**每再进一次仪表盘必崩一次**，
+  所以错误提示反复弹。已改为主进程返回 `{ok, ip}`、渲染端两处消费点
+  （`checkLanIpChange` / `applyNewLanIp`）读 `r.ip`。同时全量核查了
+  IPC 面 65 个通道的返回形态与渲染端消费方式，确认无第二处同类错配；
+  新增 3 条审计回归测试防复发（306/306）。
+- **渲染端错误持久化**（排障体验）—— 「脚本错误 / 异步错误」toast
+  3 秒自动消失，关窗就丢，出了「页面空白」只能靠猜。现在渲染端全局
+  `error` / `unhandledrejection` 会同步写到
+  `%APPDATA%/WinGitServer/logs/renderer-errors.log`（带时间戳，
+  超 256KB 自动截半），日志页新增「渲染端错误（界面诊断）」卡可回看
+  （新增 `app:rendererLog` / `app:rendererLog:tail` IPC）。反馈问题时
+  截这一卡即可定位。
+- **空列表原因化** —— Issue / PR / 镜像同步页空表不再一律显示
+  「没有符合条件的…」，按实际情况区分：Gitea 服务未启动 / 还没有仓库
+  （先去「仓库管理」新建）/ Gitea 低于 1.23 已按仓库聚合查询后确实为空。
 
 ### Added —— 仓库 / 协作能力第二批（1.2.6 追加）
 
