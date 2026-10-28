@@ -231,6 +231,42 @@ test('AUDIT: CSP 放行 data: 图片（icons.css 的图标全是 data URI，漏�
   assert.ok(/data:/.test(imgSrc), `img-src 没放行 data:：${imgSrc}`);
 });
 
+// 2026-10-28「新增页面空白」回归防护：
+// 本页 100+ 个内联事件处理器（onclick / oninput / onchange 属性）依赖
+// script-src 'unsafe-inline'（哈希 / nonce 不覆盖事件属性）。
+// 漏掉它 = 所有内联按钮静默失效 = 界面空白 / 点了没反应。
+test('AUDIT: CSP script-src 必须含 \'unsafe-inline\'（内联事件处理器依赖，否则界面空白）', () => {
+  const m = index.match(/Content-Security-Policy"\s+content="([^"]+)"/);
+  assert.ok(m, 'index.html 没有 Content-Security-Policy');
+  const csp = m[1];
+  const scriptSrc = (csp.match(/script-src\s+([^;]+)/) || [])[1] || '';
+  assert.ok(/'unsafe-inline'/.test(scriptSrc),
+    `script-src 缺少 'unsafe-inline'，内联 onclick 会被拦掉（当前：${scriptSrc}）`);
+});
+
+// 同批回归防护：main.js 白名单必须放行「带查询串」的详情端点。
+// 旧版正则以 $ 收尾，?state / ?limit 全被拒 → 仓库详情 4 个 tab 一律「加载失败」。
+// 白名单条目是正则字面量，直接对 main.js 源文本做子串包含断言（不动态执行）。
+test('AUDIT: API 白名单放行带查询串的详情端点（issues/pulls/collaborators/branch_protections）', () => {
+  const wl = main.match(/const METHOD_WHITELIST\s*=\s*\{[\s\S]*?\n\};/);
+  assert.ok(wl, 'main.js 找不到 METHOD_WHITELIST');
+  const block = wl[0];
+  // 修复后每个端点的字面量形如 /^...\/issues(\?.*)?$/, 源文本可见子串即 "...\/issues(\?.*)?$"
+  // 注意结尾是裸 $（正则结尾锚），不是 \$
+  const fixes = [
+    ['详情 Issue tab', 'repos\\/[^/]+\\/[^/]+\\/issues(\\?.*)?$'],
+    ['详情 PR tab', 'repos\\/[^/]+\\/[^/]+\\/pulls(\\?.*)?$'],
+    ['分支保护 tab', 'repos\\/[^/]+\\/[^/]+\\/branch_protections(\\?.*)?$'],
+    ['协作者授权', 'repos\\/[^/]+\\/[^/]+\\/collaborators(\\?.*)?$'],
+    ['全局 Issue 面板', 'api\\/v1\\/issues(\\?.*)?$'],
+    ['全局 PR 面板', 'api\\/v1\\/pulls(\\?.*)?$']
+  ];
+  for (const [label, needle] of fixes) {
+    assert.ok(block.includes(needle),
+      `白名单 GET 缺少「${label}」的查询串放行（${needle}），该页会「加载失败」`);
+  }
+});
+
 test('AUDIT: icons.css 用 mask + currentColor（background-image 的 currentColor 不继承宿主颜色）', () => {
   const iconsCss = fs.readFileSync(path.join(RENDERER_DIR, 'icons.css'), 'utf8');
   const rules = [...iconsCss.matchAll(/\.i-[a-z0-9-]+\{([^}]*)\}/g)].map(m => m[1]);

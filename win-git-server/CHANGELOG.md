@@ -36,6 +36,27 @@ All notable changes to WinGitServer are documented here. Format follows
   现在 `fmtSize` 支持 B / KB / MB / GB / TB 五档。
 - **防重复提交** —— 「新建仓库」「新建用户」按钮在请求期间禁用并显示
   「创建中…」，避免服务响应慢时连点创建出重复仓库 / 用户。
+- **修复「新增页面空白」三连** —— v1.2.6 首个安装包在 Gitea 1.22 上
+  Issue / PR / 镜像同步等新增页显示空白或「加载失败」，根因三处叠加：
+  1. **CSP 拦掉全部内联事件处理器** —— `index.html` 的
+     `script-src 'self'` 没有 `'unsafe-inline'`，100+ 个 `onclick` 属性
+     处理器（含动态插入表格行里的按钮）被 Chromium 静默拒绝执行
+     （哈希 / nonce 不覆盖事件属性），症状就是点了没反应、页面空白；
+     已在 CSP meta 中补 `'unsafe-inline'`（资源加载仍由 `default-src 'self'`
+     锁死，不放行任何远端源），HTML 注释里写清原因防回归。
+  2. **仓库详情下钻端点白名单漏查询串** —— 主进程 `METHOD_WHITELIST` 里
+     `issues` / `pulls` / `collaborators` / `branch_protections` 等正则
+     以 `$` 收尾，`?state=…&limit=…` 全被拒 → 详情 4 个 tab 一律「加载失败」；
+     统一改为 `(\?.*)?$`。
+  3. **新增页依赖的 Gitea 端点 1.22 上不存在**（1.23+ 才有）——
+     实测 1.22 上 `GET /api/v1/issues`、`/pulls`、`/admin/repos`、
+     `/users/{u}/actions` 全部 404。渲染端加**版本感知回退**：
+     先探测一次全局端点，不可用就按仓库聚合（`listAllIssuesByStates` /
+     `listAllPullsByState`，单仓库状态取一次、merged 用字段过滤）；
+     镜像同步状态页 `admin/repos` 失败时回退 `repos/search`（admin token
+     下即全实例仓库）；用户表「最近活动」`actions` 404 时优雅降级显示
+     「—」，不再卡整页。回退逻辑已对 live Gitea 1.22 做 Electron
+     渲染验证：13 个页面 + 详情 4 tab + 全局搜索全部出数据。
 
 ### Added —— 仓库 / 协作能力第二批（1.2.6 追加）
 

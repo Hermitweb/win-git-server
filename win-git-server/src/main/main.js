@@ -66,22 +66,23 @@ const METHOD_WHITELIST = {
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/mirrors$/,
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/push_mirrors$/,
     // 仓库详情下钻（Issue / PR / 分支 / 提交）
-    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/issues$/,
-    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/issues\/\d+$/,
-    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/issues\/\d+\/comments$/,
-    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/pulls$/,
-    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/pulls\/\d+$/,
+    // 注意：带查询串（state / limit / page）是常态，必须用 (\?.*)? 放行
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/issues(\?.*)?$/,
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/issues\/\d+(\?.*)?$/,
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/issues\/\d+\/comments(\?.*)?$/,
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/pulls(\?.*)?$/,
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/pulls\/\d+(\?.*)?$/,
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/branches/,
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/commits/,
-    // 协作面板（全局 Issue / PR）
-    /^\/api\/v1\/issues$/,
-    /^\/api\/v1\/pulls$/,
+    // 协作面板（全局 Issue / PR，带 state / limit 查询串）
+    /^\/api\/v1\/issues(\?.*)?$/,
+    /^\/api\/v1\/pulls(\?.*)?$/,
     // 组织与权限
-    /^\/api\/v1\/orgs$/,
-    /^\/api\/v1\/orgs\/[^/]+\/members$/,
-    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/collaborators$/,
-    // 分支保护规则（branches tab 显示保护状态用）
-    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/branch_protections$/,
+    /^\/api\/v1\/orgs(\?.*)?$/,
+    /^\/api\/v1\/orgs\/[^/]+\/members(\?.*)?$/,
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/collaborators(\?.*)?$/,
+    // 分支保护规则（branches tab 显示保护状态用，带 limit 查询串）
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/branch_protections(\?.*)?$/,
     // 镜像同步状态（admin 视角看所有镜像仓库的同步结果）
     /^\/api\/v1\/admin\/repos/,
     /^\/api\/v1\/admin\/users$/,

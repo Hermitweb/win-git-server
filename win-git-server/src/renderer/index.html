@@ -2,6 +2,11 @@
 <html lang="zh-CN" data-theme="dark">
 <head>
 <meta charset="UTF-8">
+<!-- 注意：script-src 必须含 'unsafe-inline' —— 本页 100+ 个按钮/表单用的是内联事件
+     处理器（onclick / oninput / onchange），'self' 单独放行不了内联处理器，
+     全被拦掉就是「点了没反应 / 界面空白」的元凶（2026-10-28 排查确认）。
+     资源加载仍由 default-src 'self' 约束，不放行任何远端源。 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'">
 <!--
   CSP 注意：
   - img-src 必须放行 data: —— icons.css 里所有图标都是 data:image/svg+xml;base64
@@ -9,7 +14,6 @@
   - style-src / font-src 要放行 Google Fonts，否则 @import 的 Noto Sans SC 静默失效
     （离线环境会自动降级到系统字体栈）
 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; script-src 'self'">
 <title>WinGitServer</title>
 <link rel="stylesheet" href="app.css">
 <link rel="stylesheet" href="icons.css">

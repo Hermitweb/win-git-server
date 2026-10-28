@@ -402,10 +402,13 @@ async function doGlobalSearch() {
   if (!q) { if (host) host.innerHTML = '<div class="empty" style="padding:14px">输入开始搜索…</div>'; return; }
 
   // 三路并发：仓库 / 用户 / 开放 Issue（limit 取前 50 就够筛选）
+  // 旧版 Gitea 无全局 /api/v1/issues：先探测再选请求，聚合回退
   const [reposR, usersR, issuesR] = await Promise.all([
     window.api.call('GET', '/api/v1/repos/search?q=' + encodeURIComponent(q) + '&limit=20'),
     window.api.call('GET', '/api/v1/admin/users'),
-    window.api.call('GET', '/api/v1/issues?state=all&limit=50')
+    (await supportsGlobalIssues())
+      ? window.api.call('GET', '/api/v1/issues?state=all&limit=50')
+      : { ok: true, data: { data: await listAllIssuesByStates(['open']) } }
   ]);
 
   const repoList = (reposR?.ok ? reposR.data?.data : []) || [];
@@ -1426,11 +1429,44 @@ async function toggleIssue(fullName, number) {
 // ============== Issue / PR 全局面板 ==============
 let globalIssues = [];
 
+// Gitea 1.22 没有全局 /api/v1/issues（1.23+ 才有）：先探测一次，
+// 不可用就按仓库逐个聚合，两种后端都能出数据
+let globalIssuesApi = null;
+async function supportsGlobalIssues() {
+  if (globalIssuesApi !== null) return globalIssuesApi;
+  const r = await window.api.call('GET', '/api/v1/issues?state=open&limit=1');
+  globalIssuesApi = !!(r && r.ok);
+  return globalIssuesApi;
+}
+
+// 按仓库聚合 Issue（旧版 Gitea 回退路径）；states = ['open'] / ['closed'] / 两者
+async function listAllIssuesByStates(states) {
+  const reposR = await window.api.call('GET', '/api/v1/repos/search?limit=50');
+  const repos = ((reposR?.ok ? reposR.data?.data : []) || []).slice(0, 30);
+  const out = [];
+  for (const x of repos) {
+    for (const st of states) {
+      const r = await window.api.call('GET', `/api/v1/repos/${x.owner?.login}/${x.name}/issues?state=${st}&limit=30`);
+      const raw = r?.ok ? (Array.isArray(r.data) ? r.data : (r.data?.data || [])) : [];
+      for (const it of raw) out.push({ ...it, repo: { full_name: x.full_name } });
+    }
+  }
+  return out;
+}
+
 async function loadGlobalIssues() {
-  const state = $('issueState').value;
-  // Gitea 全局 /api/v1/issues 的 state 只认 open/closed（all 要在参数上）
-  const r = await window.api.call('GET', `/api/v1/issues?state=${state === 'all' ? 'all' : state}&limit=50`);
-  globalIssues = r?.ok ? (r.data?.data || []) : [];
+  const state = $('issueState').value; // all / open / closed
+  let list = [];
+  if (await supportsGlobalIssues()) {
+    const r = await window.api.call('GET', `/api/v1/issues?state=${state === 'all' ? 'all' : state}&limit=50`);
+    list = r?.ok ? (r.data?.data || []) : [];
+  } else {
+    // 旧版（1.22）无全局端点：聚合所有仓库（open/closed 分开拉）
+    const states = state === 'all' ? ['open', 'closed'] : [state];
+    list = await listAllIssuesByStates(states);
+    if (state !== 'all') list = list.filter(x => x.state === state);
+  }
+  globalIssues = list;
   renderGlobalIssues();
 }
 
@@ -1464,19 +1500,49 @@ async function toggleGlobalIssue(fullName, number) {
   else toast('操作失败：' + ((r?.data?.message) || r?.error || ''), false);
 }
 
+// Gitea 1.22 没有全局 /api/v1/pulls（1.23+ 才有）：同 Issue 一样按仓库聚合回退
+let globalPullsApi = null;
+async function supportsGlobalPulls() {
+  if (globalPullsApi !== null) return globalPullsApi;
+  const r = await window.api.call('GET', '/api/v1/pulls?state=open&limit=1');
+  globalPullsApi = !!(r && r.ok);
+  return globalPullsApi;
+}
+
+// 按仓库聚合 PR（旧版 Gitea 回退路径）；state: all/open/closed，merged 是结果内过滤
+async function listAllPullsByState(state) {
+  const reposR = await window.api.call('GET', '/api/v1/repos/search?limit=50');
+  const repos = ((reposR?.ok ? reposR.data?.data : []) || []).slice(0, 30);
+  const out = [];
+  for (const x of repos) {
+    const r = await window.api.call('GET', `/api/v1/repos/${x.owner?.login}/${x.name}/pulls?state=${state}&limit=30`);
+    const raw = r?.ok ? (Array.isArray(r.data) ? r.data : (r.data?.data || [])) : [];
+    for (const it of raw) out.push({ ...it, repo: { full_name: x.full_name } });
+  }
+  return out;
+}
+
 async function loadGlobalPulls() {
-  let state = $('pullState').value;
-  // Gitea /api/v1/pulls 的 state 参数：open/closed/all；merged 是 filter
-  const qs = state === 'merged'
-    ? `state=all&limit=50` : `state=${state === 'all' ? 'all' : state}&limit=50`;
-  const r = await window.api.call('GET', `/api/v1/pulls?${qs}`);
-  const list = r?.ok ? (r.data?.data || []) : [];
+  let state = $('pullState').value; // all / open / closed / merged
+  let list = [];
+  if (await supportsGlobalPulls()) {
+    // 新版：一个请求拉全量，merged 用字段过滤
+    const qs = state === 'merged' ? 'state=all&limit=50' : `state=${state === 'all' ? 'all' : state}&limit=50`;
+    const r = await window.api.call('GET', `/api/v1/pulls?${qs}`);
+    list = r?.ok ? (r.data?.data || []) : [];
+    if (state === 'merged') list = list.filter(x => x.merged);
+  } else {
+    // 旧版（1.22）：按仓库聚合。per-repo 端点 state=all 一次拉齐（含 merged / closed），
+    // 无需 open + closed 两趟
+    const q = (state === 'all' || state === 'merged') ? 'all' : state;
+    list = await listAllPullsByState(q);
+    if (state === 'merged') list = list.filter(x => x.merged);
+  }
   const tbody = $('globalPullTable');
-  const merged = state === 'merged' ? list.filter(x => x.merged) : list;
-  if (!merged.length) { tbody.innerHTML = '<tr><td colspan="5" class="empty">没有符合条件的 PR</td></tr>'; return; }
-  tbody.innerHTML = merged.map(x => `
+  if (!list.length) { tbody.innerHTML = '<tr><td colspan="5" class="empty">没有符合条件的 PR</td></tr>'; return; }
+  tbody.innerHTML = list.map(x => `
     <tr>
-      <td><strong>${escapeHtml(x.repo?.full_name || '-')}</strong></td>
+      <td><strong>${ghEsc(x.repo?.full_name || '-')}</strong></td>
       <td>#${x.number}</td>
       <td>${escapeHtml(x.title)}</td>
       <td>${x.merged ? '<span class="pill ok">已合并</span>'
@@ -1607,12 +1673,20 @@ async function removeCollabOne(full, username) {
 // ============== 镜像同步状态 ==============
 async function loadMirrorSync() {
   const tbody = $('mirrorSyncTable');
-  const r = await window.api.call('GET', '/api/v1/admin/repos?limit=100');
-  if (!r?.ok) { tbody.innerHTML = '<tr><td colspan="5" class="empty">加载失败（需 admin token 且服务已启动）</td></tr>'; return; }
-  const repos = r.data?.data || [];
+  // 列表来源：新版 Gitea 用 admin/repos（全实例仓库）；旧版（1.22 无此端点）
+  // 回退到 repos/search（admin token 下返回全实例仓库，能覆盖其他用户的仓库）
+  const adminR = await window.api.call('GET', '/api/v1/admin/repos?limit=100');
+  let repos = adminR?.ok ? (adminR.data?.data || adminR.data || []) : null;
+  if (!repos || !Array.isArray(repos)) {
+    const sr = await window.api.call('GET', '/api/v1/repos/search?limit=100');
+    repos = sr?.ok ? (sr.data?.data || []) : [];
+  }
+  if (!Array.isArray(repos)) {
+    tbody.innerHTML = '<tr><td colspan="5" class="empty">加载失败（需服务已启动）</td></tr>';
+    return;
+  }
   // 只留启用了拉取/推送镜像的仓库（mirror 非空 = 拉取镜像；auto_mirror = 自动推送到远程镜像）
   const mirrored = repos.filter(x => x.mirror || x.auto_mirror);
-  // 逐仓库查 push_mirrors（远程镜像列表，含最近同步状态）
   const rows = [];
   for (const x of mirrored.slice(0, 30)) {
     const pm = await window.api.call('GET', `/api/v1/repos/${x.owner?.login}/${x.name}/push_mirrors`);
