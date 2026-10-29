@@ -670,3 +670,16 @@ test('AUDIT: 筛选/搜索输入框必须走 .search-box 结构（放大镜 + �
   assert.ok(/\.search-box:has\(input:not\(:placeholder-shown\)\)\s*\.clear/.test(css),
     'app.css 缺 .search-box:has(...) 规则 —— 筛选框 ✕ 按钮永远不会显示');
 });
+
+test('AUDIT: 下拉 select 统一自绘外观（appearance:none + chevron 背景 + 聚焦态，深浅主题共用变量）', () => {
+  const css = fs.readFileSync(path.join(RENDERER_DIR, 'app.css'), 'utf8');
+  const selRule = css.match(/^select\s*\{[^}]*\}/m);
+  assert.ok(selRule, 'app.css 缺全局 select 规则');
+  assert.ok(/appearance\s*:\s*none/.test(selRule[0]), 'select 未关 appearance —— 原生灰底 + 系统箭头没去掉');
+  assert.ok(/background-image/.test(selRule[0]) && /chevron|svg/i.test(selRule[0]), 'select 缺 chevron 背景图（灰箭头双主题可读）');
+  assert.ok(/background-position\s*:\s*right/.test(selRule[0]), 'select chevron 未定位到右侧');
+  assert.ok(/select\s*:focus\s*\{[^}]*border-color\s*:\s*var\(--primary\)/.test(css), 'select 缺聚焦主色描边（表单输入一致）');
+  // .form-row 的 8px 12px 会盖掉 32px 右留白，必须单独补回
+  assert.ok(/\.form-row\s+select\s*\{[^}]*padding-right\s*:\s*32px/.test(css),
+    'app.css 缺 .form-row select 的 32px 右留白 —— chevron 会压到文字');
+});

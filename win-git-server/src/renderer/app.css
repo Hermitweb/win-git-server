@@ -295,7 +295,9 @@ body {
 .form-row select,
 .form-row textarea {
   flex: 1; padding: 8px 12px;
-  background: var(--bg);
+  /* 必须写 background-color（长形式）—— 写 background: 简写会顺带把全局 select
+     规则里的 chevron 背景图重置成 none，.form-row 的 select 就只剩系统箭头灰底 */
+  background-color: var(--bg);
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -303,6 +305,8 @@ body {
   font-family: inherit;
   transition: border-color 0.12s, box-shadow 0.12s;
 }
+/* 全局 select 规则给 chevron 留了 32px 右 padding，.form-row 的 8px 12px 特异性更高会盖掉它 */
+.form-row select { padding-right: 32px; }
 .form-row input:focus,
 .form-row select:focus,
 .form-row textarea:focus {
@@ -312,6 +316,34 @@ body {
 }
 .form-row input::placeholder { color: var(--text-mute); }
 .form-row input[type="checkbox"] { width: auto; flex: 0; }
+
+/* ============ 下拉选框（统一外观，覆盖 .form-row 外的裸 select，如 gh-toolbar 里的筛选） ============
+   appearance:none 去掉原生灰底 + 系统箭头，改自绘 chevron（灰 #8a8f98 双主题都可读）；
+   背景 / 描边 / 聚焦全部走主题变量，深浅两套不用写两遍 */
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: var(--bg);
+  background-image: url("data:image/svg+xml;charset=UTF-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8f98' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 14px 14px;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 13px;
+  font-family: inherit;
+  padding: 8px 32px 8px 12px;
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+select:hover { border-color: var(--border-light); }
+select:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+/* 原生 option 在 Win 上弹系统菜单，跟随系统深浅无法全控，仅保证选中文字可读 */
+select option { background: var(--surface-1); color: var(--text); }
 
 /* ============ 按钮 ============ */
 .btn {
