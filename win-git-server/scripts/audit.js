@@ -607,3 +607,50 @@ test('AUDIT: .page.active 与 .toast 禁用 CSS animation（遮挡窗口动画�
   assert.ok(!/animation/.test(toastRule[0]),
     '.toast 带 animation —— 遮挡窗口下冻结在 slideIn 第一帧，提示永远不可见');
 });
+
+// ==== v1.2.6 切页黑屏回归：index.html 标签配平 + .page 必须平级 ====
+
+// 逐行统计 <div> 开闭，检测「某个 page 的闭合标签被吃掉后后续页面全部嵌套进它」这类结构性事故
+// （1.2.6 实机：page-users 漏 </div>，10 个后续页面 0×0 黑屏。纯正则门禁测不出来，必须逐行配平）
+function auditDivBalance(html, fileLabel) {
+  let depth = 0, firstNegative = -1;
+  const lines = html.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    const opens = (l.match(/<div(?![^>]*\/>)(\s|>)/g) || []).length;
+    const closes = (l.match(/<\/div>/g) || []).length;
+    depth += opens - closes;
+    if (depth < 0 && firstNegative < 0) firstNegative = i + 1;
+  }
+  assert.ok(depth >= 0, `${fileLabel}：div 净闭合数为负（多关了 ${Math.abs(depth)} 个）`);
+  assert.ok(firstNegative < 0, `${fileLabel}：第 ${firstNegative} 行 div 提前闭合（嵌套结构断裂）`);
+}
+
+// 在「.content」容器深度基准上，每个 .page 开标签必须落在同一深度 —— 嵌套进别的 page 即判失败
+function auditPagesFlat(html, fileLabel) {
+  const lines = html.split('\n');
+  let depth = 0;
+  const pageDepths = [];
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    const opens = (l.match(/<div(?![^>]*\/>)(\s|>)/g) || []).length;
+    const closes = (l.match(/<\/div>/g) || []).length;
+    depth += opens - closes;
+    const m = l.match(/class="page[^"]*"\s+id="(page-[^"]+)"/);
+    if (m) pageDepths.push({ id: m[1], depth, line: i + 1 });
+  }
+  assert.ok(pageDepths.length >= 13, `${fileLabel}：.page 数量异常（${pageDepths.length} < 13）`);
+  const base = Math.min(...pageDepths.map(p => p.depth));
+  const nested = pageDepths.filter(p => p.depth !== base);
+  assert.ok(nested.length === 0,
+    `${fileLabel}：${nested.length} 个 .page 嵌套在别的 .page 里（${nested.map(p => p.id + ' @L' + p.line).join('、')}）—— ` +
+    '父页 display:none 时子页 0×0，切过去就是黑屏');
+}
+
+test('AUDIT: index.html div 标签逐行配平（防「page-users 漏闭合 → 后续 10 页全黑」回归）', () => {
+  auditDivBalance(index, 'index.html');
+});
+
+test('AUDIT: index.html 所有 .page 平级（不得嵌套在其它 .page 内）', () => {
+  auditPagesFlat(index, 'index.html');
+});

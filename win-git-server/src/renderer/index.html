@@ -278,8 +278,14 @@
           <tbody id="userDetailTable"><tr><td colspan="3" class="empty">加载中...</td></tr></tbody>
         </table>
       </div>
+    </div>
 
-    <!-- Issue / PR 面板（跨仓库全局） -->
+    <!-- Issue / PR 面板（跨仓库全局）
+         注意：上方 page-users 必须在此闭合。v1.2.6 曾漏掉 page-users 的闭合标签，
+         导致后面 10 个 .page（issues/permissions/…/settings）全部嵌套在
+         page-users 里 —— 切到用户管理以外的任何页时，父级 page-users 是
+         display:none，所有子页 0×0 像素，视觉即「切页黑屏」。
+         回归门禁：scripts/audit.js「HTML 标签配平 / .page 必须是 .content 直接子元素」。 -->
     <div class="page" id="page-issues">
       <div class="card">
         <h2><span class="icon i-logs"></span> 全部 Issue <span class="hint"><button class="btn btn-ghost btn-sm" onclick="loadGlobalIssues()"><span class="icon i-restart"></span> 刷新</button></span></h2>

@@ -4,6 +4,28 @@ All notable changes to WinGitServer are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed —— 切页黑屏第四批反馈：`page-users` 缺闭合标签，10 个页面全部嵌套其中
+
+- **真凶定位**（CDP 实机复现）：`index.html` 里 `#page-users` 的 `</div>` 在
+  v1.2.6 新增页面时**漏写了一个**，浏览器容错解析把后续的
+  `page-issues / page-permissions / page-mirrorStatus / page-mirror /
+  page-storage / page-giteaCfg / page-ai / page-backup / page-logs /
+  page-settings` 全嵌套进了 `#page-users` 内部。切到「用户管理」以外的任意
+  页时，父级 `#page-users` 是 `display:none` → 10 个子页 `offsetWidth/Height`
+  全为 0，**视觉上就是内容区一片黑**（`opacity:1`、DOM 齐全、零报错 ——
+  与前三批黑屏症状完全相同，但根因是 HTML 嵌套而非 CSS 动画）。
+  只有仪表盘 / 仓库管理 / 用户管理（三者是 `.content` 直接子元素）能出内容。
+- **修复**：补上缺失的 `</div>`（13 个 `.page` 全部回到 `.content` 直接子
+  级），HTML 注释写明事故与禁令。
+- **防复发**：`scripts/audit.js` 新增 2 条门禁 ——
+  ① `index.html` 逐行 div 配平（净闭合数 ≥ 0 且无提前闭合行）；
+  ② 所有 `.page` 必须落在同一嵌套深度（嵌套进其它 `.page` 即测试失败）。
+  用旧版 HEAD 的 HTML 跑新门禁：立即报出 10 个嵌套页；修复后 309/309 全绿。
+- **验证**：dev 模式 CDP 走一遍 13 页 —— 全部 `rootVisible:true`、
+  `opacity:1`、正文内容正常（截图：Issue/PR 页表格与空态文案完整可见）。
+
 ## [1.2.6] - 2026-10-28
 
 ### Fixed / Changed —— 工程化整合 + 细节打磨
