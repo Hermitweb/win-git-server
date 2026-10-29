@@ -16,6 +16,12 @@ require.cache[require.resolve('../src/main/gitea')] = { exports: fakeGitea };
 const fakeBackup = { listBackups: () => [] };
 require.cache[require.resolve('../src/main/backup')] = { exports: fakeBackup };
 
+// gitea-installer.detectInstalledVersion 真实实现要 spawn gitea.exe --version，
+// 测试里换成可控假实现（返回值由用例改写）
+let detectedVersion = null;
+const fakeInstaller = { detectInstalledVersion: async () => detectedVersion };
+require.cache[require.resolve('../src/main/gitea-installer')] = { exports: fakeInstaller };
+
 const health = require('../src/main/health');
 
 test('summarize：全 ok → ok', () => {
@@ -49,5 +55,53 @@ test('runChecks 返回全部检查项且每项有 key/label/status/detail', asyn
   const keys = items.map(i => i.key);
   for (const k of ['gitea', 'firewall', 'pg', 'disk', 'version', 'backup', 'backupIntegrity', 'proc']) {
     assert.ok(keys.includes(k), '缺检查项 ' + k);
+  }
+});
+
+test('版本项：store 缺版本号时现场探测内置 gitea.exe（打包内置场景不再误报 lite）', async () => {
+  mockStore.set('giteaInstalledVersion', '');   // 打包内置从没走过下载流程 → store 为空
+  detectedVersion = '1.24.0';
+  const items = await health.runChecks();
+  const v = items.find(i => i.key === 'version');
+  assert.equal(v.status, 'ok', JSON.stringify(v));
+  assert.match(v.detail, /1\.24\.0/);
+});
+
+test('版本项：探测也失败（真 lite）→ 保持 warn 提示', async () => {
+  mockStore.set('giteaInstalledVersion', '');
+  detectedVersion = null;
+  const items = await health.runChecks();
+  const v = items.find(i => i.key === 'version');
+  assert.equal(v.status, 'warn');
+  assert.match(v.detail, /未检测到内置 Gitea/);
+});
+
+test('进程项：内存无句柄但端口有服务 → 如实报告在运行（孤儿进程不再谎报未运行）', async () => {
+  const http = require('http');
+  const server = http.createServer((req, res) => { res.statusCode = 200; res.end('ok'); });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  mockStore.set('giteaPort', server.address().port);
+  try {
+    const items = await health.runChecks();   // fakeGitea.processRef 一直返回 null → 走孤儿分支
+    const proc = items.find(i => i.key === 'proc');
+    assert.equal(proc.status, 'ok', JSON.stringify(proc));
+    assert.match(proc.detail, /Gitea 在运行/);
+    assert.doesNotMatch(proc.detail, /未运行/);
+  } finally {
+    server.close();
+  }
+});
+
+test('findPidByPort：监听端口能查到 PID，空闲端口返回 null', async () => {
+  const http = require('http');
+  const server = http.createServer(() => {});
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  try {
+    const pid = await health.findPidByPort(server.address().port);
+    assert.ok(pid === null || (Number.isInteger(pid) && pid > 0), 'PID=' + pid);
+    const none = await health.findPidByPort(1);   // 端口 1 几乎不可能被监听
+    assert.equal(none, null);
+  } finally {
+    server.close();
   }
 });

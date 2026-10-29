@@ -5,6 +5,7 @@ const path = require('path');
 const store = require('./store');
 const network = require('./network');
 const gitea = require('./gitea');
+const giteaInstaller = require('./gitea-installer');
 const backup = require('./backup');
 const storageInfo = require('./storage-info');
 
@@ -17,6 +18,31 @@ function probePort(host, port, timeoutMs = 1000) {
     s.setTimeout(timeoutMs, () => fin(false));
     s.on('connect', () => fin(true));
     s.on('error', () => fin(false));
+  });
+}
+
+/** 查监听指定端口的进程 PID（Get-NetTCPConnection，3s 兜底；查不到返回 null） */
+function findPidByPort(port) {
+  return new Promise(resolve => {
+    let ps;
+    try {
+      ps = require('child_process').spawn('powershell.exe', [
+        '-NoProfile', '-NonInteractive', '-Command',
+        `(Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | ` +
+        'Select-Object -First 1).OwningProcess'
+      ], { windowsHide: true });
+    } catch { return resolve(null); }
+    let out = '';
+    let settled = false;
+    const fin = (v) => { if (!settled) { settled = true; try { ps.kill(); } catch {} resolve(v); } };
+    const timer = setTimeout(() => fin(null), 3000);
+    ps.stdout.on('data', d => { out += d; });
+    ps.on('error', () => { clearTimeout(timer); fin(null); });
+    ps.on('exit', () => {
+      clearTimeout(timer);
+      const n = parseInt((out || '').trim(), 10);
+      fin(Number.isFinite(n) && n > 0 ? n : null);
+    });
   });
 }
 
@@ -86,7 +112,13 @@ async function runChecks() {
   } catch { /* 磁盘检查失败不影响其它项 */ }
 
   // 5) Gitea 版本
-  const ver = store.get('giteaInstalledVersion') || '';
+  // 打包内置 / 手动放置的 gitea.exe 从不走下载流程，store 里没人写版本号 ——
+  // 只认 store 会永远误报「lite 版未下载」。store 缺失时现场探测一次
+  // （detectInstalledVersion 成功后会写回 store，之后不再 spawn）
+  let ver = store.get('giteaInstalledVersion') || '';
+  if (!ver) {
+    try { ver = (await giteaInstaller.detectInstalledVersion()) || ''; } catch { /* 探测失败按未检出处理 */ }
+  }
   const verStatus = {
     key: 'version', label: 'Gitea 版本',
     status: ver ? 'ok' : 'warn',
@@ -122,6 +154,8 @@ async function runChecks() {
   } catch { /* 备份目录不可读不影响其它项 */ }
 
   // 8) Gitea 进程资源（团队大仓多时 PG/Gitea 吃内存是常见故障，看得见才好查）
+  // 内存句柄只在「本次应用亲手拉起」时存在；应用被强杀 / 崩溃后 Gitea 会变成
+  // 孤儿继续服务（HTTP 探测照常通过），此时不能再谎报「未运行」
   let proc = { key: 'proc', label: '进程资源', status: 'ok', detail: 'Gitea 未运行' };
   try {
     const p = gitea.processRef ? gitea.processRef() : null;
@@ -135,6 +169,14 @@ async function runChecks() {
           detail: `RSS ${mb} MB` + (mb > 1024 ? '，偏高建议观察日志' : '')
         };
       }
+    } else if (giteaPing.ok) {
+      // 端口在响应但句柄不在：上次会话遗留 / 外部启动的 Gitea 还在服务
+      const pid = await findPidByPort(giteaPort);
+      proc = {
+        key: 'proc', label: '进程资源', status: 'ok',
+        detail: (pid ? `Gitea 在运行（PID ${pid}）` : 'Gitea 在运行')
+          + ' · 非本次启动，内存/CPU 不采样；在应用内重启服务可接管'
+      };
     }
   } catch { /* 资源读取失败不影响其它项 */ }
 
@@ -202,4 +244,4 @@ function giteaProcStats() {
   });
 }
 
-module.exports = { runChecks, summarize, pingGitea, probePort, giteaProcStats };
+module.exports = { runChecks, summarize, pingGitea, probePort, findPidByPort, giteaProcStats };
