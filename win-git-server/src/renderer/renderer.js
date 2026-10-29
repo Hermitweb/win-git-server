@@ -54,6 +54,51 @@ function escapeHtml(s) {
 // GitHub 区沿用同一转义实现（别名保留旧调用点；放顶部避免 const 不提升）
 const ghEsc = escapeHtml;
 
+// ============ 应用内文本输入弹窗（替代 window.prompt） ============
+// Electron 不支持 window.prompt —— 调了就抛「prompt() is and will not be
+// supported」异步错误并落进渲染端错误日志（1.2.6 实机反馈：转移仓库 / 用户改密 /
+// Gitea 版本升级三处都踩过）。统一走 #textAsk 弹窗：Esc 取消（resolve null）、
+// 回车 / 确定提交（resolve 输入值）。调用方语义与 prompt 等价：取消 → null，
+// 空白提交 → ''，两者在现有的 falsy 判断里行为不变。
+let textAskResolve = null;
+async function askText(opts = {}) {
+  const box = $('textAsk');
+  const input = $('textAskInput');
+  if (!box || !input) return null;
+  $('textAskTitle').textContent = opts.title || '';
+  $('textAskDesc').textContent = opts.desc || '';
+  input.value = opts.defaultValue || '';
+  input.placeholder = opts.placeholder || '';
+  box.style.display = '';
+  input.focus();
+  input.select();
+  return new Promise((resolve) => {
+    textAskResolve = (v) => { textAskResolve = null; resolve(v); };
+  });
+}
+function closeTextAsk() {
+  if (textAskResolve) textAskResolve(null);
+  const box = $('textAsk');
+  if (box) box.style.display = 'none';
+}
+function submitTextAsk() {
+  const input = $('textAskInput');
+  if (textAskResolve) textAskResolve(input ? input.value : '');
+  const box = $('textAsk');
+  if (box) box.style.display = 'none';
+}
+// 输入框内：回车提交 / Esc 取消；document 层兜底（焦点在按钮上时 Esc 也生效）
+const taInput0 = $('textAskInput');
+if (taInput0) {
+  taInput0.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); submitTextAsk(); }
+    else if (e.key === 'Escape') { e.preventDefault(); closeTextAsk(); }
+  });
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && textAskResolve && document.activeElement !== $('textAskInput')) closeTextAsk();
+});
+
 function fmtSize(bytes) {
   if (!bytes) return '0 B';
   if (bytes < 1024) return bytes + ' B';
@@ -1168,7 +1213,10 @@ async function transferRepo() {
   const target = ($('editRepoTransfer').value || '').trim();
   if (!target) return toast('请填写目标用户 / 组织名', false);
   if (!confirm(`确认把 ${repoEditTarget} 转移给「${target}」？\n转移后克隆地址会变成 ${target}/…，所有同事的远程地址都要更新。`)) return;
-  const typed = prompt(`高危操作确认：请输入完整仓库名（${repoEditTarget}）以继续`);
+  const typed = await askText({
+    title: '高危操作确认',
+    desc: `请输入完整仓库名（${repoEditTarget}）以继续转移`,
+  });
   if (typed !== repoEditTarget) return toast('输入不一致，已取消转移', false);
   const [owner, repo] = repoEditTarget.split('/');
   const r = await window.api.call('POST', `/api/v1/repos/${owner}/${repo}/transfer`, { new_owner: target });
@@ -1844,7 +1892,11 @@ document.addEventListener('click', async (e) => {
 
 /** 改密：新密码在输入框里给，走 CLI（OpenAPI 改不了别人的密码） */
 async function userChangePwd(login) {
-  const input = window.prompt(`为用户 ${login} 设置新密码（≥8 位，字母+数字）：`);
+  const input = await askText({
+    title: `为用户 ${login} 设置新密码`,
+    desc: '至少 8 位，需同时包含字母和数字。',
+    placeholder: '新密码',
+  });
   if (!input) return;
   const pw = await window.api.validatePassword(input);
   if (!pw.ok) return toast('密码不符合策略：' + pw.reason, false);
@@ -2890,7 +2942,11 @@ async function giteaInstallUpgrade() {
   if (!confirm('升级 Gitea 会重启服务，并保留旧版本为 .bak。是否继续？')) return;
   const st = await window.api.giteaInstallStatus();
   if (!st?.installed) return toast('未安装 Gitea，无法升级', false);
-  const target = prompt(`目标版本（默认 ${st.defaultVersion}）：`, st.defaultVersion);
+  const target = await askText({
+    title: '升级 Gitea',
+    desc: `目标版本（默认 ${st.defaultVersion}，留空 = 默认版本）：`,
+    defaultValue: st.defaultVersion,
+  });
   if (!target) return;
   toast('开始升级…', 'warn');
   const r = await window.api.giteaInstallUpgrade(target);

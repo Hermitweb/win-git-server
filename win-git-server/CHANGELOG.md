@@ -6,6 +6,23 @@ All notable changes to WinGitServer are documented here. Format follows
 
 ## [Unreleased]
 
+### Fixed —— 「异步错误：prompt() is and will not be supported」
+
+- **真凶**：渲染端有 3 处在用 `window.prompt`（转移仓库二次确认 / 用户改密 /
+  Gitea 版本升级），而 **Electron 的 Chromium 直接不支持 `prompt()`** —— 一调用
+  就抛未处理错误，被渲染端错误持久化落进
+  `%APPDATA%/WinGitServer/logs/renderer-errors.log`（实机日志里正是
+  `at giteaInstallUpgrade (renderer.js:2893)`）。
+- **修复**：新增应用内文本输入弹窗 `#textAsk`（`askText({title, desc,
+  defaultValue})` → Promise；Esc 取消 resolve null，回车 / 确定提交，输入框
+  自动聚焦并全选），三处调用点全部改走 `askText`，语义与原 `prompt` 等价
+  （取消 → null，空白 → falsy 判断不变）。
+- **防复发**：`scripts/audit.js` 新增门禁 —— 渲染端源码（注释 / 字符串已剔除）
+  出现任何裸 `prompt(` 调用即测试失败；弹窗节点与 `askText` 缺失也判失败。
+- **验证**：dev 构建 CDP 实测 5 条路径（回车提交 / 输入框内 Esc / 按钮焦点
+  Esc / 取消按钮 / 默认值预填）全部按预期 resolve，3 处旧调用点确认清零；
+  312/312 全绿。
+
 ### 界面细节 —— 筛选/搜索输入框统一为带放大镜 + 一键清空的 `.search-box`
 
 - 仓库管理「按名称筛选」、Issue/PR「按标题/仓库筛选」、GitHub 镜像「按名称

@@ -683,3 +683,32 @@ test('AUDIT: 下拉 select 统一自绘外观（appearance:none + chevron 背景
   assert.ok(/\.form-row\s+select\s*\{[^}]*padding-right\s*:\s*32px/.test(css),
     'app.css 缺 .form-row select 的 32px 右留白 —— chevron 会压到文字');
 });
+
+test('AUDIT: 渲染端禁用 window.prompt（Electron 不支持，调了就抛「prompt() is and will not be supported」异步错误；统一走 askText）', () => {
+  // 裸 prompt( / window.prompt( 调用（排除注释与字符串字面量 —— 注释/字符串里写
+  // 这个报错原文不算调用）—— 历史调用点：转移仓库二次确认 / 用户改密 / Gitea 版本升级，
+  // 全部已改 askText。
+  const strip = (line, isHtml) => {
+    let l = line.replace(/\/\/.*$/, '');
+    if (isHtml) l = l.replace(/<!--.*?-->/g, '');  // 单行 HTML 注释（跨行的由下方状态机处理）
+    l = l.replace(/'[^']*'|"[^"]*"/g, '');          // 字符串字面量（含 quoted 报错文案）
+    return l;
+  };
+  const bare = [];
+  const scan = (f, isHtml) => {
+    let inHtmlComment = false;
+    f.split('\n').forEach((l, i) => {
+      let m = l.match(/<!--/); if (m && !inHtmlComment) inHtmlComment = true;
+      if (inHtmlComment && /-->/g.test(l)) inHtmlComment = false;
+      if (inHtmlComment) return;
+      if (/\bprompt\s*\(/.test(strip(l, isHtml))) {
+        bare.push(`${f === renderer ? 'renderer.js' : 'index.html'} L${i + 1}: ${l.trim().slice(0, 80)}`);
+      }
+    });
+  };
+  scan(renderer, false);
+  scan(index, true);
+  assert.ok(bare.length === 0, `渲染端仍在使用 window.prompt（Electron 直接抛未处理错误）：\n  ${bare.join('\n  ')}`);
+  assert.ok(renderer.includes('function askText'), 'renderer.js 缺 askText 文本弹窗（prompt 替代件）');
+  assert.ok(index.includes('id="textAsk"'), 'index.html 缺 #textAsk 弹窗节点');
+});
