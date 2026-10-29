@@ -395,6 +395,8 @@ async function openGlobalSearch() {
   const input = $('globalSearchInput');
   if (!box || !input) return;
   input.value = '';
+  const clr = box.querySelector('.search-clear');
+  if (clr) clr.style.display = 'none';
   $('globalSearchResults').innerHTML = '<div class="empty" style="padding:14px">输入开始搜索…</div>';
   box.style.display = '';
   input.focus();
@@ -466,13 +468,28 @@ document.addEventListener('keydown', async (e) => {
   if (e.key === 'Escape') { e.preventDefault(); closeGlobalSearch(); }
   if (e.key === 'Enter') { e.preventDefault(); doGlobalSearch(); }
 });
-// 搜索框输入 200ms 防抖自动查
+// 搜索框输入 200ms 防抖自动查；顺带同步「清空 X」按钮显隐
 document.addEventListener('input', (e) => {
   if (e.target && e.target.id === 'globalSearchInput') {
+    const clr = e.target.closest('#globalSearch')?.querySelector('.search-clear');
+    if (clr) clr.style.display = e.target.value ? 'flex' : 'none';
     clearTimeout(window.__gsTimer);
     window.__gsTimer = setTimeout(doGlobalSearch, 200);
   }
 });
+// 全局搜索的「清空 X」：清空后立刻回「输入开始搜索…」并聚焦
+{
+  const gsInput = $('globalSearchInput');
+  const gsClear = $('globalSearch')?.querySelector('.search-clear');
+  if (gsClear && gsInput) {
+    gsClear.addEventListener('click', () => {
+      gsInput.value = '';
+      gsClear.style.display = 'none';
+      gsInput.focus();
+      doGlobalSearch();
+    });
+  }
+}
 
 // ============== 局域网访问卡片 ==============
 async function refreshLanCard() {

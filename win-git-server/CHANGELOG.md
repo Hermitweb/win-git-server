@@ -6,6 +6,19 @@ All notable changes to WinGitServer are documented here. Format follows
 
 ## [Unreleased]
 
+### 界面细节 —— 筛选/搜索输入框统一为带放大镜 + 一键清空的 `.search-box`
+
+- 仓库管理「按名称筛选」、Issue/PR「按标题/仓库筛选」、GitHub 镜像「按名称
+  筛选」三处裸 `<input>` 统一包进 `.search-box`：左侧放大镜图标、聚焦态与
+  表单输入一致（主色描边 + 柔光）；**有内容时右侧出现 ✕ 一键清空**
+  （纯 CSS `:has(input:not(:placeholder-shown))` 显隐，✕ 带 `pointer-events`
+  不挡输入），点 ✕ 立即清空并刷新列表。
+- Ctrl+K 全局搜索弹窗同规格：放大镜 + 输入有值时出现 ✕，清空后聚焦回输入
+  框并回到「输入开始搜索…」空态（renderer.js 两处接线：input 事件同步
+  显隐、click 清空）。
+- `scripts/audit.js` 新增门禁：三处筛选框必须是 `.search-box` 结构、全局
+  搜索必须接 `.search-clear`、CSS 的 `:has` 显隐规则不得缺失。310/310。
+
 ### Fixed —— 切页黑屏第四批反馈：`page-users` 缺闭合标签，10 个页面全部嵌套其中
 
 - **真凶定位**（CDP 实机复现）：`index.html` 里 `#page-users` 的 `</div>` 在

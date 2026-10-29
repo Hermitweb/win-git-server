@@ -213,7 +213,11 @@
       <div class="card">
         <h2>仓库列表 <span class="hint"><button class="btn btn-ghost btn-sm" onclick="loadRepos()"><span class="icon i-restart"></span> 刷新</button></span></h2>
         <div class="gh-toolbar">
-          <input id="repoFilter" placeholder="按名称筛选…" oninput="renderRepoTable()" style="max-width:260px" />
+          <div class="search-box">
+            <span class="icon i-search"></span>
+            <input id="repoFilter" placeholder="按名称筛选…" oninput="renderRepoTable()" />
+            <button class="clear" title="清空筛选" onclick="this.previousElementSibling.value='';renderRepoTable()"><span class="icon i-close"></span></button>
+          </div>
         </div>
         <table><thead><tr><th>名称</th><th>可见性</th><th>克隆地址</th><th>最近更新</th><th>操作</th></tr></thead>
           <tbody id="repoTable"><tr><td colspan="5" class="empty">加载中...</td></tr></tbody></table>
@@ -290,7 +294,11 @@
       <div class="card">
         <h2><span class="icon i-logs"></span> 全部 Issue <span class="hint"><button class="btn btn-ghost btn-sm" onclick="loadGlobalIssues()"><span class="icon i-restart"></span> 刷新</button></span></h2>
         <div class="gh-toolbar">
-          <input id="issueFilter" placeholder="按标题 / 仓库筛选…" oninput="renderGlobalIssues()" style="max-width:240px" />
+          <div class="search-box">
+            <span class="icon i-search"></span>
+            <input id="issueFilter" placeholder="按标题 / 仓库筛选…" oninput="renderGlobalIssues()" />
+            <button class="clear" title="清空筛选" onclick="this.previousElementSibling.value='';renderGlobalIssues()"><span class="icon i-close"></span></button>
+          </div>
           <label class="gh-hint" style="display:flex;align-items:center;gap:6px">状态
             <select id="issueState" onchange="loadGlobalIssues()">
               <option value="all">全部</option>
@@ -412,7 +420,11 @@
       <div class="card" id="ghRepoCard" style="display:none">
         <h2>GitHub 仓库管理</h2>
         <div class="gh-toolbar">
-          <input id="ghFilter" placeholder="按名称筛选…" oninput="renderGhRepos()" style="flex:1;min-width:160px" />
+          <div class="search-box grow">
+            <span class="icon i-search"></span>
+            <input id="ghFilter" placeholder="按名称筛选…" oninput="renderGhRepos()" />
+            <button class="clear" title="清空筛选" onclick="this.previousElementSibling.value='';renderGhRepos()"><span class="icon i-close"></span></button>
+          </div>
           <button class="btn btn-default" onclick="ghToggleCreate()"><span class="icon i-plus"></span> 新建仓库</button>
           <button class="btn btn-default" onclick="ghLoadRepos(1)"><span class="icon i-restart"></span> 刷新列表</button>
         </div>
@@ -932,9 +944,10 @@
 <!-- 全局搜索（Ctrl/Cmd + K）：仓库 / 用户 / Issue 三合一 -->
 <div id="globalSearch" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:100;padding-top:12vh">
   <div style="max-width:640px;margin:0 auto;background:var(--bg,#14171c);border:1px solid var(--border);border-radius:10px;overflow:hidden">
-    <div style="display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--border)">
-      <span class="icon i-search" style="color:var(--text-mute)"></span>
-      <input id="globalSearchInput" placeholder="搜索仓库 / 用户 / Issue，回车跳到结果" style="flex:1;background:transparent;border:none;outline:none;color:var(--text);font-size:14px" />
+    <div style="display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--border);position:relative">
+      <span class="icon i-search" style="color:var(--text-mute);position:absolute;left:14px;pointer-events:none"></span>
+      <input id="globalSearchInput" placeholder="搜索仓库 / 用户 / Issue，回车跳到结果" style="flex:1;background:transparent;border:none;outline:none;color:var(--text);font-size:14px;padding-left:24px" />
+      <button class="search-clear" title="清空" style="display:none;width:22px;height:22px;padding:0;border:none;border-radius:50%;background:transparent;color:var(--text-mute);cursor:pointer;align-items:center;justify-content:center;font-size:12px"><span class="icon i-close" style="width:12px;height:12px"></span></button>
       <span class="gh-hint" style="margin:0;font-size:11px">Esc 关闭</span>
     </div>
     <div id="globalSearchResults" style="max-height:50vh;overflow:auto"></div>

@@ -654,3 +654,19 @@ test('AUDIT: index.html div 标签逐行配平（防「page-users 漏闭合 → 
 test('AUDIT: index.html 所有 .page 平级（不得嵌套在其它 .page 内）', () => {
   auditPagesFlat(index, 'index.html');
 });
+
+test('AUDIT: 筛选/搜索输入框必须走 .search-box 结构（放大镜 + 可一键清空，无值时 ✕ 自动隐藏）', () => {
+  // repoFilter / issueFilter / ghFilter 三处筛选框必须是 search-box 包装（裸 <input> 回归即黑点）
+  for (const fid of ['repoFilter', 'issueFilter', 'ghFilter']) {
+    const m = index.match(new RegExp(`<div class="search-box[^"]*">\\s*<span class="icon i-search"></span>\\s*<input id="${fid}"[^>]*>\\s*<button class="clear"[^>]*>.*?</button>\\s*</div>`, 's'));
+    assert.ok(m, `index.html：#${fid} 未包在 .search-box 里（放大镜/清空 ✕ 结构缺失）`);
+  }
+  // 全局搜索弹窗的清空按钮（JS 控制显隐，不靠 :has）
+  assert.ok(/class="search-clear"/.test(index), 'index.html：全局搜索弹窗缺 .search-clear 按钮');
+  assert.ok(renderer.includes('globalSearchInput'), 'renderer.js 缺全局搜索输入框引用');
+  assert.ok(/\.search-clear\b/.test(renderer), 'renderer.js：全局搜索清空按钮未接线（input 事件同步显隐 + click 清空）');
+  // CSS 侧：:has(input:not(:placeholder-shown)) 是 .search-box ✕ 显隐的唯一机制，删了 ✕ 就再也不会出现
+  const css = fs.readFileSync(path.join(RENDERER_DIR, 'app.css'), 'utf8');
+  assert.ok(/\.search-box:has\(input:not\(:placeholder-shown\)\)\s*\.clear/.test(css),
+    'app.css 缺 .search-box:has(...) 规则 —— 筛选框 ✕ 按钮永远不会显示');
+});
