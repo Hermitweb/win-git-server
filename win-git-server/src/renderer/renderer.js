@@ -630,7 +630,9 @@ $('btnStart').onclick = safeCall(async () => {
   try {
     const r = await window.api.start();
     if (r.ok) {
-      toast(r.firstTime ? '首启初始化完成，已拉起 Gitea' : 'Gitea 启动成功', true);
+      toast(r.alreadyRunning ? '服务已在运行（PostgreSQL + Gitea 均就绪）'
+        : r.firstTime ? '首启初始化完成，服务已全部拉起'
+        : '服务启动成功（PostgreSQL + Gitea）', true);
       // 启动成功后所有依赖 Gitea 的展示数据全部刷新
       refreshStatus();
       loadDashboard();
@@ -657,16 +659,28 @@ $('btnStart').onclick = safeCall(async () => {
 });
 
 $('btnStop').onclick = safeCall(async () => {
-  await window.api.stop();
-  toast('已停止');
-  await refreshStatus();
+  const btn = $('btnStop');
+  btn.disabled = true;
+  try {
+    // 与「启动服务」对称的全停：Gitea（含遗留孤儿进程）+ PostgreSQL
+    const r = await window.api.stop();
+    const pgOk = r && r.pg && r.pg.ok !== false;
+    toast(pgOk ? '已停止全部服务（Gitea + PostgreSQL）' : 'Gitea 已停止（PostgreSQL 停止失败，可手动关闭）', pgOk);
+    await refreshStatus();
+    await refreshServiceStatus();
+  } finally {
+    btn.disabled = false;
+  }
 });
 
+/** 顶部状态点：以 Gitea 运行态为准，PG 异常在文字里如实标出 */
 async function refreshStatus() {
-  const s = await window.api.status();
+  const s = await window.api.serviceStatus();
   if (!s) return;
-  $('dot').className = 'dot ' + (s.running ? 'on' : 'off');
-  $('statusText').textContent = s.running ? '运行中' : '已停止';
+  const gOk = !!(s.gitea && s.gitea.running);
+  const pOk = !!(s.pg && s.pg.ok);
+  $('dot').className = 'dot ' + (gOk ? 'on' : 'off');
+  $('statusText').textContent = gOk ? (pOk ? '运行中' : '运行中（PG 异常）') : '已停止';
 }
 
 // ============== 配置 ==============

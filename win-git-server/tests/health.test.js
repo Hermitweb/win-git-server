@@ -9,7 +9,13 @@ require.cache[require.resolve('../src/main/store')] = { exports: mockStore };
 
 // gitea.isRunning() 必须可注入：health.js 会 require('./gitea')，
 // 测试里把它换成假的（真 gitea.js 会拉 electron 依赖链）
-const fakeGitea = { isRunning: () => true, getLogFiles: () => [], processRef: () => null };
+// findPidByPort 同理 —— 真实实现（PowerShell）在 gitea.js 里，孤儿分支测试给固定值
+const fakeGitea = {
+  isRunning: () => true,
+  getLogFiles: () => [],
+  processRef: () => null,
+  findPidByPort: async () => 4242
+};
 require.cache[require.resolve('../src/main/gitea')] = { exports: fakeGitea };
 
 // backup.listBackups 真实实现要读备份目录，测试里给空列表（跳过演练分支）
@@ -86,21 +92,8 @@ test('进程项：内存无句柄但端口有服务 → 如实报告在运行（
     const proc = items.find(i => i.key === 'proc');
     assert.equal(proc.status, 'ok', JSON.stringify(proc));
     assert.match(proc.detail, /Gitea 在运行/);
+    assert.match(proc.detail, /4242/, '应带上注入的 PID');
     assert.doesNotMatch(proc.detail, /未运行/);
-  } finally {
-    server.close();
-  }
-});
-
-test('findPidByPort：监听端口能查到 PID，空闲端口返回 null', async () => {
-  const http = require('http');
-  const server = http.createServer(() => {});
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  try {
-    const pid = await health.findPidByPort(server.address().port);
-    assert.ok(pid === null || (Number.isInteger(pid) && pid > 0), 'PID=' + pid);
-    const none = await health.findPidByPort(1);   // 端口 1 几乎不可能被监听
-    assert.equal(none, null);
   } finally {
     server.close();
   }

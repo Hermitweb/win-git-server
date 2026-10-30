@@ -21,30 +21,8 @@ function probePort(host, port, timeoutMs = 1000) {
   });
 }
 
-/** 查监听指定端口的进程 PID（Get-NetTCPConnection，3s 兜底；查不到返回 null） */
-function findPidByPort(port) {
-  return new Promise(resolve => {
-    let ps;
-    try {
-      ps = require('child_process').spawn('powershell.exe', [
-        '-NoProfile', '-NonInteractive', '-Command',
-        `(Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | ` +
-        'Select-Object -First 1).OwningProcess'
-      ], { windowsHide: true });
-    } catch { return resolve(null); }
-    let out = '';
-    let settled = false;
-    const fin = (v) => { if (!settled) { settled = true; try { ps.kill(); } catch {} resolve(v); } };
-    const timer = setTimeout(() => fin(null), 3000);
-    ps.stdout.on('data', d => { out += d; });
-    ps.on('error', () => { clearTimeout(timer); fin(null); });
-    ps.on('exit', () => {
-      clearTimeout(timer);
-      const n = parseInt((out || '').trim(), 10);
-      fin(Number.isFinite(n) && n > 0 ? n : null);
-    });
-  });
-}
+// 端口→PID 查询实现在 gitea.js（孤儿接管也用它），这里复用同一份
+const findPidByPort = gitea.findPidByPort;
 
 /** 带超时的 Gitea API 探测，返回 {ok, ms, error} */
 async function pingGitea(timeoutMs = 2500) {

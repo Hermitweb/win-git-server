@@ -163,25 +163,148 @@ function buildStartArgs(iniPath, dataDir) {
   return ['web', '-c', iniPath, '--work-path', dataDir];
 }
 
+// ============== 端口 / 进程探测（孤儿接管用） ==============
+
+/** 查监听指定端口的进程 PID（Get-NetTCPConnection，8s 兜底 —— PowerShell 冷启动就要 2-3s；查不到返回 null） */
+function findPidByPort(port) {
+  return new Promise(resolve => {
+    let ps;
+    try {
+      ps = spawn('powershell.exe', [
+        '-NoProfile', '-NonInteractive', '-Command',
+        `(Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | ` +
+        'Select-Object -First 1).OwningProcess'
+      ], { windowsHide: true });
+    } catch { return resolve(null); }
+    let out = '';
+    let settled = false;
+    const fin = (v) => { if (!settled) { settled = true; try { ps.kill(); } catch {} resolve(v); } };
+    const timer = setTimeout(() => fin(null), 8000);
+    ps.stdout.on('data', d => { out += d; });
+    ps.on('error', () => { clearTimeout(timer); fin(null); });
+    ps.on('exit', () => {
+      clearTimeout(timer);
+      const n = parseInt((out || '').trim(), 10);
+      fin(Number.isFinite(n) && n > 0 ? n : null);
+    });
+  });
+}
+
+/** 查 PID 对应的进程名（Get-Process，8s 兜底；查不到返回 null） */
+function getProcName(pid) {
+  return new Promise(resolve => {
+    let ps;
+    try {
+      ps = spawn('powershell.exe', [
+        '-NoProfile', '-NonInteractive', '-Command',
+        `(Get-Process -Id ${pid} -ErrorAction SilentlyContinue).ProcessName`
+      ], { windowsHide: true });
+    } catch { return resolve(null); }
+    let out = '';
+    let settled = false;
+    const fin = (v) => { if (!settled) { settled = true; try { ps.kill(); } catch {} resolve(v); } };
+    const timer = setTimeout(() => fin(null), 8000);
+    ps.stdout.on('data', d => { out += d; });
+    ps.on('error', () => { clearTimeout(timer); fin(null); });
+    ps.on('exit', () => {
+      clearTimeout(timer);
+      const name = (out || '').trim().split(/\r?\n/).filter(Boolean).pop() || '';
+      fin(name || null);
+    });
+  });
+}
+
+/** 探测 Gitea healthz 是否就绪（用于区分「句柄在但假活」） */
+async function probeHealthz(timeoutMs = 1500) {
+  const fetch = require('node-fetch');
+  try {
+    const res = await fetch(`http://127.0.0.1:${store.get('giteaPort')}/api/healthz`,
+      { signal: AbortSignal.timeout(timeoutMs) });
+    return res.status === 200;
+  } catch { return false; }
+}
+
+/** 等端口释放（杀掉进程后 listen 状态不会立即消失） */
+async function waitPortFree(port, timeoutMs = 6000) {
+  const net = require('net');
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const free = await new Promise(resolve => {
+      const s = net.connect({ host: '127.0.0.1', port });
+      let done = false;
+      const fin = (v) => { if (!done) { done = true; s.destroy(); resolve(v); } };
+      s.setTimeout(500, () => fin(true));
+      s.on('connect', () => fin(false));
+      s.on('error', () => fin(true));
+    });
+    if (free) return true;
+    await new Promise(r => setTimeout(r, 300));
+  }
+  return false;
+}
+
 /**
- * 启动服务。
+ * 接管配置端口上的遗留 Gitea：上次会话被强杀/崩溃后，gitea.exe 会变成
+ * 孤儿继续占着端口 —— 不清掉它，新 spawn 的进程绑不上端口，而端口探测
+ * 又会被孤儿「骗」成启动成功。只杀 gitea.exe 自己的进程；
+ * 端口被其他程序占用时绝不动手（交给 ensureGiteaPortFree 换端口）。
+ * @returns {Promise<{killed:boolean, occupier?:{pid:number,name:string}}>}
+ */
+async function killOrphanOnPort(port) {
+  if (!port) return { killed: false };
+  const pid = await findPidByPort(port);
+  if (!pid) return { killed: false };
+  const name = await getProcName(pid);
+  if (!name || !/^gitea(\.exe)?$/i.test(name)) {
+    return { killed: false, occupier: name ? { pid, name } : { pid, name: '未知进程' } };
+  }
+  await new Promise(resolve => {
+    const p = spawn('taskkill', ['/F', '/PID', String(pid)], { windowsHide: true });
+    p.on('exit', () => resolve());
+    p.on('error', () => resolve());
+  });
+  await waitPortFree(port);
+  return { killed: true };
+}
+
+/**
+ * 启动服务（全链路）：
+ *   1. 句柄活着且 API 健康 → 仍跑一遍 prepareBackend 确保 PG 在跑
+ *      （Gitea 活着 ≠ 后端活着；PG 挂了光点启动要能自愈），返回「已在运行」
+ *   2. 句柄活着但 API 无响应 → 假活，杀掉重来
+ *   3. 无句柄但端口被 gitea.exe 占着 → 上次会话的孤儿，接管（杀掉重启）
+ *   4. 端口被其他程序占用 → 不动它，交给 ensureGiteaPortFree 换端口
+ * 之后 prepareBackend（凭据/app.ini/PG）→ spawn → 探活。
  *
- * PG 的拉起/初始化现在统一由 bootstrap.prepareBackend() 负责
+ * PG 的拉起/初始化统一由 bootstrap.prepareBackend() 负责
  * （旧实现在本文件里另有一套 ensurePgUp()，从来没被调用过，
  *   而且里面的 done 变量用错了作用域，一旦调用就是 ReferenceError —— 已删除）。
  */
 async function start() {
-  if (giteaProcess) return { ok: true, msg: '已在运行' };
-
   const bin = getGiteaBin();
   if (!fs.existsSync(bin)) {
     return { ok: false, msg: `未找到 gitea.exe: ${bin}，请放入 resources/` };
   }
 
   const dataDir = getDataDir();
+  const bootstrap = require('./bootstrap');
+
+  // 句柄还在：先验真，假活的杀掉走重启；真活的也要确保 PG
+  if (giteaProcess && giteaProcess.pid != null && giteaProcess.exitCode == null && !giteaProcess.killed) {
+    if (await probeHealthz()) {
+      const prep = await bootstrap.prepareBackend();
+      return { ok: true, msg: '已在运行', alreadyRunning: true, pgOk: prep.ok, steps: prep.steps };
+    }
+    console.log('[gitea] 句柄存在但 API 无响应（假活），重启进程');
+    stop();
+    await new Promise(r => setTimeout(r, 800));
+  }
+
+  // 无句柄但端口被上次会话遗留的 gitea.exe 占着 → 接管
+  const orphan = await killOrphanOnPort(store.get('giteaPort'));
+  if (orphan.killed) console.log('[gitea] 已接管遗留的 Gitea 进程（先停再启）');
 
   // 首次运行引导：随机凭据 + INSTALL_LOCK + PG 自启 + 建库
-  const bootstrap = require('./bootstrap');
   const prep = await bootstrap.prepareBackend();
   if (!prep.ok) {
     return { ok: false, msg: prep.error || '初始化后端失败', steps: prep.steps };
@@ -226,6 +349,10 @@ async function start() {
   let lastErr = null;
   let announced = false;
   while (Date.now() < deadline) {
+    // 子进程死了就立刻失败：孤儿已在启动前清场，此时端口若有响应也不是我们的
+    if (!giteaProcess || giteaProcess.exitCode != null) {
+      return { ok: false, msg: 'Gitea 进程启动后立即退出（看日志页排查，常见原因：端口被占用或 app.ini 配置错误）' };
+    }
     // 并行探测 4 个端点，任何一个 2xx 都视为就绪
     const probes = await Promise.allSettled([
       fetch(`http://127.0.0.1:${port}/api/v1/version`, { timeout: 1500 }),
@@ -270,6 +397,18 @@ function stop() {
     try { giteaProcess.kill(); } catch {}
     giteaProcess = null;
   }
+}
+
+/**
+ * 全停：杀掉受管子进程 + 配置端口上的遗留 gitea.exe（孤儿）。
+ * 「停止服务」按钮用它 —— 不然句柄为空时点停止，孤儿还在端口上服务，
+ * 界面却显示已停止。PG 的停止由调用方（main.js）用 stopPgServer 负责。
+ */
+async function stopAll() {
+  stop();
+  let orphan = { killed: false };
+  try { orphan = await killOrphanOnPort(store.get('giteaPort')); } catch {}
+  return { ok: true, orphanKilled: orphan.killed };
 }
 
 /** 当前 Gitea 子进程（供资源监控 / 外部观测，未运行返回 null） */
@@ -368,4 +507,4 @@ function truncateFileLog(name, keepLines = 2000) {
   return { ok: true, name: safe, kept: lines.length };
 }
 
-module.exports = { start, stop, restart, isRunning, processRef, writeAppIni, getDataDir, getLogs, clearLogs, getLogFiles, getFileLog, truncateFileLog, buildStartArgs, detectShell };
+module.exports = { start, stop, stopAll, restart, isRunning, processRef, killOrphanOnPort, findPidByPort, getProcName, probeHealthz, writeAppIni, getDataDir, getLogs, clearLogs, getLogFiles, getFileLog, truncateFileLog, buildStartArgs, detectShell };

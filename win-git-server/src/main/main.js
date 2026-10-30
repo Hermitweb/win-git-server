@@ -432,19 +432,20 @@ function rebuildTrayMenu() {
     { label: '打开主界面', click: () => showWindow() },
     { type: 'separator' },
     {
-      label: running ? '✓ Gitea 运行中' : '○ Gitea 已停止',
+      label: running ? '✓ 服务运行中' : '○ 服务已停止',
       enabled: false
     },
     {
-      label: running ? '重启 Gitea' : '启动 Gitea',
+      label: running ? '重启 Gitea' : '启动服务',
       click: async () => {
         if (running) {
           const r = await gitea.restart();
           toast(r.ok ? 'Gitea 已重启' : ('重启失败：' + (r.error || r.msg)), r.ok);
           rebuildTrayMenu();
         } else {
+          // 与右上角「启动服务」同一条全链路：PG + Gitea + 遗留进程接管
           const r = await gitea.start();
-          toast(r.ok ? 'Gitea 已启动' : ('启动失败：' + (r.error || r.msg)), r.ok);
+          toast(r.ok ? '服务已启动' : ('启动失败：' + (r.error || r.msg)), r.ok);
           rebuildTrayMenu();
         }
       }
@@ -501,7 +502,12 @@ safeHandle('gitea:start', async () => {
   // 统一走 startService：手动点击与首启自动引导共用一条路径
   return startService({ auto: false });
 });
-safeHandle('gitea:stop', () => { gitea.stop(); return { ok: true }; });
+safeHandle('gitea:stop', async () => {
+  // 全停：Gitea（含上次会话遗留的孤儿进程）+ PostgreSQL，和「启动服务」对称
+  const g = await gitea.stopAll();
+  const pg = await pgInstaller.stopPgServer();
+  return { ok: true, gitea: g, pg };
+});
 ipcMain.handle('gitea:status', () => ({ running: gitea.isRunning() }));
 
 // 仪表盘「服务状态」行：Gitea 运行态 + PG 端口探活
