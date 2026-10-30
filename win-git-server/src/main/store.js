@@ -76,6 +76,9 @@ const schema = {
   giteaApiToken:  { type: 'string', default: '' },
   installed:      { type: 'boolean', default: false },
   installedAt:    { type: 'string', default: '' },
+  // 内置 / 手动放置的二进制不走下载流程，版本号由 detectInstalledVersion 探测后回写
+  giteaInstalledVersion: { type: 'string', default: '' },
+  pgInstalledVersion:    { type: 'string', default: '' },
 
   // 防火墙（放行 Gitea 端口的入站规则）
   firewallRule:   { type: 'string', default: '' },

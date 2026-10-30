@@ -65,3 +65,10 @@ test('pg-installer getPgDir 不抛错', () => {
   assert.ok(typeof dir === 'string');
   assert.ok(dir.length > 5);
 });
+
+test('pg-installer detectInstalledVersion 已导出且可运行', async () => {
+  assert.strictEqual(typeof pg.detectInstalledVersion, 'function', '缺 detectInstalledVersion');
+  // 装了便携版 → 探测出 "x.y" 字符串；没装 → null（两种都是合法结果，只断言不炸 + 格式）
+  const v = await pg.detectInstalledVersion();
+  assert.ok(v === null || /^\d+\.\d+$/.test(v), `版本探测结果异常: ${v}`);
+});

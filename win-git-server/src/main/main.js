@@ -828,14 +828,47 @@ safeHandle('user:createToken', async (_e, p) => {
 });
 
 // ============== About 信息 ==============
-ipcMain.handle('app:about', () => {
+ipcMain.handle('app:about', async () => {
   const path = require('path');
   const pkg = require('../package.json');
+  const winver = require('./windows');
+  const net = require('net');
   // 安装包形态：resources/ 里带了哪些运行时组件
   const resDir = process.resourcesPath || path.join(__dirname, '..', '..', 'resources');
   const hasGiteaBin = fs.existsSync(path.join(resDir, 'gitea.exe'));
   const hasPgBin = fs.existsSync(path.join(resDir, 'pgsql', 'bin', 'postgres.exe'));
   const variant = hasGiteaBin && hasPgBin ? 'full' : (hasGiteaBin ? 'gitea' : 'lite');
+
+  // 运行态：Gitea 子进程 + PG 端口探活（与 service:status 同一口径，1s 超时）
+  const giteaRunning = gitea.isRunning();
+  const pgHost = store.get('pgHost') || '127.0.0.1';
+  const pgPort = Number(store.get('pgPort')) || 5432;
+  const pgListening = await new Promise((resolve) => {
+    const s = new net.Socket();
+    let done = false;
+    const fin = (v) => { if (done) return; done = true; s.destroy(); resolve(v); };
+    s.setTimeout(1000, () => fin(false));
+    s.once('connect', () => fin(true));
+    s.once('error', () => fin(false));
+    s.connect(pgPort, pgHost);
+  });
+
+  const win = winver.detect();
+  const osInfo = win.version
+    ? `Windows ${win.version.major} · Build ${win.version.build} · ${win.arch}`
+    : `${process.platform} · ${process.arch}`;
+
+  // 版本号：内置二进制不走下载流程时 store 是空的，现场探测一次真实版本
+  // （探测成功后各自写回 store，之后不再 spawn；探测失败退回已知默认值）
+  let giteaVer = giteaInstaller.getInstalledVersion() || (hasGiteaBin ? giteaInstaller.DEFAULT_VERSION : null);
+  if (!giteaVer && hasGiteaBin) {
+    try { giteaVer = (await giteaInstaller.detectInstalledVersion()) || null; } catch { /* 按未检出处理 */ }
+  }
+  let pgVer = pgInstaller.getInstalledVersion();
+  if (!pgVer && hasPgBin) {
+    try { pgVer = (await pgInstaller.detectInstalledVersion()) || null; } catch { /* 按未检出处理 */ }
+  }
+
   return {
     name: 'WinGitServer',
     productName: 'WinGitServer',
@@ -854,9 +887,15 @@ ipcMain.handle('app:about', () => {
     locale: app.getLocale(),
     uptime: Math.floor(process.uptime()),
     // 组件 / 目录信息
-    giteaVersion: giteaInstaller.getInstalledVersion() || (hasGiteaBin ? giteaInstaller.DEFAULT_VERSION : null),
+    giteaVersion: giteaVer,
+    giteaInstalled: hasGiteaBin || giteaInstaller.isInstalled(),
+    giteaRunning,
+    pgVersion: pgVer,
     pgInstalled: hasPgBin || pgInstaller.isInstalled(),
+    pgListening,
     variant,
+    osVersion: osInfo,
+    installedAt: store.get('installedAt') || store.get('bootstrapAt') || '',
     dataDir: path.join(process.env.APPDATA || process.env.USERPROFILE || '', 'WinGitServer'),
     backupDir: path.join(process.env.APPDATA || process.env.USERPROFILE || '', 'WinGitServer', 'backups'),
     programDir: process.execPath ? path.dirname(process.execPath) : resDir

@@ -165,53 +165,64 @@ function buildStartArgs(iniPath, dataDir) {
 
 // ============== 端口 / 进程探测（孤儿接管用） ==============
 
-/** 查监听指定端口的进程 PID（Get-NetTCPConnection，8s 兜底 —— PowerShell 冷启动就要 2-3s；查不到返回 null） */
-function findPidByPort(port) {
+/**
+ * 跑一条 PowerShell 只读命令（最多 attemptMax 次，每次 timeoutMs）。
+ * 冷启动 + 高负载下第一次经常超时，重试一次基本都能过；全失败返回 null。
+ */
+function runPowerShellLine(command, { timeoutMs = 8000, attemptMax = 2 } = {}) {
   return new Promise(resolve => {
-    let ps;
-    try {
-      ps = spawn('powershell.exe', [
-        '-NoProfile', '-NonInteractive', '-Command',
-        `(Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | ` +
-        'Select-Object -First 1).OwningProcess'
-      ], { windowsHide: true });
-    } catch { return resolve(null); }
-    let out = '';
-    let settled = false;
-    const fin = (v) => { if (!settled) { settled = true; try { ps.kill(); } catch {} resolve(v); } };
-    const timer = setTimeout(() => fin(null), 8000);
-    ps.stdout.on('data', d => { out += d; });
-    ps.on('error', () => { clearTimeout(timer); fin(null); });
-    ps.on('exit', () => {
-      clearTimeout(timer);
-      const n = parseInt((out || '').trim(), 10);
-      fin(Number.isFinite(n) && n > 0 ? n : null);
-    });
+    let attempt = 0;
+    const tryOnce = () => {
+      attempt += 1;
+      let out = '';
+      let settled = false;
+      let ps = null;
+      try {
+        ps = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], { windowsHide: true });
+      } catch {
+        if (attempt < attemptMax) return setTimeout(tryOnce, 500);
+        return resolve(null);
+      }
+      const fin = (v) => {
+        if (settled) return;
+        settled = true;
+        try { ps.kill(); } catch {}
+        if (v != null) return resolve(v);
+        if (attempt < attemptMax) setTimeout(tryOnce, 500);
+        else resolve(null);
+      };
+      const timer = setTimeout(() => fin(null), timeoutMs);
+      ps.stdout.on('data', d => { out += d; });
+      ps.on('error', () => { clearTimeout(timer); fin(null); });
+      ps.on('exit', () => {
+        clearTimeout(timer);
+        fin(out);   // 有输出才算成功（哪怕是空字符串）；null 触发重试
+      });
+    };
+    tryOnce();
   });
 }
 
-/** 查 PID 对应的进程名（Get-Process，8s 兜底；查不到返回 null） */
-function getProcName(pid) {
-  return new Promise(resolve => {
-    let ps;
-    try {
-      ps = spawn('powershell.exe', [
-        '-NoProfile', '-NonInteractive', '-Command',
-        `(Get-Process -Id ${pid} -ErrorAction SilentlyContinue).ProcessName`
-      ], { windowsHide: true });
-    } catch { return resolve(null); }
-    let out = '';
-    let settled = false;
-    const fin = (v) => { if (!settled) { settled = true; try { ps.kill(); } catch {} resolve(v); } };
-    const timer = setTimeout(() => fin(null), 8000);
-    ps.stdout.on('data', d => { out += d; });
-    ps.on('error', () => { clearTimeout(timer); fin(null); });
-    ps.on('exit', () => {
-      clearTimeout(timer);
-      const name = (out || '').trim().split(/\r?\n/).filter(Boolean).pop() || '';
-      fin(name || null);
-    });
+/** 查监听指定端口的进程 PID（Get-NetTCPConnection；查不到返回 null） */
+function findPidByPort(port) {
+  return runPowerShellLine(
+    `(Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | ` +
+    'Select-Object -First 1).OwningProcess'
+  ).then(out => {
+    if (out == null) return null;
+    const n = parseInt(String(out).trim(), 10);
+    return Number.isFinite(n) && n > 0 ? n : null;
   });
+}
+
+/** 查 PID 对应的进程名（Get-Process；查不到返回 null） */
+function getProcName(pid) {
+  return runPowerShellLine(`(Get-Process -Id ${pid} -ErrorAction SilentlyContinue).ProcessName`)
+    .then(out => {
+      if (out == null) return null;
+      const name = String(out).trim().split(/\r?\n/).filter(Boolean).pop() || '';
+      return name || null;
+    });
 }
 
 /** 探测 Gitea healthz 是否就绪（用于区分「句柄在但假活」） */

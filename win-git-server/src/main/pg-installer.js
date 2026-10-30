@@ -69,6 +69,33 @@ function getInstalledVersion() {
   return isInstalled() ? DEFAULT_VERSION : null;
 }
 
+/**
+ * 检测已安装文件的真实版本号（postgres --version）。
+ * 便携版是整包解压的，版本由「当时下载的镜像」决定，猜 DEFAULT_VERSION
+ * 不一定是真话 —— 首次需要时探测一次并写回 store，之后直接读 store。
+ */
+async function detectInstalledVersion() {
+  if (!isInstalled()) return null;
+  return new Promise(resolve => {
+    let out = '';
+    const p = spawn(getPgExePath(), ['--version'], { windowsHide: true, timeout: 5000 });
+    p.stdout.on('data', d => { out += d; });
+    p.stderr.on('data', d => { out += d; });
+    p.on('error', () => resolve(null));
+    p.on('exit', () => {
+      const m = out.match(/(\d+)\.(\d+)/);
+      const version = m ? `${m[1]}.${m[2]}` : null;
+      if (version) {
+        try {
+          const store = require('./store');
+          store.set('pgInstalledVersion', version);
+        } catch {}
+      }
+      resolve(version);
+    });
+  });
+}
+
 function getStatus() {
   let dirSize = 0;
   try {
@@ -491,5 +518,6 @@ module.exports = {
   getInstalledVersion,
   initDataAndStart,
   stopPgServer,
+  detectInstalledVersion,
   onEvent
 };

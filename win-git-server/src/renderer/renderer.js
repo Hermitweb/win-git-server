@@ -3020,19 +3020,33 @@ async function loadAbout() {
   $('aboutDescription').textContent = a.description;
   $('aboutLicense').textContent = a.license;
   const comps = [];
-  if (a.giteaVersion) comps.push(`Gitea ${a.giteaVersion}`);
-  if (a.pgInstalled) comps.push('PostgreSQL 便携版');
-  else comps.push('PostgreSQL 未内置');
-  $('aboutComponents').textContent = comps.join(' · ');
+  // 组件按「已装版本 + 运行态」展示：只报文件名（未内置）太浅，用户看不出服务现在活没活
+  if (a.giteaInstalled) {
+    comps.push(`Gitea ${a.giteaVersion || '?'}${a.giteaRunning ? '（运行中）' : '（未运行）'}`);
+  }
+  if (a.pgInstalled) {
+    comps.push(`PostgreSQL ${a.pgVersion || '便携版'}${a.pgListening ? '（运行中）' : '（未运行）'}`);
+  } else {
+    comps.push('PostgreSQL 未内置');
+  }
+  $('aboutComponents').textContent = comps.join(' · ') || '无内置组件';
   $('aboutDataDir').textContent = a.dataDir || '-';
   $('aboutBackupDir').textContent = a.backupDir || '-';
   $('aboutProgramDir').textContent = a.programDir || '-';
+  if (a.installedAt) {
+    try {
+      const d = new Date(a.installedAt);
+      $('aboutInstalledAt').textContent = isNaN(d.getTime()) ? a.installedAt : d.toLocaleDateString('zh-CN');
+    } catch { $('aboutInstalledAt').textContent = a.installedAt; }
+  } else {
+    $('aboutInstalledAt').textContent = '尚未完成初始化';
+  }
   $('aboutRepo').innerHTML = `<a href="${a.repository}" target="_blank">${a.repository}</a>`;
   $('aboutReleases').innerHTML = `<a href="${a.releases}" target="_blank">查看 Release 历史</a>`;
   $('aboutDocs').innerHTML = `<a href="${a.docs}" target="_blank">在线文档</a>`;
   $('aboutIssues').innerHTML = `<a href="${a.issues}" target="_blank">报告问题</a>`;
   $('aboutElectron').textContent = `${a.electronVersion} · Node ${a.nodeVersion} · Chrome ${a.chromeVersion}`;
-  $('aboutPlatform').textContent = `${a.platform} · ${a.locale}`;
+  $('aboutPlatform').textContent = `${a.osVersion || a.platform} · ${a.locale}`;
   $('aboutUptime').textContent = `已运行 ${Math.floor(a.uptime / 60)} 分钟`;
 }
 
