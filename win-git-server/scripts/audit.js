@@ -179,13 +179,16 @@ test('AUDIT: renderer.js 里 $("id") 引用的元素在 index.html 中都存在'
   // 而且往往要等到实机才看得出来 —— 这里静态拦一道
   const htmlIds = new Set([...index.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]));
   const referenced = new Set([...renderer.matchAll(/\$\(\s*'([^']+)'\s*\)/g)].map(m => m[1]));
-  // 这些 id 由 JS 在运行时注入 DOM（评论面板 / token 弹窗），不在 index.html 里，
-  // 属于有意为之的动态元素，静态检查放行
+  // 这些 id 由 JS 在运行时注入 DOM（评论面板 / token 弹窗 / 仓库详情的分支·Webhook 工具栏），
+  // 不在 index.html 里，属于有意为之的动态元素，静态检查放行。
+  // 动态 id 直接从 renderer.js 的模板字符串里自动收割（id="…"）——新增动态元素零维护。
   const dynamicIds = new Set([
     'cc-list', 'cc-input', 'newIssueTitle', 'newIssueBody', 'newIssueMsg',
     'tokBox', 'tokCopy', 'tokClose'
   ]);
-  const missing = [...referenced].filter(id => !htmlIds.has(id) && !dynamicIds.has(id));
+  const jsInjectedIds = new Set([...renderer.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]));
+  const missing = [...referenced].filter(id =>
+    !htmlIds.has(id) && !dynamicIds.has(id) && !jsInjectedIds.has(id));
   assert.strictEqual(missing.length, 0,
     `renderer.js 引用了 index.html 里不存在的 id：${missing.join(', ')}`);
 });
