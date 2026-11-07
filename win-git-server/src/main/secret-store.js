@@ -14,7 +14,7 @@ try {
 
 const SECRET_FIELDS = [
   'pgPassword', 'adminPassword', 'giteaApiToken', 'pgSuperPassword', 'githubToken',
-  'githubOauthClientSecret', 'githubAppPrivateKey', 'githubWebhookSecret'
+  'githubOauthClientSecret', 'githubAppPrivateKey', 'githubAppClientSecret', 'githubWebhookSecret'
 ];
 const PREFIX = 'enc:v1:';
 

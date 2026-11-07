@@ -421,6 +421,94 @@ test('oauth: exchange 成功拿到 access_token；error_description 透出', asy
   assert.match(bad.error, /incorrect or expired/);
 });
 
+// ============ 零准备登录：设备码流 + Manifest 一键创建 ============
+
+test('oauth device flow: 缺 Client ID 返回 needClientId（不发起网络请求）', async () => {
+  store.set('githubOauthClientId', '');
+  const r = await githubOauth.startDeviceFlow();
+  assert.equal(r.ok, false);
+  assert.equal(r.needClientId, true);
+  assert.equal(githubOauth.deviceActive(), false);
+});
+
+test('oauth device flow: 发起 → pending → token 自动登录落盘', async () => {
+  const GHO = 'gho_' + crypto.randomBytes(16).toString('hex');
+  store.set('githubOauthClientId', 'Iv1_deviceTest');
+  let phase = 'init';
+  githubOauth._setFetch(async (url) => {
+    if (/login\/device\/code/.test(url)) {
+      return { ok: true, status: 200, json: async () => ({ device_code: 'dc_test', user_code: 'ABCD-1234', verification_uri: 'https://github.com/login/device', interval: 5, expires_in: 900 }), headers: { get: () => null } };
+    }
+    if (/login\/oauth\/access_token/.test(url)) {
+      if (phase === 'pending') return { ok: true, status: 200, json: async () => ({ error: 'authorization_pending' }), headers: { get: () => null } };
+      return { ok: true, status: 200, json: async () => ({ access_token: GHO, token_type: 'bearer' }), headers: { get: () => null } };
+    }
+    if (/api\.github\.com\/user/.test(url)) {
+      return { ok: true, status: 200, json: async () => ({ login: 'octocat', name: 'Octo', avatar_url: 'https://avatars.githubusercontent.com/u/1', public_repos: 3 }), headers: { get: () => null } };
+    }
+    return { ok: false, status: 404, json: async () => ({}), headers: { get: () => null } };
+  });
+  const r = await githubOauth.startDeviceFlow();
+  assert.equal(r.ok, true);
+  assert.equal(r.userCode, 'ABCD-1234');
+  try {
+    phase = 'pending';
+    await githubOauth.deviceTick();
+    assert.equal(githubOauth.deviceActive(), true, 'pending 时保持轮询');
+    phase = 'token';
+    // 换到 token 后会走 github.login() → fetchUser：github.js 自己的 fetch 也要给 /user 路由
+    setRoutes([{
+      match: /api\.github\.com\/user$/,
+      status: 200,
+      body: { login: 'octocat', name: 'Octo', avatar_url: 'https://avatars.githubusercontent.com/u/1', public_repos: 3 },
+      headers: { 'x-oauth-scopes': 'repo, delete_repo' }
+    }]);
+    await githubOauth.deviceTick();
+    assert.equal(githubOauth.deviceActive(), false, '拿到 token 后收尾');
+    assert.equal(store.get('githubToken'), GHO, '设备码换到的 token 已登录落盘');
+  } finally {
+    githubOauth.cancelDeviceFlow();
+    store.set('githubOauthClientId', '');
+    store.set('githubToken', '');
+    store.set('githubUser', '');
+  }
+});
+
+test('oauth device flow: 取消后状态清干净', async () => {
+  store.set('githubOauthClientId', 'Iv1_deviceTest');
+  githubOauth._setFetch(async (url) => {
+    if (/login\/device\/code/.test(url)) {
+      return { ok: true, status: 200, json: async () => ({ device_code: 'dc_x', user_code: 'ZZZZ-9999', verification_uri: 'https://github.com/login/device', interval: 5, expires_in: 900 }), headers: { get: () => null } };
+    }
+    return { ok: false, status: 404, json: async () => ({}), headers: { get: () => null } };
+  });
+  await githubOauth.startDeviceFlow();
+  assert.equal(githubOauth.deviceActive(), true);
+  const c = githubOauth.cancelDeviceFlow();
+  assert.equal(c.ok, true);
+  assert.equal(githubOauth.deviceActive(), false);
+  store.set('githubOauthClientId', '');
+});
+
+test('github app manifest: conversion 无需密钥即可换回全套凭据（含 pem）', async () => {
+  const PEM = ['-----BEGIN RSA PRIVATE KEY-----', 'MIIfake', '-----END RSA PRIVATE KEY-----'].join('\n');
+  githubOauth._setFetch(async (url) => {
+    if (/app-manifests\/[^/]+\/conversion/.test(url)) {
+      return {
+        ok: true, status: 201,
+        json: async () => ({ id: 999, slug: 'wingitserver-pc-ab', client_id: 'Iv1_conv', client_secret: 'cs_conv', pem: PEM, html_url: 'https://github.com/apps/wingitserver-pc-ab' }),
+        headers: { get: () => null }
+      };
+    }
+    return { ok: false, status: 404, json: async () => ({}), headers: { get: () => null } };
+  });
+  const r = await githubOauth.convertManifest('codeXYZ');
+  assert.equal(r.ok, true);
+  assert.equal(r.app.id, 999);
+  assert.match(r.app.pem, /BEGIN RSA PRIVATE KEY/);
+  assert.equal(r.app.client_secret, 'cs_conv');
+});
+
 // ============ 安全 ============
 test('github: githubToken 必须在 secret-store 加密字段清单里', () => {
   assert.ok(secret.SECRET_FIELDS.includes('githubToken'),

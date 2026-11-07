@@ -67,11 +67,11 @@ test('SECRET_FIELDS 覆盖全部敏感字段（含 pgSuperPassword / githubToken
   // pgSuperPassword = 便携版 PG 的 postgres 超级用户口令，
   // bootstrap 首启随机生成后持久化，必须加密落盘，不能明文
   // githubToken = GitHub PAT，等价于账号凭据，同样不能明文
-  // githubOauthClientSecret / githubAppPrivateKey / githubWebhookSecret =
-  // GitHub OAuth Client Secret / GitHub App 私钥 PEM / Webhook 签名密钥，同为账号级凭据
+  // githubOauthClientSecret / githubAppPrivateKey / githubAppClientSecret / githubWebhookSecret =
+  // OAuth Secret / GitHub App 私钥与 Secret / Webhook 签名密钥，同为账号级凭据
   assert.deepEqual(secret.SECRET_FIELDS.sort(),
-    ['adminPassword', 'giteaApiToken', 'githubAppPrivateKey', 'githubOauthClientSecret',
-     'githubToken', 'githubWebhookSecret', 'pgPassword', 'pgSuperPassword']);
+    ['adminPassword', 'giteaApiToken', 'githubAppClientSecret', 'githubAppPrivateKey',
+     'githubOauthClientSecret', 'githubToken', 'githubWebhookSecret', 'pgPassword', 'pgSuperPassword']);
 });
 
 test('isAvailable 在测试环境（无 electron）返回 false', () => {

@@ -50,6 +50,8 @@ const schema = {
   githubOauthClientSecret: { type: 'string', default: '' },
   githubAuthMode:          { type: 'string', default: 'pat' },
   githubAppId:             { type: 'string', default: '' },
+  githubAppClientId:       { type: 'string', default: '' },
+  githubAppClientSecret:   { type: 'string', default: '' },
   githubAppInstallationId: { type: 'string', default: '' },
   githubAppPrivateKey:     { type: 'string', default: '' },
   githubWebhookSecret:     { type: 'string', default: '' },

@@ -154,6 +154,10 @@ const api = {
   // ===== GitHub 三态接入（OAuth App / GitHub App / Webhook） =====
   githubOauthStart:  ()        => invoke('github:oauth:start'),
   githubOauthCancel: ()        => invoke('github:oauth:cancel'),
+  githubDeviceStart:  ()       => invoke('github:device:start'),
+  githubDeviceCancel: ()       => invoke('github:device:cancel'),
+  githubAppManifestStart:  ()  => invoke('github:app:manifest:start'),
+  githubAppManifestCancel: ()  => invoke('github:app:manifest:cancel'),
   githubAppListInstallations: (p) => invoke('github:app:listInstallations', p),
   githubAppSave:     (p)       => invoke('github:app:save', p),
   githubWebhookSave: (p)       => invoke('github:webhook:save', p),

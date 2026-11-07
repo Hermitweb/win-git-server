@@ -410,34 +410,52 @@
           </div>
         </div>
 
-        <!-- 方式二：OAuth App（授权码 + 回环回调，长效 token 免粘贴） -->
+        <!-- 方式二：OAuth App（设备码流 —— 浏览器输个码就完事，零 Secret 零回调配置） -->
         <div id="ghViewOauth" style="display:none">
-          <p class="gh-hint">浏览器一键授权登录，拿到长效 token（默认永不过期），免手动粘贴。<br>
-          一次性准备：到 <code>github.com/settings/developers</code> →「New OAuth App」，随便起名，<b>Authorization callback URL 必须填</b>：
-          <code id="ghOauthCbText" style="user-select:all">http://127.0.0.1:3874/github/oauth/callback</code>
-          <button class="btn btn-default btn-sm" onclick="ghCopyText(document.getElementById('ghOauthCbText').textContent)">复制</button></p>
-          <div class="form-row"><label>Client ID</label><input id="ghOauthClientId" placeholder="Iv1.… 或 Ov23li…" /></div>
-          <div class="form-row"><label>Client Secret</label><input id="ghOauthClientSecret" type="password" placeholder="注册 OAuth App 时生成的 secret" autocomplete="off" /></div>
+          <p class="gh-hint">像第三方登录一样：点按钮 → 浏览器打开 GitHub 输入设备码 → 授权完成自动回到这里。拿到长效 token（默认永不过期）。<br>
+          无需 Client Secret、无需回调地址。仅在项目未内置 OAuth App 时，需要填一次 Client ID（github.com/settings/developers 注册并勾选 <b>Enable Device Flow</b>，之后不再碰）。</p>
+          <div class="form-row" id="ghDeviceClientRow" style="display:none"><label>OAuth App Client ID（填一次，之后免填）</label><input id="ghDeviceClientId" placeholder="Iv1.… 或 Ov23li…" /></div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-            <button class="btn btn-primary" id="ghOauthStartBtn" onclick="ghOauthStart()"><span class="icon i-external"></span> 使用 GitHub 登录</button>
-            <button class="btn btn-default" id="ghOauthCancelBtn" onclick="ghOauthCancel()" style="display:none">取消等待</button>
+            <button class="btn btn-primary" id="ghDeviceStartBtn" onclick="ghDeviceStart()"><span class="icon i-external"></span> 使用 GitHub 登录（浏览器授权）</button>
+            <button class="btn btn-default" id="ghDeviceCancelBtn" onclick="ghDeviceCancel()" style="display:none">取消</button>
           </div>
-          <p class="gh-hint" id="ghOauthStatus"></p>
+          <p class="gh-hint" id="ghDeviceStatus"></p>
+          <details id="ghDeviceCodeBox" style="display:none;margin-top:8px">
+            <summary style="cursor:pointer">手动输入设备码（没有自动打开浏览器时）</summary>
+            <p style="margin:8px 0 4px">打开 <code id="ghDeviceUri" style="user-select:all">https://github.com/login/device</code>，输入下面这串代码：</p>
+            <p style="font-size:22px;letter-spacing:4px;font-weight:700;font-family:monospace;user-select:all" id="ghDeviceUserCode"></p>
+          </details>
+          <details style="margin-top:8px">
+            <summary style="cursor:pointer">高级：回调方式登录（已有 OAuth App 含 Secret 时）</summary>
+            <p class="gh-hint">注册时 callback URL 填 <code id="ghOauthCbText" style="user-select:all">http://127.0.0.1:3874/github/oauth/callback</code>
+            <button class="btn btn-default btn-sm" onclick="ghCopyText(document.getElementById('ghOauthCbText').textContent)">复制</button></p>
+            <div class="form-row"><label>Client ID</label><input id="ghOauthClientId" placeholder="Iv1.… 或 Ov23li…" /></div>
+            <div class="form-row"><label>Client Secret</label><input id="ghOauthClientSecret" type="password" placeholder="注册 OAuth App 时生成的 secret" autocomplete="off" /></div>
+            <button class="btn btn-default" id="ghOauthStartBtn" onclick="ghOauthStart()">回调方式登录</button>
+            <p class="gh-hint" id="ghOauthStatus"></p>
+          </details>
         </div>
 
-        <!-- 方式三：GitHub App（细粒度权限 + 短时效安装令牌，独立于个人登录态） -->
+        <!-- 方式三：GitHub App（Manifest 一键创建 —— 浏览器点一下，凭据自动回传） -->
         <div id="ghViewApp" style="display:none">
-          <p class="gh-hint">适合自动化镜像：权限按仓库/类别精细勾选、令牌 1 小时自动续、不依赖个人账号登录态。<br>
-          一次性准备：<code>github.com/settings/apps/new</code> 创建（Webhook 一栏可先不填）→ Permissions 里给 <b>Contents: Read & write</b>（镜像）与 <b>Administration: Read & write</b>（自动建仓库，可选）→ General 页底部「Generate private key」下载 .pem → 记下 App ID（数字）。</p>
-          <div class="form-row"><label>App ID（数字）</label><input id="ghAppId" placeholder="例如 123456" /></div>
-          <div class="form-row"><label>私钥（.pem 全文）</label><textarea id="ghAppPrivateKey" rows="5" placeholder="-----BEGIN RSA PRIVATE KEY-----&#10;…&#10;-----END RSA PRIVATE KEY-----" style="font-family:monospace"></textarea></div>
+          <p class="gh-hint">细粒度权限、令牌 1 小时自动续、独立于个人登录态。现在<b>不需要手工准备任何东西</b>：点下面按钮，浏览器里确认一下创建，凭据（含私钥）会自动回传保存。</p>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-            <button class="btn btn-default" onclick="ghAppVerify()">① 验证并列出可安装位置</button>
-            <button class="btn btn-primary" onclick="ghAppSave()">② 保存并启用</button>
+            <button class="btn btn-primary" id="ghManifestStartBtn" onclick="ghManifestStart()"><span class="icon i-external"></span> 一键创建 GitHub App（推荐）</button>
+            <button class="btn btn-default" id="ghManifestCancelBtn" onclick="ghManifestCancel()" style="display:none">取消</button>
           </div>
-          <div class="form-row" id="ghAppInstWrap" style="display:none"><label>安装位置（账号 / 组织）</label><select id="ghAppInstallation"></select></div>
-          <p class="gh-hint" id="ghAppStatus"></p>
+          <p class="gh-hint" id="ghManifestStatus"></p>
           <div class="gh-checks"><label><input type="checkbox" id="ghUseAppMode" onchange="ghSetAppMode(this.checked)" /> 镜像 / 仓库操作改用 GitHub App 令牌（细粒度权限）</label></div>
+          <details style="margin-top:8px">
+            <summary style="cursor:pointer">高级：已有 GitHub App？手动填 App ID + 私钥</summary>
+            <div class="form-row" style="margin-top:8px"><label>App ID（数字）</label><input id="ghAppId" placeholder="例如 123456" /></div>
+            <div class="form-row"><label>私钥（.pem 全文）</label><textarea id="ghAppPrivateKey" rows="5" placeholder="-----BEGIN RSA PRIVATE KEY-----&#10;…&#10;-----END RSA PRIVATE KEY-----" style="font-family:monospace"></textarea></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+              <button class="btn btn-default" onclick="ghAppVerify()">① 验证并列出可安装位置</button>
+              <button class="btn btn-primary" onclick="ghAppSave()">② 保存并启用</button>
+            </div>
+            <div class="form-row" id="ghAppInstWrap" style="display:none"><label>安装位置（账号 / 组织）</label><select id="ghAppInstallation"></select></div>
+            <p class="gh-hint" id="ghAppStatus"></p>
+          </details>
         </div>
 
         <!-- 登录成功后的账号条（三种方式共用） -->

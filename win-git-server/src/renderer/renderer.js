@@ -2091,6 +2091,7 @@ async function ghLoadAccessPanel() {
   // OAuth / GitHub App 表单预填 + Webhook 卡状态
   const cfg = await window.api.getConfig();
   const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
+  set('ghDeviceClientId', cfg.githubOauthClientId);   // 设备码流的 Client ID（填一次常驻）
   set('ghOauthClientId', cfg.githubOauthClientId);
   set('ghOauthClientSecret', cfg.githubOauthClientSecret);
   set('ghAppId', cfg.githubAppId);
@@ -2153,7 +2154,7 @@ async function ghOauthStart() {
   const st = document.getElementById('ghOauthStatus');
   if (r && r.ok) {
     document.getElementById('ghOauthCancelBtn').style.display = '';
-    if (st) st.textContent = '已打开浏览器等待授权…完成或超时后会自动回到这里（也可在 GitHub 授权页手动粘贴：' + (r.redirectUri || '') + '）';
+    if (st) st.textContent = '已打开浏览器等待授权…完成或超时后会自动回到这里';
   } else {
     if (st) st.textContent = '';
     toast('OAuth 发起失败：' + ((r && r.error) || '未知错误'), false);
@@ -2164,6 +2165,63 @@ async function ghOauthCancel() {
   await window.api.githubOauthCancel();
   document.getElementById('ghOauthCancelBtn').style.display = 'none';
   const st = document.getElementById('ghOauthStatus');
+  if (st) st.textContent = '已取消。';
+}
+
+// ---- 设备码流（第三方登录式：点按钮 → 浏览器输码 → 完成） ----
+
+async function ghDeviceStart() {
+  const btn = document.getElementById('ghDeviceStartBtn');
+  const cid = $('ghDeviceClientId').value.trim();
+  if (cid) {
+    const s = await window.api.setConfig({ githubOauthClientId: cid });
+    if (!s || !s.ok) return toast('保存 Client ID 失败：' + ((s && s.error) || '未知错误'), false);
+  }
+  if (btn) btn.disabled = true;
+  const r = await window.api.githubDeviceStart();
+  if (btn) btn.disabled = false;
+  const st = document.getElementById('ghDeviceStatus');
+  if (r && r.ok) {
+    document.getElementById('ghDeviceCodeBox').style.display = '';
+    $('ghDeviceUserCode').textContent = r.userCode || '';
+    $('ghDeviceUri').textContent = r.verificationUri || 'https://github.com/login/device';
+    if (st) st.textContent = '已打开 GitHub 授权页，输入设备码即可；授权完成后这里自动变绿。';
+  } else {
+    if (r && r.needClientId) document.getElementById('ghDeviceClientRow').style.display = '';
+    if (st) st.textContent = '';
+    toast('设备码授权发起失败：' + ((r && r.error) || '未知错误'), false);
+  }
+}
+
+async function ghDeviceCancel() {
+  await window.api.githubDeviceCancel();
+  document.getElementById('ghDeviceCancelBtn').style.display = 'none';
+  document.getElementById('ghDeviceCodeBox').style.display = 'none';
+  const st = document.getElementById('ghDeviceStatus');
+  if (st) st.textContent = '已取消。';
+}
+
+// ---- GitHub App Manifest 一键创建 ----
+
+async function ghManifestStart() {
+  const btn = document.getElementById('ghManifestStartBtn');
+  if (btn) btn.disabled = true;
+  const r = await window.api.githubAppManifestStart();
+  if (btn) btn.disabled = false;
+  const st = document.getElementById('ghManifestStatus');
+  if (r && r.ok) {
+    document.getElementById('ghManifestCancelBtn').style.display = '';
+    if (st) st.textContent = '已打开浏览器：表单已预填，在 GitHub 页面点一下「Create GitHub App」，其余（凭据回传/私钥保存/安装检测）全自动。';
+  } else {
+    if (st) st.textContent = '';
+    toast('一键创建发起失败：' + ((r && r.error) || '未知错误'), false);
+  }
+}
+
+async function ghManifestCancel() {
+  await window.api.githubAppManifestCancel();
+  document.getElementById('ghManifestCancelBtn').style.display = 'none';
+  const st = document.getElementById('ghManifestStatus');
   if (st) st.textContent = '已取消。';
 }
 
@@ -2224,26 +2282,74 @@ async function ghWebhookSave() {
   await ghWebhookRefresh();
 }
 
-// GitHub 事件（OAuth 授权进度 / Webhook 收包）→ 实时刷 UI
+// GitHub 事件（OAuth/设备码/Manifest 授权进度 / Webhook 收包）→ 实时刷 UI
 window.api.onGithubEvent?.(({ event, payload }) => {
+  // --- 回调式 OAuth（高级路径） ---
   if (event === 'waiting') {
     const st = document.getElementById('ghOauthStatus');
     if (st) st.textContent = '已打开浏览器等待授权…';
   } else if (event === 'success') {
-    document.getElementById('ghOauthCancelBtn').style.display = 'none';
-    const st = document.getElementById('ghOauthStatus');
-    if (st) st.textContent = '';
+    ghOauthFlowDone('');
     toast(`GitHub 授权登录成功：@${(payload.user && payload.user.login) || ''}`, true);
     loadGithub();
+  } else if (event === 'device:waiting') {
+    document.getElementById('ghDeviceCodeBox').style.display = '';
+    $('ghDeviceUserCode').textContent = payload.userCode || '';
+    $('ghDeviceUri').textContent = payload.verificationUri || 'https://github.com/login/device';
+    document.getElementById('ghDeviceCancelBtn').style.display = '';
+    const st = document.getElementById('ghDeviceStatus');
+    if (st) st.textContent = '等待你在浏览器里输码授权…完成后自动回到这里。';
+  } else if (event === 'device:success') {
+    ghDeviceFlowDone('');
+    toast(`GitHub 授权登录成功：@${(payload.user && payload.user.login) || ''}`, true);
+    loadGithub();
+  } else if (event === 'device:timeout' || event === 'device:error' || event === 'device:cancelled') {
+    ghDeviceFlowDone(event === 'device:cancelled' ? '已取消。' : '');
+    if (event !== 'device:cancelled') toast(payload.msg || '设备码授权未完成', false);
+  } else if (event === 'manifest:waiting') {
+    document.getElementById('ghManifestCancelBtn').style.display = '';
+  } else if (event === 'manifest:created') {
+    const st = document.getElementById('ghManifestStatus');
+    if (st) st.textContent = `GitHub App「${payload.slug || ''}」已创建，凭据（含私钥）已自动加密保存。`;
+  } else if (event === 'manifest:needInstall') {
+    const st = document.getElementById('ghManifestStatus');
+    if (st) st.innerHTML = `还差最后一步：安装到你的账号 —— <a href="#" onclick="ghCopyText('${escapeHtml(payload.installUrl || '')}');return false;">复制安装链接</a> 或在已打开的 GitHub 页面点 Install。装好后自动完成。`;
+    toast('GitHub App 已创建，请在浏览器里点 Install 完成安装', true);
+  } else if (event === 'manifest:complete') {
+    ghManifestFlowDone(`已连接到 @${payload.account || '安装'}，勾选下方开关即可启用细粒度凭据。`);
+    toast('GitHub App 全部就绪', true);
+    loadGithub();
+  } else if (event === 'manifest:timeout' || event === 'manifest:error' || event === 'manifest:cancelled') {
+    ghManifestFlowDone(event === 'manifest:cancelled' ? '已取消。' : '');
+    if (event !== 'manifest:cancelled') toast(payload.msg || '创建流程未完成', false);
   } else if (event === 'error' || event === 'timeout' || event === 'cancelled') {
-    document.getElementById('ghOauthCancelBtn').style.display = 'none';
-    const st = document.getElementById('ghOauthStatus');
-    if (st) st.textContent = payload.msg || '';
+    ghOauthFlowDone(event === 'cancelled' ? '已取消。' : '');
     if (event !== 'cancelled') toast(payload.msg || '授权未完成', false);
-  } else if (event === 'delivery' || event === 'started' || event === 'error' && payload && payload.port) {
+  } else if (event === 'delivery' || event === 'started' || (event === 'error' && payload && payload.port)) {
     ghWebhookRefresh();
   }
 });
+
+function ghOauthFlowDone(statusText) {
+  const c = document.getElementById('ghOauthCancelBtn');
+  if (c) c.style.display = 'none';
+  const st = document.getElementById('ghOauthStatus');
+  if (st) st.textContent = statusText;
+}
+function ghDeviceFlowDone(statusText) {
+  const c = document.getElementById('ghDeviceCancelBtn');
+  if (c) c.style.display = 'none';
+  const box = document.getElementById('ghDeviceCodeBox');
+  if (box) box.style.display = 'none';
+  const st = document.getElementById('ghDeviceStatus');
+  if (st) st.textContent = statusText;
+}
+function ghManifestFlowDone(statusText) {
+  const c = document.getElementById('ghManifestCancelBtn');
+  if (c) c.style.display = 'none';
+  const st = document.getElementById('ghManifestStatus');
+  if (st) st.textContent = statusText;
+}
 
 async function loadGithub() {
   $('ghExpiredHint').style.display = 'none';

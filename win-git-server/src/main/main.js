@@ -1110,6 +1110,10 @@ safeHandle('github:open', async (_e, url) => {
 // GitHub 三态接入：OAuth App 授权 / GitHub App 凭据 / Webhook 接收器
 safeHandle('github:oauth:start',  ()        => githubOauth.start());
 safeHandle('github:oauth:cancel', ()        => githubOauth.cancel());
+safeHandle('github:device:start',  ()       => githubOauth.startDeviceFlow());
+safeHandle('github:device:cancel', ()       => githubOauth.cancelDeviceFlow());
+safeHandle('github:app:manifest:start',  ()  => githubOauth.startAppManifest());
+safeHandle('github:app:manifest:cancel', ()  => githubOauth.cancelAppManifest());
 safeHandle('github:app:listInstallations', (_e, p) => github.appListInstallations(p || {}));
 safeHandle('github:app:save',     (_e, p)   => github.appSave(p || {}));
 safeHandle('github:webhook:save', (_e, p)   => saveWebhookConfig(p || {}));
