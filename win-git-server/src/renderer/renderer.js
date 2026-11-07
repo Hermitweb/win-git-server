@@ -346,6 +346,11 @@ window.api.onBootstrapEvent?.(({ event, payload }) => {
   if (!card) return;
   const msg = payload?.msg || '';
 
+  // 启动链路每一步同步到顶部按钮区的过程提示（首启自动初始化与手动启动共用）
+  if (event === 'start') svcBusy = true;
+  if (event === 'progress' && svcBusy) setSvcHint(msg);
+  if (event === 'done' || event === 'error') { svcBusy = false; if (event === 'done') setSvcHint(''); }
+
   if (event === 'start') {
     // 新一轮初始化：清空上一次的步骤清单
     firstRunSteps = [];
@@ -626,10 +631,30 @@ async function copyTextStr(text, okMsg) {
 }
 
 // ============== 服务启停 ==============
+
+// 启停过程中顶部按钮区的实时反馈（启动链路的每一步 / 空闲态摘要）
+let svcBusy = false;
+function setSvcHint(t) { const el = $('svcHint'); if (el) el.textContent = t || ''; }
+
+/** 按钮加载态：不能用 textContent——会把 SVG 图标 span 一并冲掉；转圈图标表示进行中 */
+function btnLoading(btn, text) {
+  btn.dataset.orig = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML = `<span class="icon i-restart spin"></span> ${text}`;
+}
+function btnReset(btn) {
+  if (btn.dataset.orig) btn.innerHTML = btn.dataset.orig;
+  btn.disabled = false;
+  delete btn.dataset.orig;
+}
+
 $('btnStart').onclick = safeCall(async () => {
   const btn = $('btnStart');
-  btn.disabled = true;
-  btn.textContent = '启动中…';
+  const stop = $('btnStop');
+  svcBusy = true;
+  btnLoading(btn, '启动中…');
+  stop.disabled = true;
+  setSvcHint('正在启动服务…');
   try {
     const r = await window.api.start();
     if (r.ok) {
@@ -652,18 +677,25 @@ $('btnStart').onclick = safeCall(async () => {
       }, 200);
     } else {
       toast('启动失败：' + (r.error || '未知错误'), false);
+      setSvcHint('启动失败');
       refreshStatus();
     }
     refreshServiceStatus();
   } finally {
-    btn.disabled = false;
-    btn.textContent = '▶ 启动服务';
+    svcBusy = false;
+    btnReset(btn);
+    stop.disabled = false;
+    refreshStatus();   // 统一收场：空闲摘要 + 按钮随运行态显隐
   }
 });
 
 $('btnStop').onclick = safeCall(async () => {
   const btn = $('btnStop');
-  btn.disabled = true;
+  const start = $('btnStart');
+  svcBusy = true;
+  btnLoading(btn, '停止中…');
+  start.disabled = true;
+  setSvcHint('正在停止服务…');
   try {
     // 与「启动服务」对称的全停：Gitea（含遗留孤儿进程）+ PostgreSQL
     const r = await window.api.stop();
@@ -672,11 +704,15 @@ $('btnStop').onclick = safeCall(async () => {
     await refreshStatus();
     await refreshServiceStatus();
   } finally {
-    btn.disabled = false;
+    svcBusy = false;
+    btnReset(btn);
+    start.disabled = false;
+    refreshStatus();   // 统一收场：空闲摘要 + 按钮随运行态显隐
   }
 });
 
-/** 顶部状态点：以 Gitea 运行态为准，PG 异常在文字里如实标出 */
+/** 顶部状态点：以 Gitea 运行态为准，PG 异常在文字里如实标出；
+ *  同时驱动顶部按钮区：按钮随运行态显隐，空闲摘要进过程提示行（启动/停止进行中时不覆盖） */
 async function refreshStatus() {
   const s = await window.api.serviceStatus();
   if (!s) return;
@@ -684,6 +720,11 @@ async function refreshStatus() {
   const pOk = !!(s.pg && s.pg.ok);
   $('dot').className = 'dot ' + (gOk ? 'on' : 'off');
   $('statusText').textContent = gOk ? (pOk ? '运行中' : '运行中（PG 异常）') : '已停止';
+  const btnStart = $('btnStart');
+  const btnStop = $('btnStop');
+  if (btnStart && !btnStart.disabled) btnStart.style.display = gOk ? 'none' : '';
+  if (btnStop && !btnStop.disabled) btnStop.style.display = gOk ? '' : 'none';
+  if (!svcBusy) setSvcHint(gOk ? `运行中 · 端口 ${s.gitea.port}` : '服务未运行');
 }
 
 // ============== 配置 ==============
