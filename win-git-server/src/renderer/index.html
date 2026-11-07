@@ -337,6 +337,27 @@
         <div id="orgList">
           <div class="empty">加载中...</div>
         </div>
+        <hr class="gh-sep" />
+        <div class="gh-toolbar" style="align-items:flex-end;flex-wrap:wrap;gap:10px">
+          <div>
+            <div style="font-size:12px;color:var(--text-mute);margin-bottom:4px">组织名（字母 / 数字 / - _）</div>
+            <input id="newOrgName" placeholder="例如：team-backend" style="width:200px" />
+          </div>
+          <div style="flex:1;min-width:180px">
+            <div style="font-size:12px;color:var(--text-mute);margin-bottom:4px">描述（可选）</div>
+            <input id="newOrgDesc" placeholder="一句话说明用途" style="width:100%" />
+          </div>
+          <div>
+            <div style="font-size:12px;color:var(--text-mute);margin-bottom:4px">可见性</div>
+            <select id="newOrgVisibility">
+              <option value="private">private（仅成员可见）</option>
+              <option value="limited">limited（登录可见）</option>
+              <option value="public">public（完全公开）</option>
+            </select>
+          </div>
+          <button class="btn btn-primary" onclick="createOrg()"><span class="icon i-plus"></span> 创建组织</button>
+        </div>
+        <p class="gh-hint" style="margin:8px 0 0">删除组织在下方组织条目的「删除」按钮（双重确认，删除组织会连带解除其下仓库的成员授权，仓库本身不受影响）。</p>
         <div id="orgMemberPanel" style="display:none;margin-top:14px;border:1px solid var(--border);border-radius:8px;padding:14px">
           <div class="gh-hint" style="margin:0 0 10px">正在为组织 <b id="orgName"></b> 管理成员（角色：read 只读 / write 读写 / admin 管理）</div>
           <table><thead><tr><th>成员</th><th>邮箱</th><th>角色</th><th>操作</th></tr></thead>

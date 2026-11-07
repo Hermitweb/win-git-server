@@ -96,6 +96,7 @@ const METHOD_WHITELIST = {
     /^\/api\/v1\/user\/repos$/
   ],
   POST: [
+    /^\/api\/v1\/orgs$/,                            // 创建组织（面板内闭环）
     /^\/api\/v1\/admin\/users$/,                    // 创建用户
     /^\/api\/v1\/user\/repos$/,                     // 创建仓库
     /^\/api\/v1\/users\/[^/]+\/tokens$/,            // 创建 token（每个用户的 token）
@@ -121,6 +122,7 @@ const METHOD_WHITELIST = {
   DELETE: [
     /^\/api\/v1\/repos\/[^/]+\/[^/]+$/,             // 删除仓库（body 可带 auto_mirror/remove_mirror）
     /^\/api\/v1\/admin\/users\/[^/]+$/,             // 删除用户
+    /^\/api\/v1\/orgs\/[^/]+$/,                     // 删除组织
     /^\/api\/v1\/orgs\/[^/]+\/members\/[^/]+$/,     // 移出组织
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/collaborators\/[^/]+$/, // 取消协作者
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/branch_protections\/[^/]+$/ // 删除分支保护规则

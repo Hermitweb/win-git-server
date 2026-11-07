@@ -1742,12 +1742,54 @@ async function loadOrgs() {
   const list = r.data || [];
   el.innerHTML = list.length ? list.map(o => `
     <div class="gh-toolbar" style="margin:0 0 8px">
-      <strong>${escapeHtml(o.full_name)}</strong>
-      <span class="gh-hint" style="margin:0">${escapeHtml(o.description || '')}</span>
+      <strong>@${escapeHtml(o.name || o.full_name)}</strong>
+      <span class="gh-hint" style="margin:0">${escapeHtml(o.full_name && o.full_name !== o.name ? o.full_name : (o.description || ''))}</span>
       <span style="flex:1"></span>
-      <button class="btn btn-default btn-sm" onclick="manageOrgMembers('${ghEsc(o.full_name)}')">管理成员</button>
+      <button class="btn btn-default btn-sm" onclick="manageOrgMembers('${ghEsc(o.name || o.full_name)}')">管理成员</button>
+      <button class="btn btn-danger btn-sm" onclick="deleteOrgByName('${ghEsc(o.name || o.full_name)}')">删除</button>
     </div>`).join('')
-    : '<div class="empty">还没有组织 —— 组织可在 Gitea Web 端创建（控制台提供成员/协作者授权能力）</div>';
+    : '<div class="empty">还没有组织 —— 在下方创建第一个</div>';
+}
+
+/** 创建组织（面板内闭环，不需要去 Gitea Web 端） */
+async function createOrg() {
+  const name = $('newOrgName').value.trim();
+  const desc = $('newOrgDesc').value.trim();
+  const visibility = $('newOrgVisibility').value;
+  if (!name) return toast('请填写组织名', false);
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) {
+    return toast('组织名只能用字母 / 数字开头，含 . _ -（Gitea 命名规则）', false);
+  }
+  const r = await window.api.call('POST', '/api/v1/orgs', {
+    username: name,
+    description: desc || undefined,
+    visibility
+  });
+  if (!r?.ok) {
+    const msg = (r && r.data && r.data.message) || (r && r.error) || '未知错误';
+    return toast('创建组织失败：' + msg, false);
+  }
+  $('newOrgName').value = '';
+  $('newOrgDesc').value = '';
+  toast(`组织 @${name} 已创建`, true);
+  await loadOrgs();
+}
+
+/** 删除组织（双重确认：会解除组织与其成员/团队的关联，仓库本身保留） */
+async function deleteOrgByName(name) {
+  if (!confirm(`删除组织 @${name}？\n该组织的团队与成员授权将被解除（组织下的仓库会保留，转为无归属状态）。`)) return;
+  if (!confirm(`再次确认：真的删除 @${name} 吗？此操作不可撤销。`)) return;
+  const r = await window.api.call('DELETE', `/api/v1/orgs/${encodeURIComponent(name)}`);
+  if (!r?.ok) {
+    const msg = (r && r.data && r.data.message) || (r && r.error) || '未知错误';
+    return toast('删除失败：' + msg, false);
+  }
+  if (currentOrg === name) {
+    currentOrg = '';
+    $('orgMemberPanel').style.display = 'none';
+  }
+  toast(`组织 @${name} 已删除`, true);
+  await loadOrgs();
 }
 
 async function manageOrgMembers(orgName) {
