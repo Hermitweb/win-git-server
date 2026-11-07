@@ -2185,12 +2185,27 @@ async function ghDeviceStart() {
     document.getElementById('ghDeviceCodeBox').style.display = '';
     $('ghDeviceUserCode').textContent = r.userCode || '';
     $('ghDeviceUri').textContent = r.verificationUri || 'https://github.com/login/device';
+    document.getElementById('ghDeviceCancelBtn').style.display = '';
     if (st) st.textContent = '已打开 GitHub 授权页，输入设备码即可；授权完成后这里自动变绿。';
+  } else if (r && r.needClientId) {
+    // 首次使用：展开注册引导（预填注册页 + 三步提示），填完 Client ID 再点一次就通了
+    document.getElementById('ghDeviceClientRow').style.display = '';
+    if (st) st.textContent = '首次使用需要一次性的 Client ID（只需上面三步，之后永久免填）。完成后回到这里再点「使用 GitHub 登录」。';
+    document.getElementById('ghDeviceClientId').focus();
   } else {
-    if (r && r.needClientId) document.getElementById('ghDeviceClientRow').style.display = '';
     if (st) st.textContent = '';
     toast('设备码授权发起失败：' + ((r && r.error) || '未知错误'), false);
   }
+}
+
+/** 打开预填好的 OAuth App 注册页（name/url 走 query 预填；Device Flow 无需回调地址） */
+function ghOpenOauthRegister() {
+  const url = 'https://github.com/settings/developers/new-oauth-app' +
+    '?name=' + encodeURIComponent('WinGitServer') +
+    '&url=' + encodeURIComponent('https://github.com/Hermitweb/win-git-server');
+  window.api.githubOpen(url).then(r => {
+    if (!r || !r.ok) toast('打开注册页失败：' + ((r && r.error) || '未知错误'), false);
+  });
 }
 
 async function ghDeviceCancel() {

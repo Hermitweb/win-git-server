@@ -414,7 +414,14 @@
         <div id="ghViewOauth" style="display:none">
           <p class="gh-hint">像第三方登录一样：点按钮 → 浏览器打开 GitHub 输入设备码 → 授权完成自动回到这里。拿到长效 token（默认永不过期）。<br>
           无需 Client Secret、无需回调地址。仅在项目未内置 OAuth App 时，需要填一次 Client ID（github.com/settings/developers 注册并勾选 <b>Enable Device Flow</b>，之后不再碰）。</p>
-          <div class="form-row" id="ghDeviceClientRow" style="display:none"><label>OAuth App Client ID（填一次，之后免填）</label><input id="ghDeviceClientId" placeholder="Iv1.… 或 Ov23li…" /></div>
+          <div class="form-row" id="ghDeviceClientRow" style="display:none">
+            <label>OAuth App Client ID（填一次，之后永久免填）</label>
+            <input id="ghDeviceClientId" placeholder="Iv1.… 或 Ov23li…" />
+            <div style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap;align-items:center">
+              <button class="btn btn-default btn-sm" onclick="ghOpenOauthRegister()"><span class="icon i-external"></span> 去 GitHub 注册（表单已预填，约 30 秒）</button>
+              <span class="gh-hint">① 打开注册页点「Register application」 ② 进入新应用页勾选 <b>Enable Device Flow</b> ③ 复制 Client ID 填到上面</span>
+            </div>
+          </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
             <button class="btn btn-primary" id="ghDeviceStartBtn" onclick="ghDeviceStart()"><span class="icon i-external"></span> 使用 GitHub 登录（浏览器授权）</button>
             <button class="btn btn-default" id="ghDeviceCancelBtn" onclick="ghDeviceCancel()" style="display:none">取消</button>
