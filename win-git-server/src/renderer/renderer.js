@@ -2378,7 +2378,7 @@ async function loadGithub() {
     return toast('GitHub 状态获取失败：' + ((st && st.error) || ''), false);
   }
   if (st.loggedIn) {
-    renderGhAccount(st.user, st.unverified);
+    renderGhAccount(st.user, st.unverified, st.appMode);
     $('ghLoggedOut').style.display = 'none';
     $('ghLoggedIn').style.display = '';
     $('ghRepoCard').style.display = '';
@@ -2391,13 +2391,20 @@ async function loadGithub() {
   }
 }
 
-function renderGhAccount(user, unverified) {
-  $('ghAvatar').src = (user && user.avatarData) || '';
+function renderGhAccount(user, unverified, appMode) {
+  const img = $('ghAvatar');
+  if (user && user.avatarData) { img.src = user.avatarData; img.style.visibility = ''; }
+  else { img.removeAttribute('src'); img.style.visibility = 'hidden'; }   // App 模式无头像：留白不裂图
   $('ghName').textContent = user ? (user.name || user.login) : '';
   $('ghLoginName').textContent = user ? '@' + user.login : '';
   $('ghUnverified').style.display = unverified ? '' : 'none';
-  const scopes = (user && user.scopes) || [];
   const el = $('ghScopes');
+  if (appMode) {
+    // 安装令牌是机器身份，查不了 /user 也无 scopes 概念：给出模式标识而不是「权限未知」
+    el.innerHTML = '<span class="pill ok" title="安装令牌权限由 GitHub App 的 Permissions 决定，1 小时自动续期">GitHub App · 细粒度权限</span>';
+    return;
+  }
+  const scopes = (user && user.scopes) || [];
   if (!scopes.length) {
     el.innerHTML = '<span class="pill warn" title="fine-grained Token 不回报权限范围；若私有仓库不可见，请改用 classic Token">权限未知</span>';
   } else {
@@ -2438,7 +2445,16 @@ async function ghLogin() {
 }
 
 async function ghLogout() {
-  if (!confirm('退出 GitHub 账号？本地保存的 Token 将被清除。')) return;
+  const cfg = await window.api.getConfig();
+  const inAppMode = cfg && cfg.githubAuthMode === 'app';
+  const msg = inAppMode
+    ? '退出 GitHub 登录？将清除 PAT/OAuth Token，并把凭据模式切回 PAT。\n（GitHub App 凭据保留，随时可在页签里重新勾选启用）'
+    : '退出 GitHub 账号？本地保存的 Token 将被清除。';
+  if (!confirm(msg)) return;
+  if (inAppMode) {
+    const r = await window.api.setConfig({ githubAuthMode: 'pat' });
+    if (!r || !r.ok) return toast('切回 PAT 模式失败：' + ((r && r.error) || '未知错误'), false);
+  }
   await window.api.githubLogout();
   toast('已退出 GitHub 账号', true);
   await loadGithub();

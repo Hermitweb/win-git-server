@@ -84,13 +84,22 @@ function readBody(req) {
   });
 }
 
+// 在途同步去重：push 风暴（连续多次提交推送）时不重入，同一仓库一次只有一个 mirror-sync
+const syncing = new Set();
+
 /** push 自动触发 Gitea 拉取镜像同步（fire-and-forget，结果回写事件条目） */
 async function autoMirrorSync(localName) {
-  const owner = store.get('adminUser');
-  const r = await github.giteaReq('POST', `/api/v1/repos/${owner}/${localName}/mirror-sync`);
-  if (r.ok) return 'synced';
-  if (r.status === 404) return 'not-mirrored';
-  return 'failed';
+  if (syncing.has(localName)) return 'already-syncing';
+  syncing.add(localName);
+  try {
+    const owner = store.get('adminUser');
+    const r = await github.giteaReq('POST', `/api/v1/repos/${owner}/${localName}/mirror-sync`);
+    if (r.ok) return 'synced';
+    if (r.status === 404) return 'not-mirrored';
+    return 'failed';
+  } finally {
+    syncing.delete(localName);
+  }
 }
 
 async function handler(req, res) {
@@ -139,6 +148,7 @@ async function handler(req, res) {
     autoMirrorSync(localName).then(st => {
       if (st === 'synced') entry.synced = true;
       else if (st === 'not-mirrored') entry.note = '内网无同名拉取镜像，跳过同步';
+      else if (st === 'already-syncing') entry.note = '该仓库同步已在进行，跳过重复触发';
       else entry.note = '自动同步失败，看 Gitea 日志';
     }).catch(() => { entry.note = '自动同步异常'; });
   }

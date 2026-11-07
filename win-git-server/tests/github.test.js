@@ -338,12 +338,22 @@ test('github: authMode=app 时 resolveToken 铸安装令牌且同配置缓存命
     body: { token: GHS_INSTALL, expires_at: new Date(Date.now() + 3600e3).toISOString() }
   }]);
   const t1 = await github.resolveToken();
+  assert.equal(t1.ok, true);
+  assert.equal(t1.token, GHS_INSTALL);
   const t2 = await github.resolveToken();
-  assert.equal(t1, GHS_INSTALL);
-  assert.equal(t2, t1, '同 appId/inst 的令牌必须命中缓存（不打第二次）');
+  assert.equal(t2.token, t1.token, '同 appId/inst 的令牌必须命中缓存（不打第二次）');
   store.set('githubAuthMode', 'pat');
   store.set('githubToken', TOKEN);
-  assert.equal(await github.resolveToken(), TOKEN);
+  assert.equal((await github.resolveToken()).token, TOKEN);
+  resetState();
+});
+
+test('github: authMode=app 配置不完整时 resolveToken 给结构化错误（不再静默空串）', async () => {
+  resetState();
+  store.set('githubAuthMode', 'app');
+  const r = await github.resolveToken();
+  assert.equal(r.ok, false);
+  assert.match(r.error, /未配置完整/);
   resetState();
 });
 

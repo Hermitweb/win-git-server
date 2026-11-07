@@ -264,25 +264,33 @@ async function mintInstallationToken(appId, privateKey, installationId) {
  * 解析当前应使用的 GitHub 凭据（镜像管线统一入口）：
  *   authMode = 'app' → GitHub App 安装令牌（按需铸造，提前 5 分钟续期）
  *   其他（pat / oauth）→ store.githubToken
- * @returns {Promise<string>} 可用 token；拿不到返回 ''（调用方给「未登录/未配置」错误）
+ * @returns {Promise<{ ok: boolean, token?: string, error?: string }>}
+ * 失败不再静默：铸造失败的原因（私钥作废/安装被卸载）原样带回给调用方给可读错误。
  */
 async function resolveToken() {
   if (store.get('githubAuthMode') === 'app') {
     const appId = store.get('githubAppId');
     const key = store.get('githubAppPrivateKey');
     const inst = store.get('githubAppInstallationId');
-    if (!appId || !key || !inst) return '';
+    if (!appId || !key || !inst) {
+      return { ok: false, error: 'GitHub App 未配置完整（缺 App ID / 私钥 / 安装位置），到 GitHub 页签补全或切回 PAT 模式' };
+    }
     const cacheKey = `${appId}/${inst}`;
     if (_appTokenCache && _appTokenCache.key === cacheKey &&
         _appTokenCache.expiresAt > Date.now() + 5 * 60 * 1000) {
-      return _appTokenCache.token;
+      return { ok: true, token: _appTokenCache.token };
     }
     const mint = await mintInstallationToken(appId, key, inst);
-    if (!mint.ok) return '';
+    if (!mint.ok) {
+      _appTokenCache = null;   // 失效缓存不能留着——下次重铸
+      console.warn('[github] GitHub App 安装令牌铸造失败：', mint.error);
+      return { ok: false, error: `GitHub App 令牌铸造失败：${mint.error}` };
+    }
     _appTokenCache = { key: cacheKey, token: mint.token, expiresAt: mint.expiresAt };
-    return mint.token;
+    return { ok: true, token: mint.token };
   }
-  return store.get('githubToken');
+  const t = store.get('githubToken');
+  return t ? { ok: true, token: t } : { ok: false, error: '尚未登录 GitHub' };
 }
 
 // 压缩成渲染层要用的精简仓库对象
@@ -310,8 +318,9 @@ async function listRepos(opts = {}) {
   let { page = 1, perPage = 30 } = opts || {};
   page = Math.max(1, parseInt(page, 10) || 1);
   perPage = Math.min(100, Math.max(1, parseInt(perPage, 10) || 30));
-  const token = await resolveToken();
-  if (!token) return { ok: false, error: '尚未登录 GitHub（或 GitHub App 未配置完整）' };
+  const rt = await resolveToken();
+  if (!rt.ok) return { ok: false, error: rt.error };
+  const token = rt.token;
   let path;
   if (store.get('githubAuthMode') === 'app') {
     path = `/installation/repositories?sort=pushed&direction=desc&per_page=${perPage}&page=${page}`;
@@ -334,8 +343,9 @@ async function listRepos(opts = {}) {
  * @param {{ name?: string, isPrivate?: boolean, description?: string, autoInit?: boolean }} [p]
  */
 async function createRepo(p = {}) {
-  const token = store.get('githubToken');
-  if (!token) return { ok: false, error: '尚未登录 GitHub' };
+  const rt = await resolveToken();
+  if (!rt.ok) return { ok: false, error: rt.error };
+  const token = rt.token;
   const { name: rawName = '', isPrivate = true, description = '', autoInit = false } = p || {};
   const name = String(rawName).trim();
   if (!name) return { ok: false, error: '请填写仓库名' };
@@ -356,8 +366,9 @@ async function createRepo(p = {}) {
  * @param {string} fullName owner/repo
  */
 async function deleteRepo(fullName) {
-  const token = store.get('githubToken');
-  if (!token) return { ok: false, error: '尚未登录 GitHub' };
+  const rt = await resolveToken();
+  if (!rt.ok) return { ok: false, error: rt.error };
+  const token = rt.token;
   if (!/^[^/\s]+\/[^/\s]+$/.test(fullName)) return { ok: false, error: '仓库全名格式应为 owner/repo' };
   const r = await ghReq(token, `/repos/${fullName}`, { method: 'DELETE' });
   if (r.kind === 'network') return { ok: false, error: r.error };
@@ -417,7 +428,8 @@ async function mirrorPull(p = {}) {
     mirror_interval: '10m',
     private: !!isPrivate
   };
-  const token = await resolveToken();
+  const rt = await resolveToken();
+  const token = rt.ok ? rt.token : '';
   if (token) body.auth_token = token;   // 私有仓库必须带凭据，否则 Gitea 迁移时 404
   const r = await giteaReq('POST', '/api/v1/repos/migrate', body);
   if (!r.ok) return giteaFail(r);
@@ -431,24 +443,38 @@ async function mirrorPull(p = {}) {
  */
 async function mirrorPush(p = {}) {
   const fullName = String((p && p.fullName) || '').trim();
-  const token = await resolveToken();
-  if (!token) return { ok: false, error: '尚未登录 GitHub（或 GitHub App 未配置完整）' };
+  const rt = await resolveToken();
+  if (!rt.ok) return { ok: false, error: rt.error };
+  const token = rt.token;
   if (!/^[^/\s]+\/[^/\s]+$/.test(fullName)) return { ok: false, error: '仓库全名格式应为 owner/repo' };
   // 失败要快：Gitea 没起就别去打 GitHub（否则建出一堆半成品远程仓库）
   const preflight = await giteaReq('GET', '/api/v1/version');
   if (preflight.kind === 'gitea-down' || preflight.kind === 'network') return giteaFail(preflight);
 
+  const ghOwner = fullName.split('/')[0];
   const localName = fullName.split('/')[1];
 
   // 1. GitHub 侧确保目标仓库存在（无 auto_init：纯空仓库，等推送填内容）
   const gr = await ghReq(token, `/repos/${fullName}`);
   if (gr.kind === 'network') return { ok: false, error: gr.error };
   if (gr.status === 404) {
-    const cr = await ghReq(token, '/user/repos', {
+    let cr = await ghReq(token, '/user/repos', {
       method: 'POST',
       body: { name: localName, private: true, auto_init: false }
     });
-    if (!cr.ok) return { ok: false, error: `GitHub 建仓库失败：${friendlyError(cr.status, cr.data)}` };
+    if (!cr.ok && store.get('githubAuthMode') === 'app') {
+      // 安装令牌没有 /user/repos 权限：组织安装可走 /orgs/{org}/repos 兜底
+      cr = await ghReq(token, `/orgs/${ghOwner}/repos`, {
+        method: 'POST',
+        body: { name: localName, private: true, auto_init: false }
+      });
+    }
+    if (!cr.ok) {
+      const hint = store.get('githubAuthMode') === 'app'
+        ? '。GitHub App 模式下个人账号安装无法自动建仓库：请先在 GitHub 手动创建该仓库，或改用 PAT / OAuth 模式'
+        : '';
+      return { ok: false, error: `GitHub 建仓库失败：${friendlyError(cr.status, cr.data)}${hint}` };
+    }
   } else if (!gr.ok) {
     return { ok: false, error: friendlyError(gr.status, gr.data) };
   }
@@ -477,7 +503,8 @@ async function mirrorPush(p = {}) {
 async function authUrl(rawUrl) {
   const url = String(rawUrl || '').trim();
   if (!/^https:\/\/github\.com\//.test(url)) return url;
-  const token = await resolveToken();
+  const rt = await resolveToken();
+  const token = rt.ok ? rt.token : '';
   if (!token) return url;
   return url.replace(/^https:\/\//, `https://x-access-token:${token}@`);
 }

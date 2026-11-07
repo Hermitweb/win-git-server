@@ -275,25 +275,11 @@ function teardownDevice() {
 
 let manifestTimer = null;
 let manifestInstallPoll = null;
-let manifestState = null;
 
 /** 发起一键创建：起回环监听 + 打开自动提交页 */
 async function startAppManifest() {
   if (server) return { ok: false, error: '回调监听被占用（OAuth 授权进行中？），请先取消' };
   if (manifestTimer) return { ok: false, error: '已有一轮创建流程进行中' };
-
-  manifestState = crypto.randomBytes(8).toString('hex');
-  const os = require('os');
-  const hostTag = String(os.hostname() || 'pc').replace(/[^A-Za-z0-9]/g, '').slice(0, 8) || 'pc';
-  const manifest = {
-    name: `WinGitServer-${hostTag}-${crypto.randomBytes(2).toString('hex')}`,
-    url: 'https://github.com/Hermitweb/win-git-server',
-    hook_active: false,                      // Webhook 用本应用的接收器卡独立配置
-    redirect_url: `http://127.0.0.1:${CALLBACK_PORT}${APP_MANIFEST_PATH}`,
-    public: true,
-    default_permissions: { metadata: 'read', contents: 'write', administration: 'write' },
-    default_events: ['push', 'pull_request', 'release']
-  };
 
   server = http.createServer((req, res) => { handleManifestCallback(req, res).catch(() => { try { res.writeHead(500); res.end(); } catch { /* 已响应 */ } }); });
   await new Promise((resolve, reject) => {
@@ -418,7 +404,6 @@ function cancelAppManifest() {
 function resetManifest() {
   if (manifestTimer) { clearTimeout(manifestTimer); manifestTimer = null; }
   if (manifestInstallPoll) { clearInterval(manifestInstallPoll); manifestInstallPoll = null; }
-  manifestState = null;
 }
 
 module.exports = {

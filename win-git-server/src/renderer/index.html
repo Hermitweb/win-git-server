@@ -430,7 +430,8 @@
           <details id="ghDeviceCodeBox" style="display:none;margin-top:8px">
             <summary style="cursor:pointer">手动输入设备码（没有自动打开浏览器时）</summary>
             <p style="margin:8px 0 4px">打开 <code id="ghDeviceUri" style="user-select:all">https://github.com/login/device</code>，输入下面这串代码：</p>
-            <p style="font-size:22px;letter-spacing:4px;font-weight:700;font-family:monospace;user-select:all" id="ghDeviceUserCode"></p>
+            <p style="display:flex;gap:10px;align-items:center"><span style="font-size:22px;letter-spacing:4px;font-weight:700;font-family:monospace;user-select:all" id="ghDeviceUserCode"></span>
+            <button class="btn btn-default btn-sm" onclick="ghCopyText(document.getElementById('ghDeviceUserCode').textContent)">复制设备码</button></p>
           </details>
           <details style="margin-top:8px">
             <summary style="cursor:pointer">高级：回调方式登录（已有 OAuth App 含 Secret 时）</summary>
