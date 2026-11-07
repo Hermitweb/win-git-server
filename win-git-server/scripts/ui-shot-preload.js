@@ -116,11 +116,18 @@ const api = {
     postgres: { current: '16.4', latest: '16.4', hasUpdate: false }
   }),
   about: async () => ({
-    ok: true, name: 'WinGitServer', version: '1.2.5', license: 'MIT',
+    ok: true, name: 'WinGitServer', version: '1.2.6', license: 'MIT',
     electronVersion: '30.0.0', chromeVersion: '124', nodeVersion: '20.11',
     platform: 'win32 x64', locale: 'zh-CN', uptime: 3600,
     description: 'Windows 原生图形化代码仓库（Gitea + PG + NAS + GitHub 镜像 + 内置 MCP）',
-    giteaVersion: '1.22.0', pgInstalled: true, variant: 'full',
+    repository: 'https://github.com/Hermitweb/win-git-server',
+    releases: 'https://github.com/Hermitweb/win-git-server/releases',
+    docs: 'https://github.com/Hermitweb/win-git-server#readme',
+    issues: 'https://github.com/Hermitweb/win-git-server/issues',
+    osVersion: 'Windows 10 · Build 26200 · x64',
+    giteaVersion: '1.22.0', giteaInstalled: true, giteaRunning: false,
+    pgVersion: '16.4', pgInstalled: true, pgListening: true,
+    variant: 'full', installedAt: '2026-01-15T08:00:00.000Z',
     dataDir: 'C:\\Users\\Admin\\AppData\\Roaming\\WinGitServer',
     backupDir: 'C:\\Users\\Admin\\AppData\\Roaming\\WinGitServer\\backups',
     programDir: 'C:\\Program Files\\WinGitServer'

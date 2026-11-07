@@ -12,6 +12,7 @@ const schema = {
   lastAutoBackupAt: {}, lastAutoBackupOk: {},
   backupCopyEnabled: {}, backupCopyPath: {}, backupCopyKeep: {},
   giteaApiToken: {}, installed: {}, installedAt: {},
+  giteaInstalledVersion: {}, pgInstalledVersion: {},
   firewallRule: {}, firewallOk: {}, firewallError: {},
   autoStartOnLaunch: {}, autoOpenBrowser: {}, openedBrowserOnce: {}
 };

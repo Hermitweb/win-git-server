@@ -69,11 +69,14 @@ function candidatePaths() {
   return out.filter(p => { if (seen.has(p.path)) return false; seen.add(p.path); return true; });
 }
 
-// 默认安装路径：第一个存在的目录，或 resourcesPath 下
+// 默认安装路径：dev（electron . / node 测试）固定项目 resources，打包版固定 resourcesPath
 function getGiteaPath() {
-  // 打包后固定用 resourcesPath/gitea.exe
-  if (process.resourcesPath) return path.join(process.resourcesPath, 'gitea.exe');
-  return path.join(__dirname, '..', '..', 'resources', 'gitea.exe');
+  // 与 mcp.js / gitea.js 同判据：dev 模式 Electron 也会设 resourcesPath
+  // （指向 node_modules/electron/dist/resources，那里永远不会预置 gitea.exe），不能只看它
+  if (process.defaultApp || !process.resourcesPath) {
+    return path.join(__dirname, '..', '..', 'resources', 'gitea.exe');
+  }
+  return path.join(process.resourcesPath, 'gitea.exe');
 }
 
 function getResourceDir() { return path.dirname(getGiteaPath()); }

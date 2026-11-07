@@ -160,8 +160,11 @@ function _setAdminRunner(fn) { _runnerOverride = fn; }
 
 function getGiteaBin() {
   if (_binOverride) return _binOverride;
-  if (process.resourcesPath) return path.join(process.resourcesPath, 'gitea.exe');
-  return path.join(__dirname, '..', '..', 'resources', 'gitea.exe');
+  // dev 模式 Electron 也设 resourcesPath（指向 node_modules），须与 gitea.js 同判据
+  if (process.defaultApp || !process.resourcesPath) {
+    return path.join(__dirname, '..', '..', 'resources', 'gitea.exe');
+  }
+  return path.join(process.resourcesPath, 'gitea.exe');
 }
 
 function runGiteaAdmin(args, dataDir, iniPath) {

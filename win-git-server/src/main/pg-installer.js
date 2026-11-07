@@ -43,8 +43,11 @@ function onEvent(cb) { listeners.push(cb); return () => { listeners = listeners.
 
 function getPgDir() {
   // 默认目录名 pgsql（PG 官方 zip 解压后的根目录名）
-  if (process.resourcesPath) return path.join(process.resourcesPath, 'pgsql');
-  return path.join(__dirname, '..', '..', 'resources', 'pgsql');
+  // dev 模式 Electron 也设 resourcesPath（指向 node_modules），与 gitea-installer.js 同判据
+  if (process.defaultApp || !process.resourcesPath) {
+    return path.join(__dirname, '..', '..', 'resources', 'pgsql');
+  }
+  return path.join(process.resourcesPath, 'pgsql');
 }
 function getPgExePath() {
   return path.join(getPgDir(), 'bin', 'postgres.exe');

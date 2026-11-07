@@ -712,3 +712,18 @@ test('AUDIT: 渲染端禁用 window.prompt（Electron 不支持，调了就抛�
   assert.ok(renderer.includes('function askText'), 'renderer.js 缺 askText 文本弹窗（prompt 替代件）');
   assert.ok(index.includes('id="textAsk"'), 'index.html 缺 #textAsk 弹窗节点');
 });
+
+test('AUDIT: src/main 下 require package.json 必须用 ../../（../ 解析到 src/ 不存在 → handler 静默抛错）', () => {
+  // 事故：app:about 里 require('../package.json') 抛 Cannot find module，
+  // preload 返回 {ok:false}，关于面板整片 undefined；闪屏版本注入同样被 try/catch 吞掉。
+  const offenders = [];
+  for (const f of fs.readdirSync(MAIN_DIR)) {
+    if (!f.endsWith('.js')) continue;
+    const src = fs.readFileSync(path.join(MAIN_DIR, f), 'utf8');
+    for (const m of src.matchAll(/require\(\s*['"]\.\.\/package\.json['"]\s*\)/g)) {
+      offenders.push(`${f}: ${m[0]}`);
+    }
+  }
+  assert.strictEqual(offenders.length, 0,
+    `src/main 下出现 require('../package.json')（应为 ../../package.json）：\n  - ${offenders.join('\n  - ')}`);
+});
