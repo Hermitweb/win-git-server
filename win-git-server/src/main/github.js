@@ -1,16 +1,20 @@
-// src/main/github.js — GitHub 账号登录（PAT）+ 仓库管理 + 带凭据的镜像
+// src/main/github.js — GitHub 账号登录（PAT / OAuth App / GitHub App）+ 仓库管理 + 带凭据的镜像
 //
-// 为什么用 PAT 而不是 OAuth：
-//   OAuth 需要先去 GitHub 注册一个 OAuth App（client secret），对自托管工具是额外门槛；
-//   PAT 粘贴即用，权限由用户在生成 Token 时自行勾选，随时可撤销。
-// Token 与 pgPassword 等同级敏感字段，走 secret-store 加密存盘（WINGIT_ENCRYPT=1 时）。
+// 三态接入（2026-11 起）：
+//   PAT        —— 粘贴即用，权限用户自选（原方案，保留）
+//   OAuth App  —— 授权码 + 回环回调换长效 token（github-oauth.js 负责换 token，本模块负责验证落盘）
+//   GitHub App —— App ID + 私钥 → JWT → 铸 1h 安装令牌（细粒度权限、短时效、独立于用户）
+//
+// 统一凭据槽：githubToken 存 PAT 或 OAuth 长效 token；GitHub App 模式的安装令牌是短时效的，
+// 不落盘——由 resolveToken() 在每次镜像操作前按需铸造并缓存（55 分钟）。
 //
 // 所有 GitHub API 请求都在主进程发起（渲染进程 CSP 不允许外联），
-// Token 永远不过 preload 暴露给渲染层。
+// Token / 私钥永远不过 preload 暴露给渲染层。
 //
 // 错误约定：内部函数一律返回结果对象（{ ok, error, kind, status, ... }），
 // 不向调用方抛带自定义属性的 Error——网络故障 / 401 / 权限不足靠 kind 和 status 区分。
 
+const crypto = require('crypto');
 const store = require('./store');
 const gitea = require('./gitea');
 
@@ -111,12 +115,12 @@ async function fetchUser(token) {
   };
 }
 
-/** 登录：验证 Token 并保存 */
+/** 登录：验证 Token 并保存（PAT 与 OAuth 长效 token 共用；gho_ 开头的 OAuth token 也过这条正则） */
 async function login(rawToken) {
   const token = String(rawToken || '').trim();
   if (!token) return { ok: false, error: '请粘贴 GitHub Personal Access Token' };
   if (!/^(ghp|gho|ghu|ghs|github_pat)_/.test(token)) {
-    return { ok: false, error: '不像 GitHub Token（应以 ghp_ / github_pat_ 等开头），请到 github.com/settings/tokens 生成' };
+    return { ok: false, error: '不像 GitHub Token（应以 ghp_ / gho_ / github_pat_ 等开头），请到 github.com/settings/tokens 生成' };
   }
   const r = await fetchUser(token);
   if (!r.ok) return { ok: false, error: r.error };
@@ -128,8 +132,19 @@ async function login(rawToken) {
 /**
  * 当前登录状态。
  * 网络不通时不把用户"登出"——回退到本地缓存的账号信息并标记 unverified。
+ * GitHub App 模式：安装令牌查不了 /user（属机器身份），直接报已连接 + 本地缓存展示。
  */
 async function status() {
+  if (store.get('githubAuthMode') === 'app') {
+    const configured = !!(store.get('githubAppId') && store.get('githubAppPrivateKey') && store.get('githubAppInstallationId'));
+    let cached = null;
+    try { cached = JSON.parse(store.get('githubUser') || 'null'); } catch { /* 忽略坏数据 */ }
+    return {
+      ok: true, loggedIn: configured, appMode: configured,
+      user: cached || { login: 'GitHub App 安装', name: 'GitHub App（细粒度权限）', avatarData: '' },
+      unverified: true
+    };
+  }
   const token = store.get('githubToken');
   if (!token) return { ok: true, loggedIn: false };
   let cached = null;
@@ -146,6 +161,128 @@ function logout() {
   store.set('githubToken', '');
   store.set('githubUser', '');
   return { ok: true };
+}
+
+// ============== GitHub App（App ID + 私钥 → JWT → 安装令牌） ==============
+
+// 安装令牌内存缓存（短时效不落盘）：{ token, expiresAt }
+let _appTokenCache = null;
+
+function b64url(buf) {
+  return Buffer.from(buf).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+// JWT 签名默认走 Node 内置 crypto（RS256）；测试用 _setJwtSign 注入替身，
+// 仓库里因此不需要生成任何真实 RSA 密钥
+let _jwtSign = (data, key) => crypto.createSign('RSA-SHA256').update(data).sign(key, 'base64');
+function _setJwtSign(f) { _jwtSign = f; }
+
+/**
+ * 用 App 私钥（PEM）签出 GitHub App JWT（RS256，有效期 9 分钟）。
+ * 私钥兼容用户直接从 .pem 复制出的字面 \n 转义。
+ * @returns {string|null} JWT；私钥缺失/格式非法返回 null
+ */
+function appJwt(appId, rawKey) {
+  const key = String(rawKey || '').trim().replace(/\\n/g, '\n');
+  if (!key || !key.includes('-----BEGIN')) return null;
+  const now = Math.floor(Date.now() / 1000);
+  const header = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const payload = b64url(JSON.stringify({ iat: now - 60, exp: now + 540, iss: String(appId) }));
+  try {
+    const sig = _jwtSign(`${header}.${payload}`, key);
+    return `${header}.${payload}.${b64url(Buffer.from(sig, 'base64'))}`;
+  } catch {
+    return null;   // 私钥格式不对（截断/缺头尾）由调用方给可读错误
+  }
+}
+
+/**
+ * 列出该 GitHub App 可安装到的账号/组织（用 JWT 调 /app/installations，不落盘）。
+ * UI 流程：粘贴 App ID + 私钥 → 验证 → 选 installation → 保存。
+ */
+async function appListInstallations(p = {}) {
+  const appId = String(p.appId || store.get('githubAppId') || '').trim();
+  const privateKey = String(p.privateKey != null ? p.privateKey : store.get('githubAppPrivateKey'));
+  if (!appId || !privateKey) return { ok: false, error: '请先填写 App ID 和私钥（.pem 全文）' };
+  const jwt = appJwt(appId, privateKey);
+  if (!jwt) return { ok: false, error: '私钥格式不对：请粘贴 .pem 全文（含 -----BEGIN/-----END 行）' };
+  const r = await ghReq(jwt, '/app/installations?per_page=100');
+  if (r.kind === 'network') return { ok: false, error: r.error };
+  if (!r.ok) {
+    if (r.status === 401) return { ok: false, error: 'JWT 被 GitHub 拒绝：私钥与 App ID 不匹配，或私钥已作废' };
+    return { ok: false, error: friendlyError(r.status, r.data) };
+  }
+  const list = (r.data || []).map(x => ({
+    id: String(x.id),
+    account: (x.account && x.account.login) || `installation ${x.id}`,
+    target: x.target_type || '',
+    suspended: !!x.suspended,
+    permissions: Object.keys(x.permissions || {})
+  }));
+  return { ok: true, installations: list.filter(x => !x.suspended) };
+}
+
+/** 保存 GitHub App 凭据与选定的 installation（AppId/私钥经 SECRET_FIELDS 加密落盘） */
+async function appSave(p = {}) {
+  const appId = String(p.appId || '').trim();
+  const privateKey = String(p.privateKey || '').trim();
+  const installationId = String(p.installationId || '').trim();
+  if (!appId) return { ok: false, error: '请填写 App ID（App 设置页 → About 里的数字）' };
+  if (!privateKey.includes('-----BEGIN')) return { ok: false, error: '请粘贴私钥 .pem 全文（含 -----BEGIN/-----END 行）' };
+  if (!installationId) return { ok: false, error: '请先「验证」并选择要使用的安装（账号/组织）' };
+  const jwt = appJwt(appId, privateKey);
+  if (!jwt) return { ok: false, error: '私钥格式不对，无法签出 JWT' };
+  // 保存前实测一次令牌铸造，避免存进一对永远用不了的凭据
+  const mint = await mintInstallationToken(appId, privateKey, installationId);
+  if (!mint.ok) return { ok: false, error: `安装令牌铸造失败：${mint.error}` };
+  store.set('githubAppId', appId);
+  store.set('githubAppPrivateKey', privateKey);
+  store.set('githubAppInstallationId', installationId);
+  return { ok: true, account: mint.account };
+}
+
+/** 为指定 installation 铸造 1 小时安装令牌 */
+async function mintInstallationToken(appId, privateKey, installationId) {
+  const jwt = appJwt(appId, privateKey);
+  if (!jwt) return { ok: false, error: '私钥格式不对' };
+  const r = await ghReq(jwt, `/app/installations/${installationId}/access_tokens`, { method: 'POST', body: {} });
+  if (r.kind === 'network') return { ok: false, error: r.error };
+  if (!r.ok) {
+    if (r.status === 404) return { ok: false, error: '安装不存在（可能已被卸载），请重新验证并选择' };
+    if (r.status === 401) return { ok: false, error: 'JWT 被拒绝：私钥与 App ID 不匹配' };
+    return { ok: false, error: friendlyError(r.status, r.data) };
+  }
+  return {
+    ok: true,
+    token: r.data.token,
+    expiresAt: Date.parse(r.data.expires_at || '') || (Date.now() + 55 * 60 * 1000),
+    account: r.data.repository_selection || ''
+  };
+}
+
+/**
+ * 解析当前应使用的 GitHub 凭据（镜像管线统一入口）：
+ *   authMode = 'app' → GitHub App 安装令牌（按需铸造，提前 5 分钟续期）
+ *   其他（pat / oauth）→ store.githubToken
+ * @returns {Promise<string>} 可用 token；拿不到返回 ''（调用方给「未登录/未配置」错误）
+ */
+async function resolveToken() {
+  if (store.get('githubAuthMode') === 'app') {
+    const appId = store.get('githubAppId');
+    const key = store.get('githubAppPrivateKey');
+    const inst = store.get('githubAppInstallationId');
+    if (!appId || !key || !inst) return '';
+    const cacheKey = `${appId}/${inst}`;
+    if (_appTokenCache && _appTokenCache.key === cacheKey &&
+        _appTokenCache.expiresAt > Date.now() + 5 * 60 * 1000) {
+      return _appTokenCache.token;
+    }
+    const mint = await mintInstallationToken(appId, key, inst);
+    if (!mint.ok) return '';
+    _appTokenCache = { key: cacheKey, token: mint.token, expiresAt: mint.expiresAt };
+    return mint.token;
+  }
+  return store.get('githubToken');
 }
 
 // 压缩成渲染层要用的精简仓库对象
@@ -165,23 +302,31 @@ function slimRepo(r) {
 }
 
 /**
- * 列出账号可见的仓库（按最近推送排序，分页）。
+ * 列出可见仓库（按最近推送排序，分页）。
+ * PAT/OAuth：/user/repos（含协作与组织仓库）；GitHub App：/installation/repositories（细粒度授权的仓库）。
  * @param {{ page?: number, perPage?: number }} [opts]
  */
 async function listRepos(opts = {}) {
-  const token = store.get('githubToken');
-  if (!token) return { ok: false, error: '尚未登录 GitHub' };
   let { page = 1, perPage = 30 } = opts || {};
   page = Math.max(1, parseInt(page, 10) || 1);
   perPage = Math.min(100, Math.max(1, parseInt(perPage, 10) || 30));
-  const r = await ghReq(token,
-    `/user/repos?sort=pushed&direction=desc&per_page=${perPage}&page=${page}` +
-    `&affiliation=owner,collaborator,organization_member`);
+  const token = await resolveToken();
+  if (!token) return { ok: false, error: '尚未登录 GitHub（或 GitHub App 未配置完整）' };
+  let path;
+  if (store.get('githubAuthMode') === 'app') {
+    path = `/installation/repositories?sort=pushed&direction=desc&per_page=${perPage}&page=${page}`;
+  } else {
+    path = `/user/repos?sort=pushed&direction=desc&per_page=${perPage}&page=${page}` +
+      `&affiliation=owner,collaborator,organization_member`;
+  }
+  const r = await ghReq(token, path);
   if (r.kind === 'network') return { ok: false, error: r.error };
   if (!r.ok) return { ok: false, error: friendlyError(r.status, r.data) };
   const link = String(r.headers.get('link') || '');
   const hasMore = /rel="next"/.test(link);
-  return { ok: true, page, repos: (r.data || []).map(slimRepo), hasMore };
+  // installation 端点的仓库嵌在 repositories 字段里，其余结构一致
+  const raw = store.get('githubAuthMode') === 'app' ? (r.data.repositories || []) : (r.data || []);
+  return { ok: true, page, repos: raw.map(slimRepo), hasMore };
 }
 
 /**
@@ -272,7 +417,7 @@ async function mirrorPull(p = {}) {
     mirror_interval: '10m',
     private: !!isPrivate
   };
-  const token = store.get('githubToken');
+  const token = await resolveToken();
   if (token) body.auth_token = token;   // 私有仓库必须带凭据，否则 Gitea 迁移时 404
   const r = await giteaReq('POST', '/api/v1/repos/migrate', body);
   if (!r.ok) return giteaFail(r);
@@ -286,8 +431,8 @@ async function mirrorPull(p = {}) {
  */
 async function mirrorPush(p = {}) {
   const fullName = String((p && p.fullName) || '').trim();
-  const token = store.get('githubToken');
-  if (!token) return { ok: false, error: '尚未登录 GitHub' };
+  const token = await resolveToken();
+  if (!token) return { ok: false, error: '尚未登录 GitHub（或 GitHub App 未配置完整）' };
   if (!/^[^/\s]+\/[^/\s]+$/.test(fullName)) return { ok: false, error: '仓库全名格式应为 owner/repo' };
   // 失败要快：Gitea 没起就别去打 GitHub（否则建出一堆半成品远程仓库）
   const preflight = await giteaReq('GET', '/api/v1/version');
@@ -327,12 +472,12 @@ async function mirrorPush(p = {}) {
 
 /**
  * 手动镜像用：给 github.com 的推送地址嵌入凭据（x-access-token:TOKEN）。
- * 目标不是 github.com、或未登录时原样返回。Token 只在主进程拼接，不进渲染层。
+ * 目标不是 github.com、或拿不到凭据时原样返回。Token 只在主进程拼接，不进渲染层。
  */
-function authUrl(rawUrl) {
+async function authUrl(rawUrl) {
   const url = String(rawUrl || '').trim();
   if (!/^https:\/\/github\.com\//.test(url)) return url;
-  const token = store.get('githubToken');
+  const token = await resolveToken();
   if (!token) return url;
   return url.replace(/^https:\/\//, `https://x-access-token:${token}@`);
 }
@@ -341,5 +486,7 @@ module.exports = {
   login, status, logout,
   listRepos, createRepo, deleteRepo,
   mirrorPull, mirrorPush, authUrl,
-  _setFetch
+  resolveToken, appListInstallations, appSave, appJwt, mintInstallationToken,
+  giteaReq,
+  _setFetch, _setJwtSign
 };

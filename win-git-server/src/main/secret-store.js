@@ -12,7 +12,10 @@ try {
   safeStorage = null;
 }
 
-const SECRET_FIELDS = ['pgPassword', 'adminPassword', 'giteaApiToken', 'pgSuperPassword', 'githubToken'];
+const SECRET_FIELDS = [
+  'pgPassword', 'adminPassword', 'giteaApiToken', 'pgSuperPassword', 'githubToken',
+  'githubOauthClientSecret', 'githubAppPrivateKey', 'githubWebhookSecret'
+];
 const PREFIX = 'enc:v1:';
 
 function isAvailable() {

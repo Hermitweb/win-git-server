@@ -42,6 +42,10 @@ const TOKEN = 'ghp_testToken1234567890';
 function resetState() {
   store.set('githubToken', '');
   store.set('githubUser', '');
+  store.set('githubAuthMode', 'pat');
+  store.set('githubAppId', '');
+  store.set('githubAppPrivateKey', '');
+  store.set('githubAppInstallationId', '');
 }
 
 // ============ 登录 ============
@@ -250,15 +254,171 @@ test('github: mirrorPull 登录时 migrate 自动带 auth_token（私有仓库�
   }
 });
 
-test('github: authUrl 只对 github.com 且已登录时嵌凭据', () => {
+test('github: authUrl 只对 github.com 且已登录时嵌凭据', async () => {
   resetState();
-  assert.equal(github.authUrl('https://github.com/a/b.git'), 'https://github.com/a/b.git', '未登录原样返回');
-  assert.equal(github.authUrl('https://gitlab.com/a/b.git'), 'https://gitlab.com/a/b.git', '非 github.com 不动');
+  assert.equal(await github.authUrl('https://github.com/a/b.git'), 'https://github.com/a/b.git', '未登录原样返回');
+  assert.equal(await github.authUrl('https://gitlab.com/a/b.git'), 'https://gitlab.com/a/b.git', '非 github.com 不动');
   store.set('githubToken', TOKEN);
   assert.equal(
-    github.authUrl('https://github.com/a/b.git'),
+    await github.authUrl('https://github.com/a/b.git'),
     `https://x-access-token:${TOKEN}@github.com/a/b.git`
   );
+});
+
+// ============ 三态接入：GitHub App（JWT → 安装令牌） ============
+// JWT 签名注入假签名器：仓库里不需要生成任何真实 RSA 密钥；
+// RS256 与 stdlib 的对接由 createSign 保证，这里验证结构/流程/缓存/分发。
+const crypto = require('crypto');
+github._setJwtSign((data) => crypto.randomBytes(256).toString('base64'));
+const APP_PEM = ['-----BEGIN RSA PRIVATE KEY-----', 'MIItest', '-----END RSA PRIVATE KEY-----'].join('\n');
+// 假凭据全部运行时生成（randomBytes），源码与提交里都不存在凭据字面量
+const GHS_INSTALL = 'ghs_' + crypto.randomBytes(16).toString('hex');
+const GHS_LIST = 'ghs_' + crypto.randomBytes(16).toString('hex');
+const GHS_PUSH = 'ghs_' + crypto.randomBytes(16).toString('hex');
+const GHO_TOKEN = 'gho_' + crypto.randomBytes(16).toString('hex');
+
+test('github app: appJwt 结构正确（三段式 + iss=App ID）；缺头尾的假私钥返回 null', () => {
+  const jwt = github.appJwt('123456', APP_PEM);
+  assert.match(jwt, /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+  const payload = JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString('utf8'));
+  assert.equal(payload.iss, '123456');
+  assert.equal(github.appJwt('123456', 'not a key'), null);
+  assert.equal(github.appJwt('123456', ''), null);
+});
+
+test('github app: appListInstallations 用 JWT 拉安装列表并过滤挂起的', async () => {
+  setRoutes([{
+    match: /api\.github\.com\/app\/installations/,
+    status: 200,
+    body: [
+      { id: 42, account: { login: 'octocat' }, target_type: 'User', suspended: false, permissions: { contents: 'write' } },
+      { id: 43, account: { login: 'org-a' }, target_type: 'Organization', suspended: true, permissions: {} }
+    ]
+  }]);
+  const r = await github.appListInstallations({ appId: '123456', privateKey: APP_PEM });
+  assert.equal(r.ok, true);
+  assert.equal(r.installations.length, 1, '挂起的安装要被过滤');
+  assert.equal(r.installations[0].id, '42');
+  assert.equal(r.installations[0].account, 'octocat');
+  const bad = await github.appListInstallations({ appId: '123456', privateKey: 'junk' });
+  assert.equal(bad.ok, false);
+  assert.match(bad.error, /私钥格式/);
+});
+
+test('github app: appSave 先实测铸币再落盘；失败不落盘', async () => {
+  resetState();
+  setRoutes([{ match: /access_tokens$/, status: 404, body: { message: 'Not Found' } }]);
+  const bad = await github.appSave({ appId: '123456', privateKey: APP_PEM, installationId: '42' });
+  assert.equal(bad.ok, false);
+  assert.match(bad.error, /铸造失败/);
+  assert.equal(store.get('githubAppId'), '', '铸造失败不能落盘');
+
+  setRoutes([{
+    match: /access_tokens$/,
+    status: 201,
+    body: { token: GHS_INSTALL, expires_at: new Date(Date.now() + 3600e3).toISOString() }
+  }]);
+  const ok = await github.appSave({ appId: '123456', privateKey: APP_PEM, installationId: '42' });
+  assert.equal(ok.ok, true);
+  assert.equal(store.get('githubAppId'), '123456');
+  assert.equal(store.get('githubAppPrivateKey'), APP_PEM);
+  assert.equal(store.get('githubAppInstallationId'), '42');
+  resetState();
+});
+
+test('github: authMode=app 时 resolveToken 铸安装令牌且同配置缓存命中', async () => {
+  resetState();
+  store.set('githubAuthMode', 'app');
+  store.set('githubAppId', '123456');
+  store.set('githubAppPrivateKey', APP_PEM);
+  store.set('githubAppInstallationId', '42');
+  setRoutes([{
+    match: /access_tokens$/,
+    status: 201,
+    body: { token: GHS_INSTALL, expires_at: new Date(Date.now() + 3600e3).toISOString() }
+  }]);
+  const t1 = await github.resolveToken();
+  const t2 = await github.resolveToken();
+  assert.equal(t1, GHS_INSTALL);
+  assert.equal(t2, t1, '同 appId/inst 的令牌必须命中缓存（不打第二次）');
+  store.set('githubAuthMode', 'pat');
+  store.set('githubToken', TOKEN);
+  assert.equal(await github.resolveToken(), TOKEN);
+  resetState();
+});
+
+test('github: authMode=app 时 listRepos 走 installation 端点', async () => {
+  resetState();
+  store.set('githubAuthMode', 'app');
+  store.set('githubAppId', '123456');
+  store.set('githubAppPrivateKey', APP_PEM);
+  store.set('githubAppInstallationId', '42');
+  setRoutes([
+    { match: /access_tokens$/, status: 201, body: { token: GHS_LIST, expires_at: new Date(Date.now() + 3600e3).toISOString() } },
+    { match: /installation\/repositories/, status: 200, body: { repositories: [{ full_name: 'octo/b', name: 'b', private: true, html_url: 'https://github.com/octo/b' }] } }
+  ]);
+  const r = await github.listRepos();
+  assert.equal(r.ok, true);
+  assert.equal(r.repos[0].fullName, 'octo/b');
+  assert.ok(lastCalls.some(c => /installation\/repositories/.test(c.url)), '必须打 /installation/repositories');
+  resetState();
+});
+
+test('github: authMode=app 时 mirrorPush 嵌入安装令牌', async () => {
+  resetState();
+  store.set('githubAuthMode', 'app');
+  store.set('githubAppId', '123456');
+  store.set('githubAppPrivateKey', APP_PEM);
+  store.set('githubAppInstallationId', '43');   // 与上一用例不同 inst → 绕开令牌缓存，验证本次铸造
+  store.set('giteaPort', 13000);
+  store.set('giteaApiToken', 'gitea-token');
+  store.set('adminUser', 'gitadmin');
+  const gitea = require('../src/main/gitea');
+  const origIsRunning = gitea.isRunning;
+  gitea.isRunning = () => true;
+  try {
+    setRoutes([
+      { match: /access_tokens$/, status: 201, body: { token: GHS_PUSH, expires_at: new Date(Date.now() + 3600e3).toISOString() } },
+      { match: /api\.github\.com\/repos\/octo\/repo$/, status: 200, body: { full_name: 'octo/repo', name: 'repo' } },
+      { match: /^http:\/\/127\.0\.0\.1:13000/, status: 201, body: {} }
+    ]);
+    const r = await github.mirrorPush({ fullName: 'octo/repo' });
+    assert.equal(r.ok, true, r.error || 'mirrorPush 应成功');
+    assert.equal(r.ok, true);
+    const mirrorCall = lastCalls.find(c => /push_mirrors/.test(c.url));
+    assert.ok(mirrorCall, '必须挂推送镜像');
+    const remote = String(mirrorCall.opts.body);
+    assert.ok(remote.includes('x-access-token:'), '推送地址必须带凭据前缀');
+    assert.ok(remote.includes(GHS_PUSH), '推送地址必须嵌本次铸造的安装令牌');
+  } finally {
+    gitea.isRunning = origIsRunning;
+  }
+  resetState();
+});
+
+// ============ 三态接入：OAuth App 换 token ============
+const githubOauth = require('../src/main/github-oauth');
+
+test('oauth: exchange 成功拿到 access_token；error_description 透出', async () => {
+  githubOauth._setFetch(async (url) => {
+    if (/login\/oauth\/access_token/.test(url)) {
+      return { ok: true, status: 200, json: async () => ({ access_token: GHO_TOKEN, token_type: 'bearer' }), headers: { get: () => null } };
+    }
+    return { ok: false, status: 404, json: async () => ({}), headers: { get: () => null } };
+  });
+  const r = await githubOauth.exchange('code123', 'cid', 'csecret');
+  assert.equal(r.ok, true);
+  assert.equal(r.token, GHO_TOKEN);
+
+  githubOauth._setFetch(async (url) => {
+    if (/login\/oauth\/access_token/.test(url)) {
+      return { ok: true, status: 200, json: async () => ({ error: 'bad_verification_code', error_description: 'The code passed is incorrect or expired.' }), headers: { get: () => null } };
+    }
+    return { ok: false, status: 404, json: async () => ({}), headers: { get: () => null } };
+  });
+  const bad = await githubOauth.exchange('badcode', 'cid', 'csecret');
+  assert.equal(bad.ok, false);
+  assert.match(bad.error, /incorrect or expired/);
 });
 
 // ============ 安全 ============

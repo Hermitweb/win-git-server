@@ -387,19 +387,60 @@
 
     <!-- GitHub 账号 & 镜像 -->
     <div class="page" id="page-mirror">
-      <!-- 账号 -->
+      <!-- 账号（三态接入：PAT / OAuth App / GitHub App） -->
       <div class="card" id="ghAccountCard">
         <h2><span class="icon i-github"></span> GitHub 账号</h2>
         <div id="ghExpiredHint" class="gh-hint gh-hint-warn" style="display:none">Token 已过期或失效，请重新登录。</div>
-        <div id="ghLoggedOut">
-          <p class="gh-hint">粘贴 Personal Access Token 登录后，可直接管理 GitHub 仓库、在内外网之间一键建镜像（私有仓库也支持）。<br>
-          推荐 Token 权限：<code>repo</code>（读写仓库，含私有）＋ <code>delete_repo</code>（删除仓库，可选）。</p>
-          <div class="form-row"><label>Personal Access Token</label><input id="ghToken" type="password" placeholder="ghp_… 或 github_pat_…" autocomplete="off" /></div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button class="btn btn-primary" onclick="ghLogin()">登录</button>
-            <button class="btn btn-default" onclick="ghNewTokenPage()"><span class="icon i-external"></span> 去 GitHub 生成 Token（已预选权限）</button>
+        <div style="display:flex;gap:6px;margin:0 0 12px;flex-wrap:wrap" id="ghAuthTabs">
+          <button class="btn btn-sm btn-default" id="ghTabPat" onclick="ghAuthTab('pat')">① PAT Token</button>
+          <button class="btn btn-sm btn-default" id="ghTabOauth" onclick="ghAuthTab('oauth')">② OAuth App 登录</button>
+          <button class="btn btn-sm btn-default" id="ghTabApp" onclick="ghAuthTab('app')">③ GitHub App</button>
+        </div>
+
+        <!-- 方式一：PAT（原方案保留） -->
+        <div id="ghViewPat">
+          <div id="ghLoggedOut">
+            <p class="gh-hint">粘贴 Personal Access Token 登录后，可直接管理 GitHub 仓库、在内外网之间一键建镜像（私有仓库也支持）。<br>
+            推荐 Token 权限：<code>repo</code>（读写仓库，含私有）＋ <code>delete_repo</code>（删除仓库，可选）。</p>
+            <div class="form-row"><label>Personal Access Token</label><input id="ghToken" type="password" placeholder="ghp_… 或 github_pat_…" autocomplete="off" /></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="btn btn-primary" onclick="ghLogin()">登录</button>
+              <button class="btn btn-default" onclick="ghNewTokenPage()"><span class="icon i-external"></span> 去 GitHub 生成 Token（已预选权限）</button>
+            </div>
           </div>
         </div>
+
+        <!-- 方式二：OAuth App（授权码 + 回环回调，长效 token 免粘贴） -->
+        <div id="ghViewOauth" style="display:none">
+          <p class="gh-hint">浏览器一键授权登录，拿到长效 token（默认永不过期），免手动粘贴。<br>
+          一次性准备：到 <code>github.com/settings/developers</code> →「New OAuth App」，随便起名，<b>Authorization callback URL 必须填</b>：
+          <code id="ghOauthCbText" style="user-select:all">http://127.0.0.1:3874/github/oauth/callback</code>
+          <button class="btn btn-default btn-sm" onclick="ghCopyText(document.getElementById('ghOauthCbText').textContent)">复制</button></p>
+          <div class="form-row"><label>Client ID</label><input id="ghOauthClientId" placeholder="Iv1.… 或 Ov23li…" /></div>
+          <div class="form-row"><label>Client Secret</label><input id="ghOauthClientSecret" type="password" placeholder="注册 OAuth App 时生成的 secret" autocomplete="off" /></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <button class="btn btn-primary" id="ghOauthStartBtn" onclick="ghOauthStart()"><span class="icon i-external"></span> 使用 GitHub 登录</button>
+            <button class="btn btn-default" id="ghOauthCancelBtn" onclick="ghOauthCancel()" style="display:none">取消等待</button>
+          </div>
+          <p class="gh-hint" id="ghOauthStatus"></p>
+        </div>
+
+        <!-- 方式三：GitHub App（细粒度权限 + 短时效安装令牌，独立于个人登录态） -->
+        <div id="ghViewApp" style="display:none">
+          <p class="gh-hint">适合自动化镜像：权限按仓库/类别精细勾选、令牌 1 小时自动续、不依赖个人账号登录态。<br>
+          一次性准备：<code>github.com/settings/apps/new</code> 创建（Webhook 一栏可先不填）→ Permissions 里给 <b>Contents: Read & write</b>（镜像）与 <b>Administration: Read & write</b>（自动建仓库，可选）→ General 页底部「Generate private key」下载 .pem → 记下 App ID（数字）。</p>
+          <div class="form-row"><label>App ID（数字）</label><input id="ghAppId" placeholder="例如 123456" /></div>
+          <div class="form-row"><label>私钥（.pem 全文）</label><textarea id="ghAppPrivateKey" rows="5" placeholder="-----BEGIN RSA PRIVATE KEY-----&#10;…&#10;-----END RSA PRIVATE KEY-----" style="font-family:monospace"></textarea></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <button class="btn btn-default" onclick="ghAppVerify()">① 验证并列出可安装位置</button>
+            <button class="btn btn-primary" onclick="ghAppSave()">② 保存并启用</button>
+          </div>
+          <div class="form-row" id="ghAppInstWrap" style="display:none"><label>安装位置（账号 / 组织）</label><select id="ghAppInstallation"></select></div>
+          <p class="gh-hint" id="ghAppStatus"></p>
+          <div class="gh-checks"><label><input type="checkbox" id="ghUseAppMode" onchange="ghSetAppMode(this.checked)" /> 镜像 / 仓库操作改用 GitHub App 令牌（细粒度权限）</label></div>
+        </div>
+
+        <!-- 登录成功后的账号条（三种方式共用） -->
         <div id="ghLoggedIn" style="display:none">
           <div class="gh-account">
             <img id="ghAvatar" class="gh-avatar" alt="" />
@@ -459,6 +500,25 @@
         <div class="form-row"><label>目标地址</label><input id="pushDest" placeholder="https://github.com/you/repo.git" /></div>
         <button class="btn btn-primary" onclick="pushMirror()">添加推送镜像</button>
         <p class="gh-hint">目标是 github.com 且已登录时，推送地址会自动附带访问凭据（私有仓库也能推）；其他 Git 服务请自行在地址中带凭据。</p>
+      </div>
+
+      <!-- Webhook 事件接收器（与登录方式互补） -->
+      <div class="card" id="ghWebhookCard">
+        <h2>Webhook 事件接收 <span id="ghWebhookPill"></span></h2>
+        <p class="gh-hint">让 GitHub 把 push / PR / Release 事件主动推给本应用：事件流实时展示；push 可自动触发内网拉取镜像同步（Gitea mirror-sync）。与登录方式互补、互相独立。</p>
+        <div class="gh-checks">
+          <label><input type="checkbox" id="ghWebhookEnabled" /> 启用接收器（随应用常驻，托盘时也活着）</label>
+          <label><input type="checkbox" id="ghWebhookAutoSync" /> push 自动同步内网拉取镜像</label>
+        </div>
+        <div class="form-row"><label>监听端口</label><input id="ghWebhookPort" placeholder="8399" /></div>
+        <div class="form-row"><label>Webhook Secret</label><input id="ghWebhookSecret" type="password" placeholder="已保存（留空 = 不修改）" autocomplete="off" /></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <button class="btn btn-primary" onclick="ghWebhookSave()">保存并生效</button>
+          <button class="btn btn-default" onclick="ghCopyText(document.getElementById('ghWebhookUrl').textContent)"><span class="icon i-copy"></span> 复制接收地址</button>
+        </div>
+        <div class="form-row"><label>接收地址（填到 GitHub 仓库 / 组织的 Webhook 设置，Content type 选 application/json）</label><code id="ghWebhookUrl" style="user-select:all"></code></div>
+        <p class="gh-hint">GitHub 云端推送要求本机公网可达（端口映射 / 内网穿透自备）；局域网内使用需放行该端口入站。Secret 与 GitHub 侧必须一致，否则一律 401 拒收。</p>
+        <div id="ghWebhookEvents"><p class="gh-hint">尚未收到事件。</p></div>
       </div>
     </div>
 

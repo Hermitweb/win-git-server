@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs-extra');
 const os = require('os');
 const store = require('./store');
+const secret = require('./secret-store');
 const gitea = require('./gitea');
 const archiver = require('archiver');
 
@@ -90,11 +91,9 @@ async function createBackup() {
   const iniPath = path.join(gitea.getDataDir(), 'app.ini');
   if (fs.existsSync(iniPath)) archive.file(iniPath, { name: 'app.ini' });
 
-  // 3) WinGitServer 自己的配置（脱敏：去掉密码再存）
+  // 3) WinGitServer 自己的配置（脱敏：SECRET_FIELDS 全部剔除再存，新增敏感字段自动覆盖）
   const cfg = { ...store.store };
-  delete cfg.pgPassword;
-  delete cfg.adminPassword;
-  delete cfg.giteaApiToken;
+  for (const k of secret.SECRET_FIELDS) delete cfg[k];
   archive.append(JSON.stringify(cfg, null, 2), { name: 'wingitserver-config.json' });
 
   // 4) MANIFEST

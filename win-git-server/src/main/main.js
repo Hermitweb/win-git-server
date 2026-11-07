@@ -14,6 +14,8 @@ const backup = require('./backup');
 const scheduler = require('./scheduler');
 const updater = require('./updater');
 const github = require('./github');
+const githubOauth = require('./github-oauth');
+const githubWebhook = require('./github-webhook');
 const storageInfo = require('./storage-info');
 const api = require('../shared/api');
 
@@ -661,6 +663,15 @@ function emitBootstrap(event, payload) {
 }
 bootstrap.onEvent(({ event, payload }) => emitBootstrap(event, payload));
 
+// GitHub 接入事件广播（OAuth 授权进度 / Webhook 收包与启停）
+function emitGithubEvent(event, payload) {
+  if (win && !win.isDestroyed()) {
+    win.webContents.send('github:event', { event, payload });
+  }
+}
+githubOauth.onEvent((event, payload) => emitGithubEvent(event, payload));
+githubWebhook.onEvent((event, payload) => emitGithubEvent(event, payload));
+
 // ============== 网络 / 防火墙 ==============
 const network = require('./network');
 
@@ -1011,7 +1022,7 @@ ipcMain.handle('config:get', () => {
 safeHandle('config:set', (_e, patch) => {
   // 端口类字段写入前硬校验：这些值会进 app.ini、防火墙命令和各处拼 URL。
   // 渲染层有预检但可被绕过，这里是不依赖渲染端的最后一道。
-  const PORT_LABELS = { giteaPort: 'HTTP 端口', sshPort: 'SSH 端口', pgPort: 'PostgreSQL 端口' };
+  const PORT_LABELS = { giteaPort: 'HTTP 端口', sshPort: 'SSH 端口', pgPort: 'PostgreSQL 端口', githubWebhookPort: 'Webhook 端口' };
   if (patch && typeof patch === 'object') {
     for (const [k, label] of Object.entries(PORT_LABELS)) {
       if (!(k in patch)) continue;
@@ -1086,7 +1097,7 @@ safeHandle('github:repos:create',  (_e, p)        => github.createRepo(p || {}))
 safeHandle('github:repos:delete',  (_e, fullName) => github.deleteRepo(fullName));
 safeHandle('github:mirror:pull',   (_e, p)        => github.mirrorPull(p || {}));
 safeHandle('github:mirror:push',   (_e, p)        => github.mirrorPush(p || {}));
-safeHandle('github:authUrl',       (_e, url)      => ({ ok: true, url: github.authUrl(url) }));
+safeHandle('github:authUrl',       async (_e, url) => ({ ok: true, url: await github.authUrl(url) }));
 safeHandle('github:open', async (_e, url) => {
   // 只放行 github.com 的页面链接（含查询参数，如预选 scope 的建 Token 页），防任意 URL 外开
   if (!/^https:\/\/github\.com\/[A-Za-z0-9._\-/?=&%]+$/.test(String(url || ''))) {
@@ -1095,6 +1106,29 @@ safeHandle('github:open', async (_e, url) => {
   await shell.openExternal(url);
   return { ok: true };
 });
+
+// GitHub 三态接入：OAuth App 授权 / GitHub App 凭据 / Webhook 接收器
+safeHandle('github:oauth:start',  ()        => githubOauth.start());
+safeHandle('github:oauth:cancel', ()        => githubOauth.cancel());
+safeHandle('github:app:listInstallations', (_e, p) => github.appListInstallations(p || {}));
+safeHandle('github:app:save',     (_e, p)   => github.appSave(p || {}));
+safeHandle('github:webhook:save', (_e, p)   => saveWebhookConfig(p || {}));
+safeHandle('github:webhook:status', ()      => ({ ok: true, ...githubWebhook.status() }));
+
+/** Webhook 配置保存：走 store 直写（Secret 留空 = 不修改）+ 监听器收敛。
+ *  监听启动失败（如端口被占）时 ok:false + error，但配置本身已保存。 */
+async function saveWebhookConfig(p) {
+  const patch = {};
+  if ('enabled' in p) patch.githubWebhookEnabled = !!p.enabled;
+  if ('port' in p) patch.githubWebhookPort = p.port;   // config:set 的 PORT_LABELS 硬校验兜底
+  if ('autoSync' in p) patch.githubWebhookAutoSync = !!p.autoSync;
+  const secretVal = String(p.secret || '');
+  if (secretVal) patch.githubWebhookSecret = secretVal;
+  for (const [k, v] of Object.entries(patch)) store.set(k, v);
+  const r = await githubWebhook.reload();
+  const st = githubWebhook.status();
+  return r.ok === false ? { ok: false, ...st, error: r.error } : { ok: true, ...st };
+}
 
 // 自动更新
 safeHandle('updater:check',    () => updater.checkNow());
@@ -1123,6 +1157,9 @@ app.whenReady().then(() => {
 
   updater.init();
   scheduler.start();
+
+  // Webhook 接收器随应用生命周期（启用才起；config:set 带 githubWebhook* 字段时 reload）
+  githubWebhook.reload().catch(e => console.error('[github-webhook] 启动失败:', e));
 
   // 自动拉起服务
   //   已装过 → 直接起 Gitea
@@ -1175,7 +1212,12 @@ async function autoStartService() {
   }
 }
 
-app.on('before-quit', () => { isQuitting = true; });
+app.on('before-quit', () => {
+  isQuitting = true;
+  // 两个本地监听器随应用退出（托盘常驻时它们保持存活，只有真正退出才关）
+  try { githubWebhook.stop(); } catch { /* 未启动 */ }
+  try { githubOauth.cancel(); } catch { /* 未在进行 */ }
+});
 
 app.on('window-all-closed', () => {
   // macOS 不退出；Windows 上保留托盘运行

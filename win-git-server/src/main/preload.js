@@ -151,6 +151,19 @@ const api = {
   githubAuthUrl:    (url)      => invoke('github:authUrl', url),
   githubOpen:       (url)      => invoke('github:open', url),
 
+  // ===== GitHub 三态接入（OAuth App / GitHub App / Webhook） =====
+  githubOauthStart:  ()        => invoke('github:oauth:start'),
+  githubOauthCancel: ()        => invoke('github:oauth:cancel'),
+  githubAppListInstallations: (p) => invoke('github:app:listInstallations', p),
+  githubAppSave:     (p)       => invoke('github:app:save', p),
+  githubWebhookSave: (p)       => invoke('github:webhook:save', p),
+  githubWebhookStatus: ()      => invoke('github:webhook:status'),
+  onGithubEvent: (cb) => {
+    const handler = (_e, d) => cb(d);
+    ipcRenderer.on('github:event', handler);
+    return () => ipcRenderer.removeListener('github:event', handler);
+  },
+
   // ===== MCP 集成 =====
   mcpStatus:  () => invoke('mcp:status'),
   mcpConfig:  () => invoke('mcp:config'),

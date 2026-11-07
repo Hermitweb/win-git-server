@@ -44,6 +44,18 @@ const schema = {
   // GitHub 镜像
   githubToken:    { type: 'string', default: '' },
   githubUser:     { type: 'string', default: '' },
+  // GitHub 三态接入（OAuth App / GitHub App / Webhook）
+  // 敏感项（ClientSecret / AppPrivateKey / WebhookSecret）在 secret-store SECRET_FIELDS 里加密落盘
+  githubOauthClientId:     { type: 'string', default: '' },
+  githubOauthClientSecret: { type: 'string', default: '' },
+  githubAuthMode:          { type: 'string', default: 'pat' },
+  githubAppId:             { type: 'string', default: '' },
+  githubAppInstallationId: { type: 'string', default: '' },
+  githubAppPrivateKey:     { type: 'string', default: '' },
+  githubWebhookSecret:     { type: 'string', default: '' },
+  githubWebhookPort:       { type: 'number', default: 8399 },
+  githubWebhookEnabled:    { type: 'boolean', default: false },
+  githubWebhookAutoSync:   { type: 'boolean', default: true },
 
   // 管理员
   // 注意：Gitea 1.22 起 "admin" 是保留用户名，建号会报 name is reserved，

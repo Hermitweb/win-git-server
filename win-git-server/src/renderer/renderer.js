@@ -2066,8 +2066,189 @@ let ghHasMore = false;
 // onclick 属性里的字符串参数转义
 // （ghEsc 已并入顶部 escapeHtml）
 
+// ---- 三态接入（PAT / OAuth App / GitHub App）+ Webhook ----
+
+function ghCopyText(t) {
+  const s = String(t || '').trim();
+  if (!s) return;
+  navigator.clipboard.writeText(s).then(() => toast('已复制：' + s, true)).catch(() => toast('复制失败，请手动选择复制', false));
+}
+
+/** 登录方式页签切换（PAT / OAuth App / GitHub App 三选一展示，登录态条共用） */
+function ghAuthTab(mode) {
+  const map = { pat: 'ghViewPat', oauth: 'ghViewOauth', app: 'ghViewApp' };
+  for (const [m, id] of Object.entries(map)) {
+    const el = document.getElementById(id);
+    if (el) el.style.display = m === mode ? '' : 'none';
+  }
+  for (const [m, id] of Object.entries({ pat: 'ghTabPat', oauth: 'ghTabOauth', app: 'ghTabApp' })) {
+    const b = document.getElementById(id);
+    if (b) b.classList.toggle('btn-primary', m === mode);
+  }
+}
+
+async function ghLoadAccessPanel() {
+  // OAuth / GitHub App 表单预填 + Webhook 卡状态
+  const cfg = await window.api.getConfig();
+  const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
+  set('ghOauthClientId', cfg.githubOauthClientId);
+  set('ghOauthClientSecret', cfg.githubOauthClientSecret);
+  set('ghAppId', cfg.githubAppId);
+  set('ghAppPrivateKey', cfg.githubAppPrivateKey);
+  const useApp = document.getElementById('ghUseAppMode');
+  if (useApp) useApp.checked = cfg.githubAuthMode === 'app';
+  await ghWebhookRefresh();
+}
+
+/** Webhook 卡：状态 + 接收地址 + 事件流 */
+async function ghWebhookRefresh() {
+  const r = await window.api.githubWebhookStatus();
+  if (!r || !r.ok) return;
+  const pill = document.getElementById('ghWebhookPill');
+  if (pill) pill.innerHTML = r.running
+    ? '<span class="pill ok">接收中</span>'
+    : (r.enabled ? '<span class="pill warn">未运行</span>' : '<span class="pill">已停用</span>');
+  const url = document.getElementById('ghWebhookUrl');
+  if (url) url.textContent = r.url || '';
+  const en = document.getElementById('ghWebhookEnabled');
+  const as = document.getElementById('ghWebhookAutoSync');
+  const port = document.getElementById('ghWebhookPort');
+  if (en) en.checked = !!r.enabled;
+  if (as) as.checked = r.autoSync !== false;
+  if (port && document.activeElement !== port) port.value = r.port || '';
+  ghRenderWebhookEvents(r.events || []);
+}
+
+function ghRenderWebhookEvents(list) {
+  const el = document.getElementById('ghWebhookEvents');
+  if (!el) return;
+  if (!list.length) { el.innerHTML = '<p class="gh-hint">尚未收到事件。</p>'; return; }
+  el.innerHTML = list.map(e => {
+    const cls = e.ok === false ? 'var(--danger)' : (e.synced ? 'var(--success)' : 'var(--text-mute)');
+    const mark = e.ok === false
+      ? '<span class="icon i-close"></span>'
+      : (e.synced ? '<span class="icon i-restart"></span> 已同步' : '');
+    return `<div style="display:flex;gap:8px;padding:3px 0;border-bottom:1px solid var(--border)">` +
+      `<span style="color:var(--text-mute);white-space:nowrap">${escapeHtml(String(e.at || '').slice(5, 16).replace('T', ' '))}</span>` +
+      `<span class="pill">${escapeHtml(e.event || '')}</span>` +
+      `<span style="flex:1">${escapeHtml(e.repo || '')} ${escapeHtml(e.summary || '')}</span>` +
+      `<span style="color:${cls};white-space:nowrap">${mark}${e.note ? ' ' + escapeHtml(e.note) : ''}</span></div>`;
+  }).join('');
+}
+
+async function ghOauthStart() {
+  const btn = document.getElementById('ghOauthStartBtn');
+  const clientId = $('ghOauthClientId').value.trim();
+  const clientSecret = $('ghOauthClientSecret').value.trim();
+  if (!clientId || !clientSecret) return toast('请先填写 Client ID 和 Client Secret', false);
+  if (btn) btn.disabled = true;
+  // 先落凭据（加密由 secret-store 负责），再发起授权
+  const saveRes = await window.api.setConfig({ githubOauthClientId: clientId, githubOauthClientSecret: clientSecret });
+  if (!saveRes || !saveRes.ok) {
+    if (btn) btn.disabled = false;
+    return toast('保存 OAuth 凭据失败：' + ((saveRes && saveRes.error) || '未知错误'), false);
+  }
+  const r = await window.api.githubOauthStart();
+  if (btn) btn.disabled = false;
+  const st = document.getElementById('ghOauthStatus');
+  if (r && r.ok) {
+    document.getElementById('ghOauthCancelBtn').style.display = '';
+    if (st) st.textContent = '已打开浏览器等待授权…完成或超时后会自动回到这里（也可在 GitHub 授权页手动粘贴：' + (r.redirectUri || '') + '）';
+  } else {
+    if (st) st.textContent = '';
+    toast('OAuth 发起失败：' + ((r && r.error) || '未知错误'), false);
+  }
+}
+
+async function ghOauthCancel() {
+  await window.api.githubOauthCancel();
+  document.getElementById('ghOauthCancelBtn').style.display = 'none';
+  const st = document.getElementById('ghOauthStatus');
+  if (st) st.textContent = '已取消。';
+}
+
+async function ghAppVerify() {
+  const st = document.getElementById('ghAppStatus');
+  const appId = $('ghAppId').value.trim();
+  const privateKey = $('ghAppPrivateKey').value;
+  if (!appId || !privateKey.trim()) return toast('请先填写 App ID 和私钥（.pem 全文）', false);
+  st.textContent = '正在用私钥签 JWT 并向 GitHub 查询安装…';
+  const r = await window.api.githubAppListInstallations({ appId, privateKey });
+  if (!r || !r.ok) {
+    st.textContent = '';
+    return toast('验证失败：' + ((r && r.error) || '未知错误'), false);
+  }
+  const sel = document.getElementById('ghAppInstallation');
+  sel.innerHTML = r.installations.map(x =>
+    `<option value="${escapeHtml(x.id)}">${escapeHtml(x.account)}（${escapeHtml(x.target)}，权限 ${escapeHtml(x.permissions.join('/'))}）</option>`
+  ).join('');
+  document.getElementById('ghAppInstWrap').style.display = '';
+  st.textContent = `验证通过：找到 ${r.installations.length} 个安装。选好位置后点「保存并启用」。`;
+}
+
+async function ghAppSave() {
+  const appId = $('ghAppId').value.trim();
+  const privateKey = $('ghAppPrivateKey').value;
+  const installationId = $('ghAppInstallation').value;
+  const st = document.getElementById('ghAppStatus');
+  const r = await window.api.githubAppSave({ appId, privateKey, installationId });
+  if (r && r.ok) {
+    if (st) st.textContent = '已保存。在下方勾选「镜像/仓库操作改用 GitHub App 令牌」即可切换到细粒度凭据。';
+    toast('GitHub App 凭据已保存并实测可用', true);
+  } else {
+    toast('保存失败：' + ((r && r.error) || '未知错误'), false);
+  }
+}
+
+async function ghSetAppMode(on) {
+  const r = await window.api.setConfig({ githubAuthMode: on ? 'app' : 'pat' });
+  if (!r || !r.ok) return toast('切换失败：' + ((r && r.error) || '未知错误'), false);
+  toast(on ? '已切换到 GitHub App 令牌（细粒度权限）' : '已切回 PAT / OAuth 凭据', true);
+  await loadGithub();
+}
+
+async function ghWebhookSave() {
+  const port = $('ghWebhookPort').value.trim();
+  const secret = $('ghWebhookSecret').value.trim();
+  if (port && !/^\d+$/.test(port)) return toast('端口必须是数字', false);
+  const patch = {
+    githubWebhookEnabled: $('ghWebhookEnabled').checked,
+    githubWebhookAutoSync: $('ghWebhookAutoSync').checked
+  };
+  if (port) patch.githubWebhookPort = Number(port);
+  if (secret) patch.githubWebhookSecret = secret;
+  const r = await window.api.githubWebhookSave(patch);
+  if (!r || !r.ok) return toast('保存失败：' + ((r && r.error) || '未知错误'), false);
+  $('ghWebhookSecret').value = '';
+  toast(r.running ? `Webhook 接收器已启动（端口 ${r.port}）` : '已保存，接收器当前未运行', true);
+  await ghWebhookRefresh();
+}
+
+// GitHub 事件（OAuth 授权进度 / Webhook 收包）→ 实时刷 UI
+window.api.onGithubEvent?.(({ event, payload }) => {
+  if (event === 'waiting') {
+    const st = document.getElementById('ghOauthStatus');
+    if (st) st.textContent = '已打开浏览器等待授权…';
+  } else if (event === 'success') {
+    document.getElementById('ghOauthCancelBtn').style.display = 'none';
+    const st = document.getElementById('ghOauthStatus');
+    if (st) st.textContent = '';
+    toast(`GitHub 授权登录成功：@${(payload.user && payload.user.login) || ''}`, true);
+    loadGithub();
+  } else if (event === 'error' || event === 'timeout' || event === 'cancelled') {
+    document.getElementById('ghOauthCancelBtn').style.display = 'none';
+    const st = document.getElementById('ghOauthStatus');
+    if (st) st.textContent = payload.msg || '';
+    if (event !== 'cancelled') toast(payload.msg || '授权未完成', false);
+  } else if (event === 'delivery' || event === 'started' || event === 'error' && payload && payload.port) {
+    ghWebhookRefresh();
+  }
+});
+
 async function loadGithub() {
   $('ghExpiredHint').style.display = 'none';
+  ghAuthTab('pat');
+  ghLoadAccessPanel();
   const st = await window.api.githubStatus();
   if (!st || !st.ok) {
     $('ghLoggedOut').style.display = '';
