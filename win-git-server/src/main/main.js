@@ -173,6 +173,8 @@ async function startService({ auto = false } = {}) {
   const firstTime = !store.get('installed');
   const r = await gitea.start();
   if (!r.ok) {
+    // 非首启路径也要给渲染层一个终态，否则首启卡片会永远停在最后一个进度事件
+    if (!firstTime) emitBootstrap('error', { msg: r.msg || r.error || '启动失败' });
     return { ok: false, error: r.msg || r.error || '启动失败', steps: r.steps, firstTime };
   }
 
@@ -181,6 +183,9 @@ async function startService({ auto = false } = {}) {
 
   if (firstTime) {
     await afterFirstStart({ auto });
+  } else {
+    // 已安装的常规启动：silent 完成态（隐藏首启卡片但不弹向导/不 toast）
+    emitBootstrap('done', { msg: 'Gitea 已启动', credentials: bootstrap.credentialsSummary(), silent: true });
   }
   return {
     ok: true,
@@ -1143,8 +1148,11 @@ async function autoStartService() {
       const r = await gitea.start();
       if (r.ok) {
         api.configure(`http://127.0.0.1:${store.get('giteaPort')}`, store.get('giteaApiToken'));
+        // gitea.start() 内部会发 progress 事件，这里必须给终态，否则首启卡片永远挂着
+        emitBootstrap('done', { msg: 'Gitea 已启动', credentials: bootstrap.credentialsSummary(), silent: true });
       } else {
         console.error('[main] 自动拉起 Gitea 失败：', r.msg || r.error);
+        emitBootstrap('error', { msg: r.msg || r.error || '自动拉起 Gitea 失败' });
       }
       rebuildTrayMenu();
       return;

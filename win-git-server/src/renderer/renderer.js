@@ -377,12 +377,15 @@ window.api.onBootstrapEvent?.(({ event, payload }) => {
   } else if (event === 'done') {
     if (firstRunCurrent) { firstRunSteps.push(firstRunCurrent); firstRunCurrent = ''; }
     card.style.display = 'none';
-    toast('开箱即用完成，Gitea 已就绪', true);
+    // silent = 已安装机的常规启动完成：只收卡片 + 刷新状态，不弹首启向导和 toast
+    if (!payload?.silent) {
+      toast('开箱即用完成，Gitea 已就绪', true);
+      showFirstRunWizard();
+    }
     refreshStatus();
     refreshLanCard();
     loadDashboard();
     loadBootstrapCard();
-    showFirstRunWizard();
   }
 });
 
