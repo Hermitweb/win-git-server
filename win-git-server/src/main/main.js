@@ -626,6 +626,7 @@ ipcMain.handle('pg:install:openDir', () => {
 safeHandle('pg:install:download', (_e, opts) => pgInstaller.download(opts || {}));
 safeHandle('pg:install:useLocal', (_e, srcPath) => pgInstaller.useLocalZip(srcPath));
 safeHandle('pg:install:initAndStart', () => pgInstaller.initDataAndStart());
+safeHandle('pg:stop', () => pgInstaller.stopPgServer());
 ipcMain.handle('pg:install:pickFile', async () => {
   const r = await dialog.showOpenDialog(win, {
     title: '选择 postgresql-*-windows-x64-binaries.zip',

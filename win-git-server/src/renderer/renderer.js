@@ -159,7 +159,8 @@ function gotoPage(p) {
   if (p === 'ai') loadAiPage();
   if (p === 'backup') loadBackups();
   if (p === 'logs') loadLogs();
-  if (p === 'giteaCfg') loadGiteaCfg();
+  if (p === 'giteaCfg') { loadGiteaCfg(); giteaInstallInit(); }
+  if (p === 'pgCfg') { loadConfig(); pgInstallInit(); refreshPgCfg(); }
   if (p === 'settings') { loadSystemInfo(); giteaInstallInit(); pgInstallInit(); loadAbout(); loadIpOptions(); loadBootstrapCard(); loadAppSettingsFields(); refreshFwStatus(); }
 }
 
@@ -669,7 +670,7 @@ $('btnStart').onclick = safeCall(async () => {
     } else if (r.needInstall) {
       // 缺 Gitea 二进制：直接把用户带到安装面板，而不是干一句报错
       toast(r.error || '缺少 Gitea 二进制', false);
-      gotoPage('settings');
+      gotoPage('giteaCfg');
       // 滚到 Gitea 安装卡
       setTimeout(() => {
         const el = $('giteaInstallCard');
@@ -1151,8 +1152,6 @@ async function saveSettings() {
     if (!c.ok) return toast('管理员密码不符合策略：' + c.reason, false);
   }
   const patch = {
-    pgHost: $('cfgPgHost').value, pgPort: +$('cfgPgPort').value,
-    pgUser: $('cfgPgUser').value, pgPassword: $('cfgPgPwd').value, pgDatabase: $('cfgPgDb').value,
     giteaPort: +$('cfgHttpPort').value, sshPort: +$('cfgSshPort').value,
     startSshServer: $('cfgStartSsh').value === 'true',
     domain: $('cfgDomain').value,
@@ -1166,8 +1165,7 @@ async function saveSettings() {
   // 在这里按字段给出能定位的人话提示。
   const PORT_FIELDS = [
     ['giteaPort', 'cfgHttpPort', 'HTTP 端口'],
-    ['sshPort', 'cfgSshPort', 'SSH 端口'],
-    ['pgPort', 'cfgPgPort', 'PostgreSQL 端口']
+    ['sshPort', 'cfgSshPort', 'SSH 端口']
   ];
   for (const [key, id, label] of PORT_FIELDS) {
     const n = $(id).value.trim() === '' ? NaN : Number($(id).value);
@@ -3327,6 +3325,87 @@ async function pgInstallPick() {
     setTimeout(pgInstallInit, 500);
   } else if (!r?.canceled) {
     toast('选用失败：' + (r?.error || ''), false);
+  }
+}
+
+// ============== PostgreSQL 配置页（状态 / 服务控制 / 连接参数） ==============
+
+/** 状态卡：运行态 + 版本 + 目录 + 体积；按钮随运行态禁用 */
+async function refreshPgCfg() {
+  // getStatus 会同步递归统计 pgsql 目录体积（冷缓存时秒级耗时），先给占位再等数据
+  const pill0 = $('pgCfgRun');
+  if (pill0 && !pill0.innerHTML) pill0.innerHTML = '<span class="pill">检测中…</span>';
+  const s = await window.api.pgInstallStatus();
+  const st = await window.api.serviceStatus();
+  const pgOk = !!(st && st.pg && st.pg.ok);
+  const pill = $('pgCfgRun');
+  if (pill) pill.innerHTML = pgOk ? '<span class="pill ok">运行中</span>' : '<span class="pill warn">未运行</span>';
+  const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v || '-'; };
+  set('pgCfgVer', s && s.installedVersion ? 'PostgreSQL ' + s.installedVersion : '未安装便携版');
+  set('pgCfgDir', s && s.pgDir);
+  set('pgCfgExe', s && s.pgExePath);
+  set('pgCfgSize', s && s.installed ? fmtSize(s.pgDirSize) : '-');
+  const btnStart = document.getElementById('btnPgStart');
+  const btnStop = document.getElementById('btnPgStop');
+  if (btnStart) btnStart.disabled = pgOk;
+  if (btnStop) btnStop.disabled = !pgOk;
+}
+
+/** 启动 PG（幂等：已初始化时只拉起服务）；进度走安装卡的进度条 */
+async function pgStartNow() {
+  const btn = $('btnPgStart');
+  btnLoading(btn, '启动中…');
+  try {
+    const r = await window.api.pgInstallInitStart();
+    if (r?.ok) toast('PostgreSQL 已启动', true);
+    else toast('PG 启动失败：' + ((r && (r.error || r.msg)) || '未知错误'), false);
+  } finally {
+    btnReset(btn);
+    await refreshPgCfg();
+  }
+}
+
+/** 停止 PG（pg_ctl -m fast）；Gitea 还在跑时先提醒 */
+async function pgStopNow() {
+  const st = await window.api.serviceStatus();
+  if (st && st.gitea && st.gitea.running) {
+    if (!confirm('Gitea 服务正在运行，停止 PG 会导致 Gitea 数据库连接中断。\n确定继续停止 PostgreSQL 吗？')) return;
+  }
+  const btn = $('btnPgStop');
+  btnLoading(btn, '停止中…');
+  try {
+    const r = await window.api.pgStop();
+    toast(r && r.ok ? 'PostgreSQL 已停止' : 'PG 停止失败：' + ((r && (r.error || r.msg)) || '未知错误'), !!(r && r.ok));
+  } finally {
+    btnReset(btn);
+    await refreshPgCfg();
+  }
+}
+
+/** 连接参数保存（从设置页迁入）：密码留空不改；Gitea 运行中保存后自动重启使其生效 */
+async function savePgConn() {
+  const port = Number($('cfgPgPort').value);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    return toast('PostgreSQL 端口必须是 1-65535 的整数', false);
+  }
+  const patch = {
+    pgHost: $('cfgPgHost').value.trim() || '127.0.0.1',
+    pgPort: port,
+    pgUser: $('cfgPgUser').value.trim() || 'gitea',
+    pgDatabase: $('cfgPgDb').value.trim() || 'gitea'
+  };
+  const pwd = $('cfgPgPwd').value;
+  if (pwd) patch.pgPassword = pwd;   // 留空 = 保持不变
+  const r = await window.api.setConfig(patch);
+  if (!r || !r.ok) return toast('保存失败：' + ((r && r.error) || '未知错误'), false);
+  $('cfgPgPwd').value = '';
+  const st = await window.api.serviceStatus();
+  if (st && st.gitea && st.gitea.running) {
+    toast('连接参数已保存，正在重启 Gitea 使其生效…', true);
+    const rr = await window.api.giteaRestart();
+    toast(rr && rr.ok ? 'Gitea 已重启，新连接参数生效' : 'Gitea 重启失败：' + ((rr && rr.error) || '请到日志页排查'), rr && rr.ok);
+  } else {
+    toast('连接参数已保存，下次启动 Gitea 时生效', true);
   }
 }
 

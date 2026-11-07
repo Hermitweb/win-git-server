@@ -63,6 +63,7 @@
     <div class="nav-item" data-page="mirrorStatus"><span class="icon i-logs"></span>镜像同步</div>
     <div class="nav-item" data-page="storage"><span class="icon i-storage"></span>存储设置</div>
     <div class="nav-item" data-page="giteaCfg"><span class="icon i-gear"></span>Gitea 配置</div>
+    <div class="nav-item" data-page="pgCfg"><span class="icon i-storage"></span>PostgreSQL</div>
     <div class="nav-item" data-page="ai"><span class="icon i-ai"></span>AI 集成</div>
     <div class="nav-item" data-page="backup"><span class="icon i-backup"></span>备份恢复</div>
     <div class="nav-item" data-page="logs"><span class="icon i-logs"></span>日志</div>
@@ -605,6 +606,77 @@
         </div>
         <div id="giteaCfgStatus" style="margin-top:12px;font-size:13px;color:var(--text-soft)"></div>
       </div>
+
+      <!-- Gitea 安装 / 二进制管理（从系统设置迁入，与配置页同屏） -->
+      <div class="card" id="giteaInstallCard" style="margin-top:14px">
+        <h2><span class="icon i-repo"></span> Gitea 二进制 <span class="hint" id="giteaInstallHint">检测中…</span></h2>
+        <p style="font-size:13px;color:var(--text-soft);line-height:1.6;margin-bottom:12px" id="giteaInstallDesc">
+          检测中…
+        </p>
+        <div id="giteaInstallProgress" style="display:none;margin-bottom:12px">
+          <div class="progress" style="margin-bottom:4px"><div class="progress-bar" id="giteaInstallBar" style="width:0%"></div></div>
+          <div style="font-size:12px;color:var(--text-mute)" id="giteaInstallStatus">准备下载…</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-primary btn-sm" id="giteaInstallDownload" onclick="giteaInstallStart()"><span class="icon i-download"></span> 一键下载</button>
+          <button class="btn btn-default btn-sm" id="giteaInstallUpgrade" onclick="giteaInstallUpgrade()" disabled><span class="icon i-restart"></span> 升级</button>
+          <button class="btn btn-default btn-sm" onclick="giteaInstallRollback()"><span class="icon i-restart"></span> 回滚</button>
+          <button class="btn btn-default btn-sm" onclick="giteaInstallOpenDir()"><span class="icon i-folder"></span> 打开目录</button>
+          <button class="btn btn-default btn-sm" onclick="giteaInstallPick()"><span class="icon i-logs"></span> 选择本地 gitea.exe</button>
+        </div>
+        <p style="font-size:11px;color:var(--text-mute);margin:8px 0 0 0" id="giteaInstallPath"></p>
+      </div>
+    </div>
+
+    <!-- PostgreSQL 配置 -->
+    <div class="page" id="page-pgCfg">
+      <div class="card">
+        <h2><span class="icon i-storage"></span> PostgreSQL 状态 <span id="pgCfgRun"></span></h2>
+        <table style="font-size:13px">
+          <tbody>
+            <tr><td style="color:var(--text-soft);width:150px">版本</td><td id="pgCfgVer">-</td></tr>
+            <tr><td style="color:var(--text-soft)">安装目录</td><td id="pgCfgDir" style="word-break:break-all">-</td></tr>
+            <tr><td style="color:var(--text-soft)">postgres.exe</td><td id="pgCfgExe" style="word-break:break-all">-</td></tr>
+            <tr><td style="color:var(--text-soft)">数据占用</td><td id="pgCfgSize">-</td></tr>
+          </tbody>
+        </table>
+        <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
+          <button class="btn btn-primary btn-sm" id="btnPgStart" onclick="pgStartNow()"><span class="icon i-play"></span> 启动 PG 服务</button>
+          <button class="btn btn-default btn-sm" id="btnPgStop" onclick="pgStopNow()"><span class="icon i-stop"></span> 停止 PG 服务</button>
+          <button class="btn btn-default btn-sm" onclick="refreshPgCfg()"><span class="icon i-restart"></span> 刷新</button>
+        </div>
+        <p class="gh-hint" style="margin:8px 0 0">单独停止 PG 前建议先停止 Gitea 服务（Gitea 依赖 PG）；启动是幂等的——已初始化时只拉起服务。</p>
+      </div>
+
+      <div class="card">
+        <h2>连接参数 <span class="hint">本机便携版通常无需修改</span></h2>
+        <p class="gh-hint" style="margin:0 0 12px">用于连接<b>外部 PostgreSQL</b> 或调整端口等高级场景。修改后需重启 Gitea 才会生效（保存时运行中会自动重启）。</p>
+        <div class="form-row"><label>主机</label><input id="cfgPgHost" placeholder="127.0.0.1" /></div>
+        <div class="form-row"><label>端口</label><input id="cfgPgPort" type="number" min="1" max="65535" placeholder="5432" /></div>
+        <div class="form-row"><label>数据库用户</label><input id="cfgPgUser" placeholder="gitea" /></div>
+        <div class="form-row"><label>密码</label><input id="cfgPgPwd" type="password" placeholder="留空 = 不修改" /></div>
+        <div class="form-row"><label>数据库名</label><input id="cfgPgDb" placeholder="gitea" /></div>
+        <button class="btn btn-primary" onclick="savePgConn()">保存连接参数</button>
+      </div>
+
+      <!-- PG 安装 / 便携版管理（从系统设置迁入） -->
+      <div class="card" style="margin-top:14px">
+        <h2><span class="icon i-storage"></span> PostgreSQL 便携版 <span class="hint" id="pgInstallHint">检测中…</span></h2>
+        <p style="font-size:13px;color:var(--text-soft);line-height:1.6;margin-bottom:12px" id="pgInstallDesc">
+          检测中…
+        </p>
+        <div id="pgInstallProgress" style="display:none;margin-bottom:12px">
+          <div class="progress" style="margin-bottom:4px"><div class="progress-bar" id="pgInstallBar" style="width:0%"></div></div>
+          <div style="font-size:12px;color:var(--text-mute)" id="pgInstallStatus">准备下载…</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-primary btn-sm" id="pgInstallDownload" onclick="pgInstallStart()"><span class="icon i-download"></span> 一键下载</button>
+          <button class="btn btn-default btn-sm" onclick="pgInstallOpenDir()"><span class="icon i-folder"></span> 打开目录</button>
+          <button class="btn btn-default btn-sm" onclick="pgInstallPick()"><span class="icon i-logs"></span> 选择本地 ZIP</button>
+          <button class="btn btn-default btn-sm" id="pgInstallStart" style="display:none" onclick="pgInstallInitStart()"><span class="icon i-play"></span> 启动 PG 服务</button>
+        </div>
+        <p style="font-size:11px;color:var(--text-mute);margin:8px 0 0 0" id="pgInstallPath"></p>
+      </div>
     </div>
 
     <!-- AI 集成 -->
@@ -835,15 +907,6 @@
         <p class="gh-hint" style="margin:8px 0 0">放行 / 移除需要管理员权限（系统会弹 UAC）；改完 HTTP 端口请重新放行。</p>
       </div>
       <div class="card">
-        <h2><span class="icon i-storage"></span> PostgreSQL <span class="hint">本机便携版通常无需修改</span></h2>
-        <p class="gh-hint" style="margin:0 0 12px">开箱即用时应用已自动初始化并拉起本机便携版 PG；以下参数用于连接<b>外部 PostgreSQL</b> 或调整端口等高级场景。</p>
-        <div class="form-row"><label>主机</label><input id="cfgPgHost" placeholder="127.0.0.1" /></div>
-        <div class="form-row"><label>端口</label><input id="cfgPgPort" type="number" min="1" max="65535" placeholder="5432" /></div>
-        <div class="form-row"><label>数据库用户</label><input id="cfgPgUser" placeholder="gitea" /></div>
-        <div class="form-row"><label>密码</label><input id="cfgPgPwd" type="password" placeholder="留空 = 不修改" /></div>
-        <div class="form-row"><label>数据库名</label><input id="cfgPgDb" placeholder="gitea" /></div>
-      </div>
-      <div class="card">
         <h2><span class="icon i-users"></span> 管理员账号</h2>
         <div class="form-row"><label>用户名</label><input id="cfgAdminUser" placeholder="gitadmin（admin 是 Gitea 1.22 保留名）" /></div>
         <div class="form-row"><label>初始密码</label><input id="cfgAdminPwd" type="password" placeholder="留空 = 不修改（当前密码见下方凭据卡）" /></div>
@@ -871,43 +934,6 @@
           <button class="btn btn-default btn-sm" onclick="regenBootstrapPwd()"><span class="icon i-restart"></span> 重置管理员密码</button>
           <button class="btn btn-default btn-sm" onclick="hideBootstrapCard()">收起</button>
         </div>
-      </div>
-
-      <div class="card" id="giteaInstallCard" style="margin-top:14px">
-        <h2><span class="icon i-repo"></span> Gitea 二进制 <span class="hint" id="giteaInstallHint">检测中…</span></h2>
-        <p style="font-size:13px;color:var(--text-soft);line-height:1.6;margin-bottom:12px" id="giteaInstallDesc">
-          检测中…
-        </p>
-        <div id="giteaInstallProgress" style="display:none;margin-bottom:12px">
-          <div class="progress" style="margin-bottom:4px"><div class="progress-bar" id="giteaInstallBar" style="width:0%"></div></div>
-          <div style="font-size:12px;color:var(--text-mute)" id="giteaInstallStatus">准备下载…</div>
-        </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button class="btn btn-primary btn-sm" id="giteaInstallDownload" onclick="giteaInstallStart()"><span class="icon i-download"></span> 一键下载</button>
-          <button class="btn btn-default btn-sm" id="giteaInstallUpgrade" onclick="giteaInstallUpgrade()" disabled><span class="icon i-restart"></span> 升级</button>
-          <button class="btn btn-default btn-sm" onclick="giteaInstallRollback()"><span class="icon i-restart"></span> 回滚</button>
-          <button class="btn btn-default btn-sm" onclick="giteaInstallOpenDir()"><span class="icon i-folder"></span> 打开目录</button>
-          <button class="btn btn-default btn-sm" onclick="giteaInstallPick()"><span class="icon i-logs"></span> 选择本地 gitea.exe</button>
-        </div>
-        <p style="font-size:11px;color:var(--text-mute);margin:8px 0 0 0" id="giteaInstallPath"></p>
-      </div>
-
-      <div class="card" style="margin-top:14px">
-        <h2><span class="icon i-storage"></span> PostgreSQL 便携版 <span class="hint" id="pgInstallHint">检测中…</span></h2>
-        <p style="font-size:13px;color:var(--text-soft);line-height:1.6;margin-bottom:12px" id="pgInstallDesc">
-          检测中…
-        </p>
-        <div id="pgInstallProgress" style="display:none;margin-bottom:12px">
-          <div class="progress" style="margin-bottom:4px"><div class="progress-bar" id="pgInstallBar" style="width:0%"></div></div>
-          <div style="font-size:12px;color:var(--text-mute)" id="pgInstallStatus">准备下载…</div>
-        </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button class="btn btn-primary btn-sm" id="pgInstallDownload" onclick="pgInstallStart()"><span class="icon i-download"></span> 一键下载</button>
-          <button class="btn btn-default btn-sm" onclick="pgInstallOpenDir()"><span class="icon i-folder"></span> 打开目录</button>
-          <button class="btn btn-default btn-sm" onclick="pgInstallPick()"><span class="icon i-logs"></span> 选择本地 ZIP</button>
-          <button class="btn btn-default btn-sm" id="pgInstallStart" style="display:none" onclick="pgInstallInitStart()"><span class="icon i-play"></span> 启动 PG 服务</button>
-        </div>
-        <p style="font-size:11px;color:var(--text-mute);margin:8px 0 0 0" id="pgInstallPath"></p>
       </div>
 
       </div><!-- /settingsTabService -->

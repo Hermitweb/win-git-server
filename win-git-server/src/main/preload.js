@@ -101,6 +101,7 @@ const api = {
   pgInstallDownload:  (opts) => invoke('pg:install:download', opts),
   pgInstallPick:      () => invoke('pg:install:pickFile'),
   pgInstallInitStart: () => invoke('pg:install:initAndStart'),
+  pgStop:             () => invoke('pg:stop'),
   pgInstallUseLocal:  (p) => invoke('pg:install:useLocal', p),
   onPgInstallEvent:   (cb) => {
     const h = (_e, payload) => cb(payload);
