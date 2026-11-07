@@ -75,6 +75,7 @@ const METHOD_WHITELIST = {
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/pulls(\?.*)?$/,
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/pulls\/\d+(\?.*)?$/,
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/branches/,
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/hooks(\?.*)?$/,   // 仓库 Webhook 列表
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/commits/,
     // 协作面板（全局 Issue / PR，带 state / limit 查询串）
     /^\/api\/v1\/issues(\?.*)?$/,
@@ -108,15 +109,17 @@ const METHOD_WHITELIST = {
     /^\/api\/v1\/orgs\/[^/]+\/members$/,            // 组织加成员（role: read/write/admin）
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/collaborators\/[^/]+$/, // 仓库加协作者（permission）
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/transfer$/,   // 仓库转移（new_owner）
-    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/branch_protections$/ // 新建分支保护规则
-  ],
-  PUT: [
-    /^\/api\/v1\/repos\/[^/]+\/[^/]+$/,             // 更新仓库（改名/描述/可见性/归档）
-    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/issues\/\d+$/, // 关闭/重开 Issue
-    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/pulls\/\d+$/,  // 关闭 PR
-    /^\/api\/v1\/admin\/users\/[^/]+$/               // 改角色/锁定（is_admin / login_disabled）
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/branch_protections$/, // 新建分支保护规则
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/mirror-sync$/,        // 拉取镜像手动同步
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/push_mirrors-sync$/,  // 推送镜像手动同步（全部）
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/branches$/,           // 新建分支
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/hooks$/               // 新增仓库 Webhook
   ],
   PATCH: [
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+$/,             // 更新仓库（改名/描述/可见性/归档/默认分支）—— Gitea 1.22 用 PATCH，PUT 是 405
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/issues\/\d+$/, // 关闭/重开 Issue
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/pulls\/\d+$/,  // 关闭 PR
+    /^\/api\/v1\/admin\/users\/[^/]+$/,              // 改角色/锁定（is_admin / login_disabled）
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/branch_protections\/[^/]+$/ // 改分支保护规则
   ],
   DELETE: [
@@ -125,7 +128,10 @@ const METHOD_WHITELIST = {
     /^\/api\/v1\/orgs\/[^/]+$/,                     // 删除组织
     /^\/api\/v1\/orgs\/[^/]+\/members\/[^/]+$/,     // 移出组织
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/collaborators\/[^/]+$/, // 取消协作者
-    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/branch_protections\/[^/]+$/ // 删除分支保护规则
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/branch_protections\/[^/]+$/, // 删除分支保护规则
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/branches\/[^/]+$/,           // 删除分支
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/push_mirrors\/[^/]+$/,       // 删除推送镜像
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/hooks\/\d+$/                 // 删除仓库 Webhook
   ]
 };
 function isAllowed(method, p) {

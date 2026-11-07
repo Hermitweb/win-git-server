@@ -1318,7 +1318,7 @@ async function saveRepoEdit() {
   body.description = newDesc;
   body.private = isPrivate;
   body.archived = archived; // Gitea EditRepoOption.archived：true 归档（只读）/ false 取消归档
-  const r = await window.api.call('PUT', `/api/v1/repos/${owner}/${repo}`, body);
+  const r = await window.api.call('PATCH', `/api/v1/repos/${owner}/${repo}`, body);
   if (r?.ok) {
     toast(archived ? '仓库已归档（只读）' : '仓库已更新', true);
     closeRepoEdit();
@@ -1476,12 +1476,19 @@ async function createIssueForRepo(full) {
 }
 
 /** 加载详情卡的某个 tab 内容 */
+let repoDetailRenderSeq = 0;   // 渲染代际令牌：快速切 tab 时丢弃过期结果（先发的慢响应不能覆盖后发的）
+
 async function loadRepoDetailTab(tab) {
-  const body = $('repoDetailBody');
+  const seq = ++repoDetailRenderSeq;
+  const bodyEl = $('repoDetailBody');
   const full = repoDetailFull;
   if (!full) return;
   const [owner, repo] = full.split('/');
   const api = `/api/v1/repos/${owner}/${repo}/`;
+  // body 用代际守卫代理：过期渲染对 innerHTML 的写入直接丢弃（含函数内全部赋值点）
+  const body = new Proxy(bodyEl, {
+    set(t, k, v) { if (k === 'innerHTML' && seq !== repoDetailRenderSeq) return true; t[k] = v; return true; }
+  });
   body.innerHTML = '<div class="empty">加载中...</div>';
   let r;
   if (tab === 'issues') {
@@ -1532,23 +1539,34 @@ async function loadRepoDetailTab(tab) {
     // 分支保护规则列表（Gitea 1.22：rule_name 为准；branches 的 protected 字段来自分支本身）
     const protR = await window.api.call('GET', `/api/v1/repos/${owner}/${repo}/branch_protections`);
     const protRules = protR?.ok ? (protR.data || []) : [];
+    const metaR = await window.api.call('GET', `/api/v1/repos/${owner}/${repo}`);
+    const defaultBranch = (metaR?.data?.default_branch) || 'main';
     r = await window.api.call('GET', api + 'branches?limit=100');
     if (!r?.ok) { body.innerHTML = '<div class="empty">加载失败</div>'; return; }
     const list = r.data || [];
-    body.innerHTML = list.length ? `<table><thead><tr><th>分支</th><th>保护状态</th><th>HEAD 提交</th><th>操作</th></tr></thead>
+    body.innerHTML = `
+      <div class="gh-toolbar" style="margin:0 0 10px;align-items:center;flex-wrap:wrap;gap:8px">
+        <input id="repoBranchNew" placeholder="新分支名，例如：feature-x" style="width:220px" />
+        <span class="gh-hint" style="margin:0">基于默认分支 <code>${escapeHtml(defaultBranch)}</code> 创建</span>
+        <button class="btn btn-primary btn-sm" onclick="repoBranchCreate('${full}')"><span class="icon i-plus"></span> 新建分支</button>
+      </div>` + (list.length ? `<table><thead><tr><th>分支</th><th>保护状态</th><th>HEAD 提交</th><th>操作</th></tr></thead>
       <tbody>${list.map(x => `
         <tr>
-          <td><code>${escapeHtml(x.name)}</code></td>
+          <td><code>${escapeHtml(x.name)}</code>${x.name === defaultBranch ? ' <span class="pill ok">默认</span>' : ''}</td>
           <td>${x.protected ? '<span class="pill warn">受保护（禁直推）</span>' : '<span class="pill">未保护</span>'}</td>
           <td>${escapeHtml((x.commit?.message || '').split('\n')[0].slice(0, 60))}</td>
           <td style="white-space:nowrap">
             ${x.protected
               ? `<button class="btn btn-default btn-sm" onclick="unprotectBranch('${full}','${ghEsc(x.name)}')">解除保护</button>`
               : `<button class="btn btn-default btn-sm" title="禁止直接 push，改动必须走 PR" onclick="protectBranch('${full}','${ghEsc(x.name)}')">保护</button>`}
+            ${x.name !== defaultBranch
+              ? `<button class="btn btn-default btn-sm" title="把仓库默认分支切到该分支" onclick="repoSetDefault('${full}','${ghEsc(x.name)}')">设为默认</button>
+                 <button class="btn btn-danger btn-sm" onclick="repoBranchDelete('${full}','${ghEsc(x.name)}')">删除</button>`
+              : ''}
           </td>
         </tr>`).join('')}</tbody></table>
       ${protRules.length && !list.some(b => b.protected) ? '<p class="gh-hint" style="margin-top:8px">存在保护规则但列表里没有受保护分支（规则可能是通配的），到 Gitea Web 后台可查看完整规则。</p>' : ''}`
-      : '<div class="empty">该仓库还没有分支</div>';
+      : '<div class="empty">该仓库还没有分支</div>');
   } else if (tab === 'commits') {
     r = await window.api.call('GET', api + 'commits?limit=30');
     if (!r?.ok) { body.innerHTML = '<div class="empty">加载失败</div>'; return; }
@@ -1562,6 +1580,59 @@ async function loadRepoDetailTab(tab) {
           <td>${escapeHtml((x.commit?.message || '').split('\n')[0].slice(0, 80))}</td>
         </tr>`).join('')}</tbody></table>`
       : '<div class="empty">该仓库还没有提交</div>';
+  } else if (tab === 'mirrors') {
+    const meta = await window.api.call('GET', `/api/v1/repos/${owner}/${repo}`);
+    const m = meta?.data || {};
+    let html = '';
+    if (m.mirror) {
+      html += `<div class="gh-hint" style="margin:0 0 8px">拉取镜像：每 ${escapeHtml(m.mirror_interval || '?')} 自动同步一次` +
+        (m.mirror_updated ? `，最近同步 ${fmtDate(new Date(m.mirror_updated))}` : '') + `。</div>
+        <button class="btn btn-primary btn-sm" onclick="repoPullSync('${full}')"><span class="icon i-restart"></span> 立即同步（从远端拉取最新）</button>
+        <p class="gh-hint" style="margin:8px 0 0">同步会把远端仓库的新提交拉进内网；推送方向在下方推送镜像里配置。</p>
+        <hr class="gh-sep" />`;
+    } else {
+      html += `<div class="gh-hint" style="margin:0 0 8px">本仓库不是拉取镜像。到「GitHub 镜像」页添加拉取镜像后，这里会出现一键同步。</div><hr class="gh-sep" />`;
+    }
+    const pr = await window.api.call('GET', `/api/v1/repos/${owner}/${repo}/push_mirrors`);
+    const pushList = pr?.ok ? (pr.data || []) : [];
+    html += `<h3 style="font-size:14px;margin:4px 0 8px">推送镜像（内网 → 远端）</h3>` +
+      (pushList.length
+        ? `<button class="btn btn-primary btn-sm" style="margin-bottom:8px" onclick="repoPushMirrorSync('${full}')"><span class="icon i-restart"></span> 全部立即推送</button>
+           <table><thead><tr><th>名称</th><th>远端地址</th><th>最近推送</th><th>操作</th></tr></thead><tbody>${pushList.map(x => `
+             <tr>
+               <td><code>${escapeHtml(x.remote_name || '-')}</code></td>
+               <td><code style="font-size:12px">${escapeHtml(String(x.remote_address || '').replace(/\/\/[^@/]+:[^@]+@/, '//***@'))}</code></td>
+               <td>${x.last_update && !x.last_update.startsWith('0001') ? fmtDate(new Date(x.last_update)) : '—'}</td>
+               <td><button class="btn btn-danger btn-sm" onclick="repoPushMirrorDelete('${full}','${ghEsc(x.remote_name || '')}')">删除</button></td>
+             </tr>`).join('')}</tbody></table>`
+        : '<div class="empty">没有推送镜像 —— 在「GitHub 镜像」页或下方手动镜像卡里添加</div>');
+    body.innerHTML = html;
+  } else if (tab === 'hooks') {
+    const r = await window.api.call('GET', `/api/v1/repos/${owner}/${repo}/hooks`);
+    const list = r?.ok ? (r.data || []) : [];
+    const hookRows = list.length ? `<table><thead><tr><th>类型</th><th>目标 URL</th><th>状态</th><th>触发事件</th><th>操作</th></tr></thead>
+      <tbody>${list.map(x => `
+        <tr>
+          <td>${escapeHtml(x.type || '-')}</td>
+          <td><code style="font-size:12px;word-break:break-all">${escapeHtml(x.config?.url || '-')}</code></td>
+          <td>${x.active ? '<span class="pill ok">启用</span>' : '<span class="pill">停用</span>'}</td>
+          <td>${escapeHtml((x.events || []).join(', ') || '-')}</td>
+          <td><button class="btn btn-danger btn-sm" onclick="repoHookDelete('${full}',${x.id})">删除</button></td>
+        </tr>`).join('')}</tbody></table>`
+      : '<div class="empty">还没有 Webhook</div>';
+    body.innerHTML = `<h3 style="font-size:14px;margin:4px 0 8px">已有 Webhook</h3>${hookRows}
+      <hr class="gh-sep" />
+      <h3 style="font-size:14px;margin:4px 0 8px">新增 Webhook</h3>
+      <div class="form-row"><label>目标 URL</label><input id="repoHookUrl" placeholder="http://192.168.x.x:9000/hook 或 https://example.com/hook" /></div>
+      <div class="form-row"><label>Secret（可选，HMAC 验签）</label><input id="repoHookSecret" type="password" placeholder="对端用来校验签名" autocomplete="off" /></div>
+      <div class="gh-checks" style="margin:6px 0 10px">
+        <label><input type="checkbox" id="repoHookEvPush" checked /> push</label>
+        <label><input type="checkbox" id="repoHookEvPr" /> pull_request</label>
+        <label><input type="checkbox" id="repoHookEvRelease" /> release</label>
+        <label><input type="checkbox" id="repoHookEvIssues" /> issues</label>
+      </div>
+      <button class="btn btn-primary btn-sm" onclick="repoHookAdd('${full}')"><span class="icon i-plus"></span> 添加 Webhook</button>
+      <p class="gh-hint" style="margin:8px 0 0">推送的是 Gitea 标准事件负载（application/json）；对端可用 Secret 做 HMAC 校验。</p>`;
   }
 }
 
@@ -1570,12 +1641,130 @@ async function toggleIssue(fullName, number) {
   const [owner, repo] = fullName.split('/');
   const cur = await window.api.call('GET', `/api/v1/repos/${owner}/${repo}/issues/${number}`);
   const next = cur?.data?.state === 'open' ? 'closed' : 'open';
-  const r = await window.api.call('PUT', `/api/v1/repos/${owner}/${repo}/issues/${number}`, { state: next });
+  const r = await window.api.call('PATCH', `/api/v1/repos/${owner}/${repo}/issues/${number}`, { state: next });
   if (r?.ok) {
     toast(next === 'closed' ? `#${number} 已关闭` : `#${number} 已重开`, true);
     loadRepoDetailTab(repoDetailTab);
   } else {
     toast('操作失败：' + ((r?.data?.message) || r?.error || ''), false);
+  }
+}
+
+// ============== 仓库详情：分支 / 镜像 / Webhook 操作 ==============
+
+/** 新建分支（基于当前默认分支） */
+async function repoBranchCreate(fullName) {
+  const name = ($('repoBranchNew')?.value || '').trim();
+  if (!name) return toast('请填写新分支名', false);
+  if (!/^[^~^:?*[\s\\]+$/.test(name)) return toast('分支名不能包含空格或 ~ ^ : ? * [ \\', false);
+  const [owner, repo] = fullName.split('/');
+  const meta = await window.api.call('GET', `/api/v1/repos/${owner}/${repo}`);
+  const base = meta?.data?.default_branch || 'main';
+  const r = await window.api.call('POST', `/api/v1/repos/${owner}/${repo}/branches`, {
+    new_branch_name: name, old_ref_name: base   // Gitea 字段名是 new_branch_name，不是 branch
+  });
+  if (r?.ok) {
+    $('repoBranchNew').value = '';
+    toast(`分支 ${name} 已创建（基于 ${base}）`, true);
+    setRepoDetailTab('branches');
+  } else {
+    toast('创建失败：' + ((r?.data?.message) || r?.error || ''), false);
+  }
+}
+
+/** 删除分支（默认分支 Gitea 会拒绝，这里提前拦） */
+async function repoBranchDelete(fullName, branch) {
+  if (!confirm(`删除分支 ${branch}？\n未合并的提交将不可通过该分支访问（分支可重建，提交对象短期内仍在）。`)) return;
+  const [owner, repo] = fullName.split('/');
+  const r = await window.api.call('DELETE', `/api/v1/repos/${owner}/${repo}/branches/${encodeURIComponent(branch)}`);
+  if (r?.ok) {
+    toast(`分支 ${branch} 已删除`, true);
+    setRepoDetailTab('branches');
+  } else {
+    toast('删除失败：' + ((r?.data?.message) || r?.error || ''), false);
+  }
+}
+
+/** 切换仓库默认分支（PUT edit repo） */
+async function repoSetDefault(fullName, branch) {
+  if (!confirm(`把 ${fullName} 的默认分支切到「${branch}」？\n克隆和 Issue 列表默认都会指向新分支（克隆地址本身不变）。`)) return;
+  const [owner, repo] = fullName.split('/');
+  const r = await window.api.call('PATCH', `/api/v1/repos/${owner}/${repo}`, { default_branch: branch });
+  if (r?.ok) {
+    toast(`默认分支已切换为 ${branch}`, true);
+    setRepoDetailTab('branches');
+  } else {
+    toast('切换失败：' + ((r?.data?.message) || r?.error || ''), false);
+  }
+}
+
+/** 拉取镜像：立即从远端同步进内网 */
+async function repoPullSync(fullName) {
+  const [owner, repo] = fullName.split('/');
+  const r = await window.api.call('POST', `/api/v1/repos/${owner}/${repo}/mirror-sync`);
+  if (r?.ok) toast('同步任务已下发，稍候在「镜像同步」页看结果', true);
+  else toast('同步失败：' + ((r?.data?.message) || r?.error || ''), false);
+}
+
+/** 推送镜像：全部立即推送到远端 */
+async function repoPushMirrorSync(fullName) {
+  const [owner, repo] = fullName.split('/');
+  const r = await window.api.call('POST', `/api/v1/repos/${owner}/${repo}/push_mirrors-sync`);
+  if (r?.ok) toast('推送任务已下发', true);
+  else toast('推送失败：' + ((r?.data?.message) || r?.error || ''), false);
+}
+
+/** 删除一条推送镜像 */
+async function repoPushMirrorDelete(fullName, remoteName) {
+  if (!confirm(`删除推送镜像「${remoteName}」？\n只删除推送配置，内网仓库与远端仓库本身不受影响。`)) return;
+  const [owner, repo] = fullName.split('/');
+  const r = await window.api.call('DELETE',
+    `/api/v1/repos/${owner}/${repo}/push_mirrors/${encodeURIComponent(remoteName)}`);
+  if (r?.ok) {
+    toast('推送镜像已删除', true);
+    setRepoDetailTab('mirrors');
+  } else {
+    toast('删除失败：' + ((r?.data?.message) || r?.error || ''), false);
+  }
+}
+
+/** 新增仓库 Webhook（Gitea 标准事件负载，application/json） */
+async function repoHookAdd(fullName) {
+  const url = ($('repoHookUrl')?.value || '').trim();
+  const secret = ($('repoHookSecret')?.value || '').trim();
+  if (!/^https?:\/\//.test(url)) return toast('请填写 http(s) 开头的目标 URL', false);
+  const events = [];
+  if ($('repoHookEvPush')?.checked) events.push('push');
+  if ($('repoHookEvPr')?.checked) events.push('pull_request');
+  if ($('repoHookEvRelease')?.checked) events.push('release');
+  if ($('repoHookEvIssues')?.checked) events.push('issues');
+  if (!events.length) return toast('至少勾选一个触发事件', false);
+  const [owner, repo] = fullName.split('/');
+  const r = await window.api.call('POST', `/api/v1/repos/${owner}/${repo}/hooks`, {
+    type: 'gitea',
+    config: { url, content_type: 'json', secret: secret || undefined },
+    events, active: true
+  });
+  if (r?.ok) {
+    $('repoHookUrl').value = '';
+    $('repoHookSecret').value = '';
+    toast('Webhook 已添加（GitHub 侧会先收到一个 ping）', true);
+    setRepoDetailTab('hooks');
+  } else {
+    toast('添加失败：' + ((r?.data?.message) || r?.error || ''), false);
+  }
+}
+
+/** 删除仓库 Webhook */
+async function repoHookDelete(fullName, id) {
+  if (!confirm(`删除这条 Webhook（#${id}）？对端将不再收到事件。`)) return;
+  const [owner, repo] = fullName.split('/');
+  const r = await window.api.call('DELETE', `/api/v1/repos/${owner}/${repo}/hooks/${id}`);
+  if (r?.ok) {
+    toast('Webhook 已删除', true);
+    setRepoDetailTab('hooks');
+  } else {
+    toast('删除失败：' + ((r?.data?.message) || r?.error || ''), false);
   }
 }
 
@@ -1663,7 +1852,7 @@ async function toggleGlobalIssue(fullName, number) {
   const [owner, repo] = fullName.split('/');
   const cur = await window.api.call('GET', `/api/v1/repos/${owner}/${repo}/issues/${number}`);
   const next = cur?.data?.state === 'open' ? 'closed' : 'open';
-  const r = await window.api.call('PUT', `/api/v1/repos/${owner}/${repo}/issues/${number}`, { state: next });
+  const r = await window.api.call('PATCH', `/api/v1/repos/${owner}/${repo}/issues/${number}`, { state: next });
   if (r?.ok) { toast(`${fullName} #${number} 已${next === 'closed' ? '关闭' : '重开'}`, true); loadGlobalIssues(); }
   else toast('操作失败：' + ((r?.data?.message) || r?.error || ''), false);
 }
@@ -1727,7 +1916,7 @@ async function loadGlobalPulls() {
 async function closeGlobalPull(fullName, number) {
   if (!fullName) return;
   const [owner, repo] = fullName.split('/');
-  const r = await window.api.call('PUT', `/api/v1/repos/${owner}/${repo}/pulls/${number}`, { state: 'closed' });
+  const r = await window.api.call('PATCH', `/api/v1/repos/${owner}/${repo}/pulls/${number}`, { state: 'closed' });
   if (r?.ok) { toast(`${fullName} #${number} 已关闭`, true); loadGlobalPulls(); }
   else toast('操作失败：' + ((r?.data?.message) || r?.error || ''), false);
 }
@@ -2025,7 +2214,7 @@ async function userChangePwd(login) {
 
 /** 角色：管理员 ↔ 成员（PUT admin/users，即时生效） */
 async function userToggleRole(login, isAdmin, btn) {
-  const r = await window.api.call('PUT', `/api/v1/admin/users/${login}`, { is_admin: !isAdmin });
+  const r = await window.api.call('PATCH', `/api/v1/admin/users/${login}`, { is_admin: !isAdmin });
   if (r?.ok) {
     toast(isAdmin ? `${login} 已降级为成员` : `${login} 已升为管理员`, true);
     await loadUsers();
@@ -2036,7 +2225,7 @@ async function userToggleRole(login, isAdmin, btn) {
 async function userToggleLock(login, btn) {
   const wrap = btn.closest('.gh-user-actions');
   const locked = wrap.dataset.lock === '1';
-  const res = await window.api.call('PUT', `/api/v1/admin/users/${login}`, { login_disabled: !locked });
+  const res = await window.api.call('PATCH', `/api/v1/admin/users/${login}`, { login_disabled: !locked });
   if (res?.ok) toast(locked ? `${login} 已解锁` : `${login} 已锁定（下次登录被拒）`, true);
   else toast('操作失败：' + ((res && res.error) || '未知错误'), false);
   await loadUsers();
