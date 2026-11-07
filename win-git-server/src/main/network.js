@@ -171,8 +171,10 @@ function runNetsh(args, { elevated = false, timeoutMs = 60000 } = {}) {
  */
 async function firewallRuleExists(name) {
   const r = await runNetsh(['advfirewall', 'firewall', 'show', 'rule', `name=${name}`], { timeoutMs: 15000 });
-  // 找不到时 netsh 退出码非 0 且输出里没有规则信息
-  const found = r.code === 0 && /Rule Name/i.test(r.out);
+  // 判据用 netsh 退出码：规则存在 → 0，没有匹配 → 1（与其他错误一致非 0）。
+  // 不能按输出文本匹配 —— 中文系统输出「规则名称」而非 "Rule Name"，
+  // 文本判据会永远判"不存在"，导致 ensureFirewall 每次链路都重复添加同名规则。
+  const found = r.code === 0;
   return { exists: found, code: r.code, out: r.out, err: r.err };
 }
 
