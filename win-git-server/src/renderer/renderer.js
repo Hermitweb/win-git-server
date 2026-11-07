@@ -1485,9 +1485,14 @@ async function loadRepoDetailTab(tab) {
   if (!full) return;
   const [owner, repo] = full.split('/');
   const api = `/api/v1/repos/${owner}/${repo}/`;
-  // body 用代际守卫代理：过期渲染对 innerHTML 的写入直接丢弃（含函数内全部赋值点）
+  // body 用代际守卫代理：过期渲染对 innerHTML 的写入直接丢弃（含函数内全部赋值点）。
+  // get 必须把原生 DOM 方法绑回真实元素——经代理取出的函数 this 是代理本身，一调用就 Illegal invocation
   const body = new Proxy(bodyEl, {
-    set(t, k, v) { if (k === 'innerHTML' && seq !== repoDetailRenderSeq) return true; t[k] = v; return true; }
+    set(t, k, v) { if (k === 'innerHTML' && seq !== repoDetailRenderSeq) return true; t[k] = v; return true; },
+    get(t, k) {
+      const v = Reflect.get(t, k);
+      return typeof v === 'function' ? v.bind(t) : v;
+    }
   });
   body.innerHTML = '<div class="empty">加载中...</div>';
   let r;
