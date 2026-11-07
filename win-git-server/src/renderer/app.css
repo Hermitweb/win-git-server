@@ -298,6 +298,29 @@ body {
   flex-shrink: 0;
   font-weight: 500;
 }
+/* ============ 输入控件主题（全局化） ============ */
+/* 按控件类型全局套主题，不再依赖 .form-row 容器——gh-toolbar 等散装输入框
+   之前吃不到样式，是系统白底，与深色主题割裂。专用组件（search-box 等）
+   在文件更后位置按同特异性覆盖。 */
+input[type="text"], input[type="password"], input[type="number"], input:not([type]),
+textarea {
+  background-color: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 13px;
+  font-family: inherit;
+  padding: 8px 12px;
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+input[type="text"]:focus, input[type="password"]:focus, input[type="number"]:focus,
+input:not([type]):focus, textarea:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+input::placeholder, textarea::placeholder { color: var(--text-mute); }
+
 .form-row input,
 .form-row select,
 .form-row textarea {
