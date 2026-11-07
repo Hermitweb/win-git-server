@@ -129,6 +129,16 @@ function ruleName(port) {
   return `WinGitServer-HTTP-${port}`;
 }
 
+/**
+ * 端口硬校验：port 会以字符串形式拼进 netsh 参数和提权 PowerShell 脚本，
+ * 在进入命令构造前必须保证它是 1-65535 的纯整数。
+ * @returns {number|null} 合法时返回规范化后的整数端口，否则 null（调用方按结构化错误返回）
+ */
+function validPort(port) {
+  const n = Number(port);
+  return Number.isInteger(n) && n >= 1 && n <= 65535 ? n : null;
+}
+
 function runNetsh(args, { elevated = false, timeoutMs = 60000 } = {}) {
   return new Promise(resolve => {
     let ps;
@@ -175,6 +185,16 @@ async function firewallRuleExists(name) {
  * @returns {Promise<{ok:boolean, created:boolean, elevated:boolean, name:string, msg:string, error:string, cancelled:boolean, needAdmin:boolean}>}
  */
 async function ensureFirewallRule(port, { promptForElevation = true } = {}) {
+  const p = validPort(port);
+  if (p === null) {
+    return {
+      ok: false, created: false, elevated: false, name: '',
+      msg: '端口不合法，未添加防火墙规则',
+      error: `非法端口：${port}（必须是 1-65535 的整数）`,
+      cancelled: false, needAdmin: false
+    };
+  }
+  port = p;
   const name = ruleName(port);
   const base = { ok: false, created: false, elevated: false, name, msg: '', error: '', cancelled: false, needAdmin: false };
 
@@ -228,6 +248,11 @@ async function ensureFirewallRule(port, { promptForElevation = true } = {}) {
  * 删除规则（用于卸载/改端口时清理旧规则）
  */
 async function removeFirewallRule(port) {
+  const p = validPort(port);
+  if (p === null) {
+    return { ok: false, name: '', error: `非法端口：${port}（必须是 1-65535 的整数）` };
+  }
+  port = p;
   const name = ruleName(port);
   const r = await runNetsh(['advfirewall', 'firewall', 'delete', 'rule', `name=${name}`], { timeoutMs: 20000 });
   if (r.code === 0) return { ok: true, name };
@@ -244,6 +269,7 @@ module.exports = {
   isElevated,
   isElevatedCached,
   ruleName,
+  validPort,
   firewallRuleExists,
   ensureFirewallRule,
   removeFirewallRule,

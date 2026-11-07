@@ -61,10 +61,12 @@ require.cache['electron'] = {
   id: 'electron', filename: 'electron', loaded: true, exports: {}
 };
 
-const store = require(path.join(ROOT, 'src', 'main', 'store'));
-const bootstrap = require(path.join(ROOT, 'src', 'main', 'bootstrap'));
-const gitea = require(path.join(ROOT, 'src', 'main', 'gitea'));
-const pgInstaller = require(path.join(ROOT, 'src', 'main', 'pg-installer'));
+// 静态相对 require：与绝对路径版本解析结果完全一致（都走 Module._resolveFilename，
+// 上面的 electron / electron-store 替换照常生效），且不构成动态 require 加载面
+const store = require('../src/main/store');
+const bootstrap = require('../src/main/bootstrap');
+const gitea = require('../src/main/gitea');
+const pgInstaller = require('../src/main/pg-installer');
 
 // ---------- 输出helper ----------
 const ok = m => console.log('  \x1b[32m✔\x1b[0m ' + m);

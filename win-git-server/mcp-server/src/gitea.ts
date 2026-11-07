@@ -2,6 +2,16 @@
 const BASE = (process.env.GITEA_URL || "http://127.0.0.1:3000").replace(/\/$/, "");
 const TOKEN = process.env.GITEA_TOKEN || "";
 
+// 防御性校验：GITEA_URL 来自环境变量，只允许 http/https。
+// 非法值宁可启动即断连，也不把带 Token 的请求发去意外的地方。
+try {
+  const u = new URL(BASE);
+  if (u.protocol !== "http:" && u.protocol !== "https:") throw new Error("protocol");
+} catch {
+  console.error(`[gitea-mcp] GITEA_URL 非法（须为 http/https URL）: ${BASE}`);
+  process.exit(1);
+}
+
 if (!TOKEN) {
   console.error("[gitea-mcp] 环境变量 GITEA_TOKEN 未设置");
 }

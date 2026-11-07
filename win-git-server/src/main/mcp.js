@@ -29,6 +29,12 @@ function mcpServersRoot() {
 // 必须传给子进程 env，否则 Electron 会按 GUI 模式启动而不是 Node 解释器
 const RUN_AS_NODE = { ELECTRON_RUN_AS_NODE: '1' };
 
+// 自定义写入的扩展名白名单：mcp:installCustom / 自定义客户端最终都汇到
+// writeServersFile，传入的是「渲染进程给的任意绝对路径」。只放行配置类扩展名，
+// 防止这条通路被用来覆盖 exe / dll / 脚本等可执行文件
+// （MCP 客户端的配置文件实际就是 json / json5 / toml / yaml 这几种）。
+const WRITABLE_EXT = new Set(['.json', '.json5', '.toml', '.yaml', '.yml']);
+
 function buildConfig() {
   const roots = mcpServersRoot();
   const env = {
@@ -272,6 +278,10 @@ function installTo(client) {
  * @returns {{ok:boolean, error?:string, path?:string}}
  */
 function writeServersFile(p, fmt, key) {
+  const ext = path.extname(p).toLowerCase();
+  if (!WRITABLE_EXT.has(ext)) {
+    return { ok: false, error: `不支持的配置文件类型「${ext || '无扩展名'}」：只支持 json / json5 / toml / yaml / yml` };
+  }
   try {
     fs.ensureDirSync(path.dirname(p));
     if (fmt === 'toml') {
@@ -349,6 +359,9 @@ function saveCustomClient(opts = {}) {
   const p = String(opts.filePath || '').trim();
   if (!/^[A-Za-z0-9_-]{1,32}$/.test(name)) return { ok: false, error: '工具名只能用字母 / 数字 / _ -（最多 32 位）' };
   if (!p || !path.isAbsolute(p)) return { ok: false, error: '请填写配置文件的绝对路径' };
+  if (!WRITABLE_EXT.has(path.extname(p).toLowerCase())) {
+    return { ok: false, error: '配置文件只支持 json / json5 / toml / yaml / yml 扩展名' };
+  }
   const fmt = String(opts.format || 'auto').toLowerCase();
   if (!['auto', 'json', 'json5', 'toml', 'yaml'].includes(fmt)) return { ok: false, error: '格式只支持 json / json5 / toml / yaml（或自动）' };
   // 显式选 toml/yaml 时键名默认成 mcp_servers；「自动」时留空，写入时再按实际解析出的格式定

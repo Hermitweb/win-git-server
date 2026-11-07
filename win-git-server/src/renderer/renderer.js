@@ -1118,7 +1118,27 @@ async function saveSettings() {
   // 直接写进去会把管理员密码清成空串（凭据卡变成"未设置"）。
   if (adminPwd) patch.adminPassword = adminPwd;
 
-  await window.api.setConfig(patch);
+  // 端口预检：输入框清空时 `+''` 会得到 0，直接提交只会收到主进程的拒绝。
+  // 在这里按字段给出能定位的人话提示。
+  const PORT_FIELDS = [
+    ['giteaPort', 'cfgHttpPort', 'HTTP 端口'],
+    ['sshPort', 'cfgSshPort', 'SSH 端口'],
+    ['pgPort', 'cfgPgPort', 'PostgreSQL 端口']
+  ];
+  for (const [key, id, label] of PORT_FIELDS) {
+    const n = $(id).value.trim() === '' ? NaN : Number($(id).value);
+    if (!Number.isInteger(n) || n < 1 || n > 65535) {
+      return toast(`${label}必须是 1-65535 的整数`, false);
+    }
+    patch[key] = n;
+  }
+
+  const saveRes = await window.api.setConfig(patch);
+  if (!saveRes || !saveRes.ok) {
+    // 保存失败绝不能顺着往下走「正在重启」流程——那会让用户以为改成功了
+    toast('保存失败：' + ((saveRes && saveRes.error) || '未知错误'), false);
+    return;
+  }
   // 按钮写的是「保存并重启服务」——服务在跑就当场重启，别让用户自己去点
   const st = await window.api.status();
   if (st && st.running) {
@@ -3007,32 +3027,43 @@ async function checkAllVersions() {
 }
 
 // ============== About 卡片 ==============
+// window.api.about() 失败时 preload 返回 {ok:false,error}（字段全缺）。
+// 曾经不加设防直接 a.name/a.repository 往下灌 → 面板整片 undefined / NaN 链接。
 async function loadAbout() {
   const a = await window.api.about();
-  if (!a) return;
-  $('aboutName').textContent = a.name;
-  $('aboutVersion').textContent = a.version;
+  const DASH_IDS = ['aboutName','aboutVersion','aboutVariant','aboutDescription','aboutLicense',
+    'aboutComponents','aboutInstalledAt','aboutDataDir','aboutBackupDir','aboutProgramDir',
+    'aboutRepo','aboutReleases','aboutDocs','aboutIssues','aboutElectron','aboutPlatform','aboutUptime'];
+  if (!a || a.ok === false) {
+    DASH_IDS.forEach(id => { const el = $(id); if (el) el.textContent = '-'; });
+    $('aboutComponents').textContent = `信息获取失败：${(a && a.error) || '未知错误'}`;
+    return;
+  }
+  // 单字段兜底：任何缺失字段显示 '-'，绝不出现字面量 "undefined"
+  const v = (x, fb = '-') => (x === undefined || x === null || x === '') ? fb : String(x);
+  $('aboutName').textContent = v(a.name);
+  $('aboutVersion').textContent = v(a.version);
   $('aboutVariant').textContent = {
     full: '完整版（内置 Gitea + PG）',
     gitea: 'Gitea 版（PG 运行时下载）',
     lite: 'Lite 版（组件运行时下载）'
-  }[a.variant] || String(a.variant || '-');
-  $('aboutDescription').textContent = a.description;
-  $('aboutLicense').textContent = a.license;
+  }[a.variant] || v(a.variant);
+  $('aboutDescription').textContent = v(a.description);
+  $('aboutLicense').textContent = v(a.license);
   const comps = [];
   // 组件按「已装版本 + 运行态」展示：只报文件名（未内置）太浅，用户看不出服务现在活没活
   if (a.giteaInstalled) {
-    comps.push(`Gitea ${a.giteaVersion || '?'}${a.giteaRunning ? '（运行中）' : '（未运行）'}`);
+    comps.push(`Gitea ${v(a.giteaVersion, '?')}${a.giteaRunning ? '（运行中）' : '（未运行）'}`);
   }
   if (a.pgInstalled) {
-    comps.push(`PostgreSQL ${a.pgVersion || '便携版'}${a.pgListening ? '（运行中）' : '（未运行）'}`);
+    comps.push(`PostgreSQL ${v(a.pgVersion, '便携版')}${a.pgListening ? '（运行中）' : '（未运行）'}`);
   } else {
     comps.push('PostgreSQL 未内置');
   }
   $('aboutComponents').textContent = comps.join(' · ') || '无内置组件';
-  $('aboutDataDir').textContent = a.dataDir || '-';
-  $('aboutBackupDir').textContent = a.backupDir || '-';
-  $('aboutProgramDir').textContent = a.programDir || '-';
+  $('aboutDataDir').textContent = v(a.dataDir);
+  $('aboutBackupDir').textContent = v(a.backupDir);
+  $('aboutProgramDir').textContent = v(a.programDir);
   if (a.installedAt) {
     try {
       const d = new Date(a.installedAt);
@@ -3041,13 +3072,16 @@ async function loadAbout() {
   } else {
     $('aboutInstalledAt').textContent = '尚未完成初始化';
   }
-  $('aboutRepo').innerHTML = `<a href="${a.repository}" target="_blank">${a.repository}</a>`;
-  $('aboutReleases').innerHTML = `<a href="${a.releases}" target="_blank">查看 Release 历史</a>`;
-  $('aboutDocs').innerHTML = `<a href="${a.docs}" target="_blank">在线文档</a>`;
-  $('aboutIssues').innerHTML = `<a href="${a.issues}" target="_blank">报告问题</a>`;
-  $('aboutElectron').textContent = `${a.electronVersion} · Node ${a.nodeVersion} · Chrome ${a.chromeVersion}`;
-  $('aboutPlatform').textContent = `${a.osVersion || a.platform} · ${a.locale}`;
-  $('aboutUptime').textContent = `已运行 ${Math.floor(a.uptime / 60)} 分钟`;
+  const link = (url, label) => (typeof url === 'string' && /^https?:\/\//.test(url))
+    ? `<a href="${url}" target="_blank">${label}</a>` : '-';
+  $('aboutRepo').innerHTML = link(a.repository, v(a.repository));
+  $('aboutReleases').innerHTML = link(a.releases, '查看 Release 历史');
+  $('aboutDocs').innerHTML = link(a.docs, '在线文档');
+  $('aboutIssues').innerHTML = link(a.issues, '报告问题');
+  $('aboutElectron').textContent = `${v(a.electronVersion)} · Node ${v(a.nodeVersion)} · Chrome ${v(a.chromeVersion)}`;
+  $('aboutPlatform').textContent = `${v(a.osVersion || a.platform)} · ${v(a.locale)}`;
+  $('aboutUptime').textContent = Number.isFinite(a.uptime)
+    ? `已运行 ${Math.floor(a.uptime / 60)} 分钟` : '-';
 }
 
 // ============== 自动更新 ==============

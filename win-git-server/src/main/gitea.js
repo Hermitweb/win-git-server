@@ -228,8 +228,12 @@ function getProcName(pid) {
 /** 探测 Gitea healthz 是否就绪（用于区分「句柄在但假活」） */
 async function probeHealthz(timeoutMs = 1500) {
   const fetch = require('node-fetch');
+  // 端口硬校验：giteaPort 用户可设置，拼 URL 前必须保证是纯整数，
+  // 防止畸形值把请求指到别的主机（如 3000@host 形态）
+  const port = Number(store.get('giteaPort'));
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
   try {
-    const res = await fetch(`http://127.0.0.1:${store.get('giteaPort')}/api/healthz`,
+    const res = await fetch(`http://127.0.0.1:${port}/api/healthz`,
       { signal: AbortSignal.timeout(timeoutMs) });
     return res.status === 200;
   } catch { return false; }

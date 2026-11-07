@@ -273,10 +273,10 @@ function showSplash() {
   });
   splashWin.loadFile(path.join(__dirname, '..', 'renderer', 'splash.html'));
   // splash 窗口是 sandbox 且没有 preload，版本号只能由主进程注入
-  // （以前这里写死 v1.0.4，从没更新过）
+  // （以前这里写死 v1.0.4，从没更新过；注意 main.js 在 src/main/ 下，必须 ../.. 才到项目根）
   splashWin.webContents.on('dom-ready', () => {
     try {
-      const pkg = require('../package.json');
+      const pkg = require('../../package.json');
       const label = `v${pkg.version} · 正在启动…`;
       splashWin.webContents.executeJavaScript(
         `document.getElementById('splashVer').textContent = ${JSON.stringify(label)};`
@@ -830,11 +830,14 @@ safeHandle('user:createToken', async (_e, p) => {
 // ============== About 信息 ==============
 ipcMain.handle('app:about', async () => {
   const path = require('path');
-  const pkg = require('../package.json');
+  const pkg = require('../../package.json');
   const winver = require('./windows');
   const net = require('net');
   // 安装包形态：resources/ 里带了哪些运行时组件
-  const resDir = process.resourcesPath || path.join(__dirname, '..', '..', 'resources');
+  // dev 模式 resourcesPath 指向 node_modules/electron/dist，须走项目 resources 才能探到内置组件
+  const resDir = (process.defaultApp || !process.resourcesPath)
+    ? path.join(__dirname, '..', '..', 'resources')
+    : process.resourcesPath;
   const hasGiteaBin = fs.existsSync(path.join(resDir, 'gitea.exe'));
   const hasPgBin = fs.existsSync(path.join(resDir, 'pgsql', 'bin', 'postgres.exe'));
   const variant = hasGiteaBin && hasPgBin ? 'full' : (hasGiteaBin ? 'gitea' : 'lite');
@@ -1001,6 +1004,17 @@ ipcMain.handle('config:get', () => {
   catch (e) { return { ok: false, error: e.message }; }
 });
 safeHandle('config:set', (_e, patch) => {
+  // 端口类字段写入前硬校验：这些值会进 app.ini、防火墙命令和各处拼 URL。
+  // 渲染层有预检但可被绕过，这里是不依赖渲染端的最后一道。
+  const PORT_LABELS = { giteaPort: 'HTTP 端口', sshPort: 'SSH 端口', pgPort: 'PostgreSQL 端口' };
+  if (patch && typeof patch === 'object') {
+    for (const [k, label] of Object.entries(PORT_LABELS)) {
+      if (!(k in patch)) continue;
+      const p = network.validPort(patch[k]);
+      if (p === null) return { ok: false, error: `${label}必须是 1-65535 的整数` };
+      patch[k] = p;
+    }
+  }
   Object.entries(patch).forEach(([k, v]) => store.set(k, v));
   if (gitea.isRunning()) gitea.writeAppIni();
   if (Object.keys(patch).some(k => k.startsWith('autoBackup'))) scheduler.reload();
