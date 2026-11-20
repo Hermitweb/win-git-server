@@ -41,9 +41,10 @@ function extractIpcChannelsFromPreload(js) {
 // ============================================================
 
 function extractNavItems(html) {
-  return [...html.matchAll(/<div class="nav-item[^"]*" data-page="([^"]+)">([\s\S]*?)<\/div>/g)].map(m => ({
-    page: m[1],
-    label: m[2].replace(/<[^>]+>/g, '').trim()
+  // nav-item 必须是 <button>（键盘可达）；此处同时兼容旧 div 形态以平滑迁移
+  return [...html.matchAll(/<(div|button)\s+class="nav-item[^"]*"\s+data-page="([^"]+)">([\s\S]*?)<\/\1>/g)].map(m => ({
+    page: m[2],
+    label: m[3].replace(/<[^>]+>/g, '').trim()
   }));
 }
 
@@ -182,9 +183,10 @@ test('AUDIT: renderer.js 里 $("id") 引用的元素在 index.html 中都存在'
   // 这些 id 由 JS 在运行时注入 DOM（评论面板 / token 弹窗 / 仓库详情的分支·Webhook 工具栏），
   // 不在 index.html 里，属于有意为之的动态元素，静态检查放行。
   // 动态 id 直接从 renderer.js 的模板字符串里自动收割（id="…"）——新增动态元素零维护。
+  // cfg_security_SECRET_KEY：Gitea 配置页 renderField 按 schema 动态生成的输入框 id。
   const dynamicIds = new Set([
     'cc-list', 'cc-input', 'newIssueTitle', 'newIssueBody', 'newIssueMsg',
-    'tokBox', 'tokCopy', 'tokClose'
+    'tokBox', 'tokCopy', 'tokClose', 'cfg_security_SECRET_KEY'
   ]);
   const jsInjectedIds = new Set([...renderer.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]));
   const missing = [...referenced].filter(id =>
@@ -198,6 +200,13 @@ test('AUDIT: renderer.js 里 document.querySelector 的选择器在 index.html �
     [...index.matchAll(/\bclass="([^"]+)"/g)].flatMap(m => m[1].split(/\s+/)).filter(Boolean)
   );
   const htmlIds = new Set([...index.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]));
+  // JS 运行时注入的动态 class 与 id 同理自动收割：renderer.js 模板字符串里的 class="…"
+  // （评论面板 / 弹出菜单 / toast 合并徽章），以及 app.css 里已有样式定义的类。
+  const jsClasses = new Set(
+    [...renderer.matchAll(/\bclass="([^"]+)"/g)].flatMap(m => m[1].split(/\s+/)).filter(Boolean)
+  );
+  const cssText = fs.readFileSync(path.join(RENDERER_DIR, 'app.css'), 'utf8');
+  const cssClasses = new Set([...cssText.matchAll(/\.([a-zA-Z][\w-]*)/g)].map(m => m[1]));
   const dynamicIds = new Set(['tokBox', 'tokCopy', 'tokClose', 'cc-list', 'cc-input',
     'newIssueTitle', 'newIssueBody', 'newIssueMsg']);
   const selectors = [...renderer.matchAll(/querySelector(?:All)?\(\s*['"`]([^'"`]+)['"`]\s*\)/g)].map(m => m[1]);
@@ -206,7 +215,8 @@ test('AUDIT: renderer.js 里 document.querySelector 的选择器在 index.html �
     if (sel.includes('[') || sel.includes(':') || sel.includes(' ')) continue;  // 复杂选择器不静态判定
     if (sel.startsWith('.')) {
       // 复合 class（.page.active）按 . 拆段，每段都出现才算找到
-      const missing = sel.slice(1).split('.').filter(Boolean).filter(c => !htmlClasses.has(c));
+      const missing = sel.slice(1).split('.').filter(Boolean)
+        .filter(c => !htmlClasses.has(c) && !jsClasses.has(c) && !cssClasses.has(c));
       if (missing.length) bad.push(sel);
     } else if (sel.startsWith('#')) {
       const id = sel.slice(1);
@@ -729,4 +739,60 @@ test('AUDIT: src/main 下 require package.json 必须用 ../../（../ 解析到 
   }
   assert.strictEqual(offenders.length, 0,
     `src/main 下出现 require('../package.json')（应为 ../../package.json）：\n  - ${offenders.join('\n  - ')}`);
+});
+
+// ============================================================
+// UI 评审整改回归门禁（界面不等于说明书）
+// ============================================================
+
+test('AUDIT: 侧栏 nav-item 必须是 <button>（div 不可聚焦，纯键盘用户无法切页）', () => {
+  assert.ok(/<button class="nav-item/.test(index), 'index.html：nav-item 应使用 <button>');
+  assert.ok(!/<div class="nav-item/.test(index), 'index.html：存在 <div class="nav-item">（键盘不可达）');
+});
+
+test('AUDIT: 侧栏必须带分组标签（nav-group，14 项平铺无信息架构即回归）', () => {
+  const groups = [...index.matchAll(/class="nav-group">([^<]+)</g)].map(m => m[1].trim());
+  assert.ok(groups.length >= 4, `nav-group 数量不足：${groups.length}`);
+});
+
+test('AUDIT: 渲染端禁用裸 window.confirm（原生系统对话框与自绘主题割裂；统一走 askConfirm 弹窗）', () => {
+  // 注释 / 字符串字面量里的「confirm」不算调用；window.confirm 是 askConfirm 节点缺失时的显式兜底，放行
+  const strip = (line) => line.replace(/\/\/.*$/, '').replace(/'[^']*'|"[^"]*"/g, '').replace(/`[^`]*`/g, '');
+  const bare = [];
+  renderer.split('\n').forEach((l, i) => {
+    const s = strip(l);
+    if (/\bconfirm\s*\(/.test(s) && !/window\.confirm/.test(s)) {
+      bare.push(`renderer.js L${i + 1}: ${l.trim().slice(0, 80)}`);
+    }
+  });
+  assert.strictEqual(bare.length, 0, `渲染端仍在使用原生 confirm()：\n  ${bare.join('\n  ')}`);
+  assert.ok(renderer.includes('async function askConfirm'), 'renderer.js 缺 askConfirm 确认弹窗');
+  assert.ok(index.includes('id="confirmAsk"'), 'index.html 缺 #confirmAsk 弹窗节点');
+});
+
+test('AUDIT: 常驻解释小字（gh-hint）数量门禁（说明书式 UI 回归即超标）', () => {
+  const n = (index.match(/gh-hint/g) || []).length;
+  assert.ok(n <= 45,
+    `gh-hint 出现 ${n} 次（阈值 45）——新增说明文字请改用 tooltip / placeholder / 空态 / 确认弹窗，而不是常驻小字`);
+});
+
+test('AUDIT: 表格防塌缩（表头/徽章 nowrap + 克隆地址截断）', () => {
+  const css = fs.readFileSync(path.join(RENDERER_DIR, 'app.css'), 'utf8');
+  assert.ok(/\.pill\s*\{[^}]*white-space\s*:\s*nowrap/.test(css),
+    'app.css 缺 .pill nowrap（徽章折行「私/有」回归）');
+  assert.ok(/th\s*\{[^}]*white-space\s*:\s*nowrap/.test(css),
+    'app.css 缺表头 nowrap（「可见/性」折行回归）');
+  assert.ok(/\.table-repos td:nth-child\(3\)\s+code\s*\{[^}]*text-overflow\s*:\s*ellipsis/.test(css),
+    'app.css 缺克隆地址截断规则');
+});
+
+test('AUDIT: 键盘焦点环（focus-visible 全局覆盖）', () => {
+  const css = fs.readFileSync(path.join(RENDERER_DIR, 'app.css'), 'utf8');
+  assert.ok(/:focus-visible/.test(css), 'app.css 缺 :focus-visible 焦点环');
+});
+
+test('AUDIT: 弹窗焦点陷阱（全局搜索 / 输入 / 确认三弹窗共用 Tab 循环）', () => {
+  assert.ok(renderer.includes('function trapTab'), 'renderer.js 缺 trapTab 焦点陷阱');
+  assert.ok(renderer.includes('showModal') && renderer.includes('hideModal'), 'renderer.js 缺 showModal/hideModal 焦点还原');
+  assert.ok(/role="dialog"/.test(index), 'index.html 弹窗缺 role="dialog"');
 });

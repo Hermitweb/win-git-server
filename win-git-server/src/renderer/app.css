@@ -187,7 +187,7 @@ body {
 /* ============ 主布局 ============ */
 .app { display: flex; flex: 1; overflow: hidden; }
 
-/* ============ 侧边栏（240px 设计规范） ============ */
+/* ============ 侧边栏（240px 设计规范；≤1100px 收窄为图标栏） ============ */
 .sidebar {
   width: 240px;
   background: var(--bg-soft);
@@ -196,11 +196,21 @@ body {
   display: flex; flex-direction: column;
 }
 .sidebar .nav { flex: 1; padding: 12px 8px; overflow-y: auto; }
-.nav-item {
+/* 分组标签：纯层级线索，不承载解释 */
+.nav-group {
+  font-size: 11px; color: var(--ink-tertiary);
+  padding: 12px 12px 4px; letter-spacing: 0.5px;
+  user-select: none;
+}
+.nav-group:first-child { padding-top: 4px; }
+/* nav-item 必须是 <button>：键盘可达（Tab + Enter）；这里重置按钮默认外观 */
+button.nav-item {
   display: flex; align-items: center; gap: 10px;
+  width: 100%;
   padding: 8px 12px; margin: 1px 0;
+  border: none; background: transparent; text-align: left;
   border-radius: 6px; cursor: pointer;
-  color: var(--text-soft); font-size: 13px;
+  color: var(--text-soft); font-size: 13px; font-family: inherit;
   transition: background 0.12s, color 0.12s;
   -webkit-app-region: no-drag;
 }
@@ -213,6 +223,7 @@ body {
 .nav-item .icon {
   width: 16px; height: 16px;
   display: inline-flex; align-items: center; justify-content: center;
+  flex-shrink: 0;
 }
 .status-bar {
   padding: 14px 16px; border-top: 1px solid var(--border);
@@ -242,6 +253,8 @@ body {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .content { flex: 1; padding: 24px 28px; overflow-y: auto; }
+/* 超宽窗口下限制版心，表格与表单不无限拉伸 */
+.page.active { display: block; max-width: 1200px; margin: 0 auto; }
 
 /* ============ 卡片 ============ */
 .card {
@@ -260,6 +273,14 @@ body {
 }
 .card h2 .hint { font-weight: 400; font-size: 12px; color: var(--text-mute); }
 
+/* 服务未运行横幅：任何页面顶部的一键恢复入口（静态展示，禁用动画） */
+.svc-down-banner {
+  display: flex; align-items: center; gap: 12px;
+  padding: 12px 18px;
+  border-left: 4px solid var(--warning);
+}
+.svc-down-banner b { color: var(--text); }
+
 /* ============ 统计卡 ============ */
 .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
 .stat-card {
@@ -276,6 +297,8 @@ body {
 }
 .stat-card .num { font-size: 26px; font-weight: 700; color: var(--primary); letter-spacing: -0.5px; font-family: var(--font); }
 .stat-card .num-sm { font-size: 14px; font-weight: 600; line-height: 34px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 复合统计值（最近推送 = 仓库名 + 日期）：主次两档字号，扫描节奏与纯数字卡一致 */
+.stat-card .num-sm .stat-sub { font-size: 12px; font-weight: 400; color: var(--text-mute); margin-left: 6px; }
 .stat-card .label { font-size: 12px; color: var(--text-soft); margin-top: 4px; font-weight: 500; }
 
 /* ============ 仪表盘连接卡 ============ */
@@ -346,6 +369,17 @@ input::placeholder, textarea::placeholder { color: var(--text-mute); }
 }
 .form-row input::placeholder { color: var(--text-mute); }
 .form-row input[type="checkbox"] { width: auto; flex: 0; }
+
+/* ============ 输入防呆：字段级内联错误 ============ */
+/* 出错字段红框高亮（覆盖 focus 态也保持可见）；提示与输入列对齐（label 130px + gap 12px） */
+.input-err,
+.form-row .input-err,
+input.input-err, select.input-err, textarea.input-err {
+  border-color: var(--danger) !important;
+  box-shadow: 0 0 0 3px rgba(235, 87, 87, 0.15) !important;
+}
+.field-err { font-size: 12px; color: var(--danger); line-height: 1.5; margin: -4px 0 12px; }
+.field-err.in-row { padding-left: 142px; }
 
 /* ============ 下拉选框（统一外观，覆盖 .form-row 外的裸 select，如 gh-toolbar 里的筛选） ============
    appearance:none 去掉原生灰底 + 系统箭头，改自绘 chevron（灰 #8a8f98 双主题都可读）；
@@ -421,6 +455,81 @@ select option { background: var(--surface-1); color: var(--text); }
 .btn-sm { padding: 5px 12px; font-size: 12px; }
 .btn-icon { padding: 6px; }
 .btn .icon { width: 14px; height: 14px; }
+/* 停止服务：ghost 底座 + hover 危险色，与普通次级按钮区分（该操作会断开所有克隆与 Web 访问） */
+.btn-stop:hover:not(:disabled) {
+  background: var(--error-soft);
+  color: var(--danger);
+  border-color: var(--danger);
+}
+/* 安装卡目标路径：12px mono（11px 灰字低于全站最小可读档） */
+.install-path { font-size: 12px; color: var(--text-mute); margin: 8px 0 0 0; font-family: var(--font-mono); word-break: break-all; }
+
+/* ============ 行内下拉菜单（复制克隆地址 / 更多操作） ============ */
+.menu {
+  position: fixed; z-index: 300;
+  min-width: 190px; max-width: 320px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+  padding: 6px;
+}
+.menu-item {
+  display: flex; align-items: center; gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: none; background: transparent; text-align: left;
+  color: var(--text); font-size: 13px; font-family: inherit;
+  border-radius: 6px; cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s;
+}
+.menu-item:hover { background: var(--bg-hover); }
+.menu-item.danger { color: var(--danger); }
+.menu-item .icon { width: 14px; height: 14px; flex-shrink: 0; color: var(--text-mute); }
+.menu-item.danger .icon { color: var(--danger); }
+.menu-sep { border-top: 1px solid var(--border); margin: 4px 0; }
+
+/* ============ 键盘可达性：焦点环（仅键盘聚焦时出现，不影响鼠标点击观感） ============ */
+button:focus-visible, a:focus-visible, [tabindex]:focus-visible,
+input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+/* ============ 响应式断点 ============
+   桌面 Electron（minWidth 1024）为主要形态；更窄档位服务浏览器远程访问场景。 */
+
+/* 笔记本 / 半屏：侧栏收窄为图标栏，统计卡 2 列 */
+@media (max-width: 1100px) {
+  .sidebar { width: 64px; }
+  .sidebar .nav-label, .nav-group { display: none; }
+  button.nav-item { justify-content: center; padding: 10px 0; }
+  .status-bar { padding: 12px 8px; font-size: 11px; }
+  .stats { grid-template-columns: repeat(2, 1fr); }
+  .header, .content { padding-left: 18px; padding-right: 18px; }
+}
+
+/* 平板 / 小窗：表单 label 上置，间距收紧 */
+@media (max-width: 860px) {
+  .stats { grid-template-columns: repeat(2, 1fr); }
+  .conn-grid { grid-template-columns: 1fr; }
+  .card { padding: 16px 18px; }
+  .form-row { flex-wrap: wrap; }
+  .form-row label { width: 100%; margin-bottom: 4px; }
+  .field-err.in-row { padding-left: 0; }
+  /* 纯说明段落隐藏（状态反馈元素是 span，不受影响）；风险文案保留在确认弹窗里 */
+  p.gh-hint { display: none; }
+  .header { padding: 12px 16px; }
+  .svc-hint { display: none; }   /* 窄屏页头只留标题与按钮 */
+}
+
+/* 手机浏览器：单列统计，卡片间距收紧 */
+@media (max-width: 640px) {
+  .stats { grid-template-columns: 1fr; }
+  .header h1 { font-size: 15px; }
+  .table-repos td:nth-child(3) code { max-width: 200px; }
+}
 
 /* ============ 表格 ============ */
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -428,7 +537,9 @@ th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--bo
 th {
   background: var(--bg-hover);
   font-weight: 600; color: var(--text-soft);
-  font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px;
+  font-size: 12px;
+  white-space: nowrap;            /* 中文表头折行（可见/性、最近更/新）是结构性破损 */
+  letter-spacing: 0;
 }
 tr:hover td { background: var(--bg-hover); }
 code, .mono {
@@ -437,6 +548,20 @@ code, .mono {
   padding: 1px 6px; border-radius: 3px; font-size: 12px;
   color: var(--primary);
 }
+
+/* ---- 仓库列表：固定列节奏，克隆地址超宽截断（hover 看全文，复制走菜单） ---- */
+.table-repos th:nth-child(2), .table-repos td:nth-child(2) { white-space: nowrap; }
+.table-repos th:nth-child(4), .table-repos td:nth-child(4) { white-space: nowrap; }
+.table-repos td:nth-child(3) code {
+  display: inline-block; vertical-align: bottom;
+  max-width: 380px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* 行内操作按钮：不换行挤压，窄窗口交给断点处理。
+   注意特异性：.gh-actions 在文件后部定义了 flex-wrap:wrap（0,1,0 同级后者胜），
+   这里必须叠加 .gh-actions/.gh-user-actions 前缀才能赢 */
+.gh-actions.row-actions, .gh-user-actions.row-actions { flex-wrap: nowrap; }
+.row-actions .btn { flex-shrink: 0; }
 
 /* ============ 页面切换 ============ */
 /* 注意：不要给 .page.active / .toast 加 CSS animation。
@@ -448,9 +573,11 @@ code, .mono {
 
 /* ============ 提示 ============ */
 .empty { text-align: center; padding: 40px; color: var(--text-mute); }
+/* toast 容器不拦截点击（容器盖住页头区域时按钮仍可点）；条目自身可点 */
 .toast-container {
-  position: fixed; top: 50px; right: 20px; z-index: 9999;
+  position: fixed; top: 56px; right: 20px; z-index: 9999;
   display: flex; flex-direction: column; gap: 8px; max-width: 400px;
+  pointer-events: none;
 }
 .toast {
   padding: 10px 16px; border-radius: 8px;
@@ -458,6 +585,7 @@ code, .mono {
   box-shadow: var(--shadow);
   /* 入场/退场动画同 .page.active 注释：遮挡窗口下冻结 → 提示不可见；消失由 JS setTimeout 兜底 */
   display: flex; align-items: center; gap: 8px;
+  pointer-events: auto;
 }
 .toast.ok { background: var(--success-solid); color: var(--toast-ink); }
 .toast.err { background: var(--error-solid); color: var(--toast-ink); }
@@ -465,6 +593,7 @@ code, .mono {
 .toast .close { cursor: pointer; opacity: 0.7; padding: 0 4px; }
 .toast .close:hover { opacity: 1; }
 .toast .icon { width: 14px; height: 14px; }
+.toast .dup-badge { font-size: 11px; font-weight: 700; opacity: 0.85; }
 
 /* ============ 进度条 / 状态条 ============ */
 .progress {
@@ -503,6 +632,7 @@ code, .mono {
   font-size: 11px; font-weight: 500;
   background: var(--bg-hover);
   color: var(--text-soft);
+  white-space: nowrap;   /* 状态徽章折行（私/有）后不可读，安全状态语义必须完整 */
 }
 .pill.ok { background: var(--success-soft); color: var(--success); }
 .pill.err { background: var(--error-soft); color: var(--error); }

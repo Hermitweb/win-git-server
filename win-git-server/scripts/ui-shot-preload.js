@@ -157,6 +157,29 @@ const api = {
     lastAutoBackupAt: new Date(Date.now() - 86400000 * 2).toISOString(), lastAutoBackupOk: true
   }),
   setConfig: async () => ({ ok: true }),
+  // 走查桩必须覆盖设置页/日志页/GitHub 页启动路径会用到的全部 API ——
+  // 缺一个就是截图里的「window.api.xxx is not a function」红条（v1.2.7 实拍踩过）
+  loginItemGet: async () => ({ ok: true, openAtLogin: true }),
+  loginItemSet: async () => ({ ok: true }),
+  pathsEffective: async () => ({
+    ok: true,
+    giteaWorkPath: 'C:\\Users\\Admin\\AppData\\Roaming\\WinGitServer',
+    pgDataDir: 'C:\\Users\\Admin\\AppData\\Roaming\\WinGitServer\\pgdata',
+    defaultGiteaWorkPath: 'C:\\Users\\Admin\\AppData\\Roaming\\WinGitServer',
+    defaultPgDataDir: 'C:\\Users\\Admin\\AppData\\Roaming\\WinGitServer\\pgdata',
+    giteaRunning: true
+  }),
+  rendererLogTail: async () => ({ ok: true, file: 'renderer-errors.log', lines: [] }),
+  githubWebhookStatus: async () => ({
+    ok: true, running: true, enabled: true, autoSync: true, port: 8399,
+    url: 'http://192.168.15.205:8399/github/webhook', events: []
+  }),
+  githubWebhookSave: async () => ({ ok: true, running: true, port: 8399 }),
+  // 占位值：仅走查桩用（界面以密码框圆点显示，值本身不出现在任何截图里）
+  pgCredentials: async () => ({ ok: true, pgSuperPassword: 'STUB-WALKTHROUGH-PLACEHOLDER' }),
+  backupVerify: async () => ({ ok: true, members: 42 }),
+  backupCleanup: async () => ({ ok: true, removed: [], freed: 0 }),
+  regenToken: async () => ({ ok: true }),
 
   // ===== Gitea API 透传 =====
   call: async (method, p) => {

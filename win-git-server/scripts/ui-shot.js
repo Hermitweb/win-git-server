@@ -16,28 +16,50 @@ const OUT = path.join(ROOT, '..', 'docs', 'ui-audit');
 const RENDERER = path.join(ROOT, 'src', 'renderer', 'index.html');
 
 // 要截的页面：主题 + 页面 + 预置的渲染状态
+// custom：gotoPage 之后追加执行的 JS（用于摆出新组件的状态，如确认弹窗 / 下拉菜单）
 const SHOTS = [
   { name: 'dashboard-dark', theme: 'dark', page: 'dashboard' },
   { name: 'dashboard-light', theme: 'light', page: 'dashboard' },
   { name: 'settings-dark', theme: 'dark', page: 'settings' },
   { name: 'settings-app-dark', theme: 'dark', page: 'settings', tab: 'app' },
   { name: 'settings-light', theme: 'light', page: 'settings' },
+  { name: 'settings-app-light', theme: 'light', page: 'settings', tab: 'app' },
   { name: 'firstrun-dark', theme: 'dark', page: 'dashboard', firstRun: true },
   { name: 'firstrun-light', theme: 'light', page: 'dashboard', firstRun: true },
-  { name: 'credentials-dark', theme: 'dark', page: 'settings', scrollTo: '#bootstrapCard' },
+  // 凭据卡在「服务与凭据」tab 里：必须显式切回，否则 tab 停留在上一张的 app，
+  // 卡片在隐藏容器中 scrollIntoView 无效 —— 旧走查里 credentials 截图错位的根因
+  { name: 'credentials-dark', theme: 'dark', page: 'settings', tab: 'service', scrollTo: '#bootstrapCard' },
+  { name: 'credentials-light', theme: 'light', page: 'settings', tab: 'service', scrollTo: '#bootstrapCard' },
   { name: 'repos-dark', theme: 'dark', page: 'repos' },
+  { name: 'repos-light', theme: 'light', page: 'repos' },
   { name: 'github-dark', theme: 'dark', page: 'mirror' },
   { name: 'github-light', theme: 'light', page: 'mirror' },
   { name: 'users-dark', theme: 'dark', page: 'users' },
+  { name: 'users-light', theme: 'light', page: 'users' },
   { name: 'issues-dark', theme: 'dark', page: 'issues' },
+  { name: 'issues-light', theme: 'light', page: 'issues' },
   { name: 'permissions-dark', theme: 'dark', page: 'permissions' },
+  { name: 'permissions-light', theme: 'light', page: 'permissions' },
   { name: 'mirrorStatus-dark', theme: 'dark', page: 'mirrorStatus' },
+  { name: 'mirrorStatus-light', theme: 'light', page: 'mirrorStatus' },
   { name: 'storage-dark', theme: 'dark', page: 'storage' },
+  { name: 'storage-light', theme: 'light', page: 'storage' },
   { name: 'giteaCfg-dark', theme: 'dark', page: 'giteaCfg' },
+  { name: 'giteaCfg-light', theme: 'light', page: 'giteaCfg' },
+  { name: 'pgCfg-dark', theme: 'dark', page: 'pgCfg' },
+  { name: 'pgCfg-light', theme: 'light', page: 'pgCfg' },
   { name: 'ai-dark', theme: 'dark', page: 'ai' },
+  { name: 'ai-light', theme: 'light', page: 'ai' },
   { name: 'backup-dark', theme: 'dark', page: 'backup' },
+  { name: 'backup-light', theme: 'light', page: 'backup' },
   { name: 'logs-dark', theme: 'dark', page: 'logs' },
-  { name: 'settings2-dark', theme: 'dark', page: 'settings' }
+  { name: 'logs-light', theme: 'light', page: 'logs' },
+  { name: 'settings2-dark', theme: 'dark', page: 'settings' },
+  // ---- v1.2.8 新组件专项：确认弹窗（危险态 + 输入确认）/ 行内下拉菜单 ----
+  { name: 'confirm-danger-dark', theme: 'dark', page: 'repos', custom: `delRepo('gitadmin/frontend'); await new Promise(r => setTimeout(r, 120));` },
+  { name: 'confirm-danger-light', theme: 'light', page: 'repos', custom: `delRepo('gitadmin/frontend'); await new Promise(r => setTimeout(r, 120));` },
+  { name: 'menu-clone-dark', theme: 'dark', page: 'repos', custom: `repoCloneMenu(document.querySelector('#repoTable .row-actions button[title="复制克隆地址"]'), 'gitadmin/frontend'); await new Promise(r => setTimeout(r, 100));` },
+  { name: 'menu-clone-light', theme: 'light', page: 'repos', custom: `repoCloneMenu(document.querySelector('#repoTable .row-actions button[title="复制克隆地址"]'), 'gitadmin/frontend'); await new Promise(r => setTimeout(r, 100));` }
 ];
 
 // stdout 可能被管道提前关闭（`| Select-Object -First N` 会立刻断流）。
@@ -82,6 +104,9 @@ app.whenReady().then(async () => {
             st.textContent = '*,*::before,*::after{transition:none!important;animation:none!important}';
             document.head.appendChild(st);
           }
+          // 上一张可能留了确认弹窗 / 下拉菜单：先收干净，避免串场
+          if (typeof closeConfirmAsk === 'function') closeConfirmAsk();
+          if (typeof closeMenu === 'function') closeMenu();
           await applyTheme('${shot.theme}');
           await loadConfig();
           await refreshStatus();
@@ -110,6 +135,7 @@ app.whenReady().then(async () => {
           gotoPage('${shot.page}');
           ${shot.tab ? `setSettingsTab('${shot.tab}');` : ''}
           await new Promise(r => setTimeout(r, 300));
+          ${shot.custom || ''}
           ${shot.scrollTo ? `
             const t = document.querySelector('${shot.scrollTo}');
             if (t) t.scrollIntoView({ block: 'center' });

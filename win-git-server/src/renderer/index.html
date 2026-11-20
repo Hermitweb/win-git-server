@@ -51,24 +51,29 @@
 
 <div class="app">
 
-<!-- 侧边栏 -->
+<!-- 侧边栏（nav-item 必须是 <button>：纯键盘用户可 Tab 聚焦 + Enter 切页） -->
 <div class="sidebar">
-  <div class="nav">
-    <div class="nav-item active" data-page="dashboard"><span class="icon i-dashboard"></span>仪表盘</div>
-    <div class="nav-item" data-page="repos"><span class="icon i-repo"></span>仓库管理</div>
-    <div class="nav-item" data-page="issues"><span class="icon i-logs"></span>Issue / PR</div>
-    <div class="nav-item" data-page="users"><span class="icon i-users"></span>用户管理</div>
-    <div class="nav-item" data-page="permissions"><span class="icon i-shield"></span>组织与权限</div>
-    <div class="nav-item" data-page="mirror"><span class="icon i-mirror"></span>GitHub 镜像</div>
-    <div class="nav-item" data-page="mirrorStatus"><span class="icon i-logs"></span>镜像同步</div>
-    <div class="nav-item" data-page="storage"><span class="icon i-storage"></span>存储设置</div>
-    <div class="nav-item" data-page="giteaCfg"><span class="icon i-gear"></span>Gitea 配置</div>
-    <div class="nav-item" data-page="pgCfg"><span class="icon i-storage"></span>PostgreSQL</div>
-    <div class="nav-item" data-page="ai"><span class="icon i-ai"></span>AI 集成</div>
-    <div class="nav-item" data-page="backup"><span class="icon i-backup"></span>备份恢复</div>
-    <div class="nav-item" data-page="logs"><span class="icon i-logs"></span>日志</div>
-    <div class="nav-item" data-page="settings"><span class="icon i-settings"></span>系统设置</div>
-  </div>
+  <nav class="nav" aria-label="主导航">
+    <div class="nav-group">工作台</div>
+    <button class="nav-item active" data-page="dashboard"><span class="icon i-dashboard"></span><span class="nav-label">仪表盘</span></button>
+    <button class="nav-item" data-page="repos"><span class="icon i-repo"></span><span class="nav-label">仓库管理</span></button>
+    <button class="nav-item" data-page="issues"><span class="icon i-logs"></span><span class="nav-label">Issue / PR</span></button>
+    <div class="nav-group">成员与权限</div>
+    <button class="nav-item" data-page="users"><span class="icon i-users"></span><span class="nav-label">用户管理</span></button>
+    <button class="nav-item" data-page="permissions"><span class="icon i-shield"></span><span class="nav-label">组织与权限</span></button>
+    <div class="nav-group">同步</div>
+    <button class="nav-item" data-page="mirror"><span class="icon i-mirror"></span><span class="nav-label">GitHub 镜像</span></button>
+    <button class="nav-item" data-page="mirrorStatus"><span class="icon i-logs"></span><span class="nav-label">镜像同步</span></button>
+    <div class="nav-group">基础设施</div>
+    <button class="nav-item" data-page="storage"><span class="icon i-storage"></span><span class="nav-label">存储设置</span></button>
+    <button class="nav-item" data-page="giteaCfg"><span class="icon i-gear"></span><span class="nav-label">Gitea 配置</span></button>
+    <button class="nav-item" data-page="pgCfg"><span class="icon i-storage"></span><span class="nav-label">PostgreSQL</span></button>
+    <button class="nav-item" data-page="ai"><span class="icon i-ai"></span><span class="nav-label">AI 集成</span></button>
+    <button class="nav-item" data-page="backup"><span class="icon i-backup"></span><span class="nav-label">备份恢复</span></button>
+    <div class="nav-group">系统</div>
+    <button class="nav-item" data-page="logs"><span class="icon i-logs"></span><span class="nav-label">日志</span></button>
+    <button class="nav-item" data-page="settings"><span class="icon i-settings"></span><span class="nav-label">系统设置</span></button>
+  </nav>
   <div class="status-bar">
     <div class="row">
       <span class="dot off" id="dot"></span>
@@ -84,19 +89,26 @@
     <div class="header-actions">
       <span class="svc-hint" id="svcHint"></span>
       <button class="btn btn-ghost btn-sm" id="themeToggle" title="切换主题"><span class="i-moon icon"></span></button>
-      <button class="btn btn-default" id="btnStop"><span class="i-stop icon"></span>停止</button>
+      <button class="btn btn-ghost btn-sm btn-stop" id="btnStop" title="停止全部服务（Gitea + PostgreSQL）"><span class="i-stop icon"></span>停止</button>
       <button class="btn btn-primary" id="btnStart"><span class="i-play icon"></span>启动服务</button>
     </div>
   </div>
   <div class="content">
+
+    <!-- 服务未运行横幅：任何页面都能一键恢复（运行中自动隐藏） -->
+    <div class="card svc-down-banner" id="svcDownBanner" style="display:none">
+      <span class="icon i-power" style="color:var(--warning)"></span>
+      <span style="flex:1;font-size:13px">Gitea 服务未运行，仓库 / 镜像 / Issue 等功能暂不可用。</span>
+      <button class="btn btn-primary btn-sm" onclick="bannerStartService()"><span class="icon i-play"></span> 一键启动服务</button>
+      <button class="btn btn-ghost btn-sm" title="本次会话不再提示" onclick="dismissSvcBanner()">×</button>
+    </div>
 
     <!-- 仪表盘 -->
     <div class="page active" id="page-dashboard">
       <div class="card" id="firstRunCard" style="display:none">
         <h2><span class="icon i-power"></span> 正在完成首次初始化 <span class="hint" id="firstRunStep">准备中…</span></h2>
         <p style="font-size:13px;color:var(--text-soft);line-height:1.7;margin-bottom:0">
-          首次运行会自动完成：生成随机凭据 → 初始化 PostgreSQL → 创建 gitea 库 → 启动 Gitea →
-          创建管理员 → 生成 API Token → 放行防火墙端口。全程无需手工配置。
+          自动完成数据库初始化、管理员创建与防火墙放行，全程无需手工配置。
         </p>
         <div style="font-size:12px;color:var(--text-mute);line-height:1.9;margin:10px 0 0" id="firstRunLog"></div>
       </div>
@@ -104,17 +116,17 @@
         <h2 style="color:var(--success)"><span class="icon i-check"></span> 初始化完成，三步开始使用</h2>
         <div style="display:grid;grid-template-columns:1fr;gap:14px">
           <div>
-            <div style="font-size:12px;color:var(--text-mute);margin-bottom:6px"><b>① 记下登录信息</b>（只有管理员能进 Gitea Web 后台）</div>
+            <div style="font-size:12px;color:var(--text-mute);margin-bottom:6px"><b>① 记下登录信息</b></div>
             <table style="font-size:12px">
               <tbody>
                 <tr><td style="color:var(--text-soft);width:110px">Gitea 地址</td><td><a id="doneUrl" href="#" target="_blank">-</a></td></tr>
                 <tr><td style="color:var(--text-soft)">管理员账号</td><td><b id="doneUser">-</b></td></tr>
-                <tr><td style="color:var(--text-soft)">管理员密码</td><td><code id="donePwd">-</code> <button class="btn btn-default btn-sm" onclick="copyFirstRunDonePwd()">复制</button><span class="gh-hint" style="margin-left:8px">数据库密码在「系统设置 → 凭据卡」里，日常开发用不到</span></td></tr>
+                <tr><td style="color:var(--text-soft)">管理员密码</td><td><code id="donePwd">-</code> <button class="btn btn-default btn-sm" onclick="copyFirstRunDonePwd()">复制</button></td></tr>
               </tbody>
             </table>
           </div>
           <div>
-            <div style="font-size:12px;color:var(--text-mute);margin-bottom:6px"><b>② 把克隆地址发给同事</b>（本机用 127.0.0.1，其他机器用局域网 IP）</div>
+            <div style="font-size:12px;color:var(--text-mute);margin-bottom:6px"><b>② 把克隆地址发给同事</b></div>
             <div class="conn-row">
               <code id="doneClone">-</code>
               <button class="btn btn-ghost btn-sm" title="复制 HTTP 克隆地址" onclick="copyFirstRunDoneClone()"><span class="icon i-copy"></span></button>
@@ -124,7 +136,7 @@
           <div style="display:flex;gap:8px;align-items:center">
             <button class="btn btn-primary" onclick="gotoPage('repos')"><span class="icon i-repo"></span> ③ 下一步：创建你的第一个仓库</button>
             <button class="btn btn-default btn-sm" onclick="dismissFirstRunDone()">收起</button>
-            <span class="gh-hint" style="margin:0">这里之后不再出现；凭据随时可在「系统设置 → 开箱即用凭据」查看。</span>
+            <button class="btn btn-ghost btn-sm" onclick="dismissFirstRunDoneForever()">不再显示</button>
           </div>
         </div>
       </div>
@@ -138,22 +150,21 @@
         <h2>连接与克隆 <span class="hint" id="lanHint">检测中…</span></h2>
         <div class="conn-grid">
           <div class="conn-item">
-            <div class="conn-label">HTTP（本机与局域网通用）</div>
+            <div class="conn-label">HTTP 地址 <span class="hint">本机与局域网</span></div>
             <div class="conn-row">
               <code id="connHttp">-</code>
               <button class="btn btn-ghost btn-sm" title="复制 HTTP 地址" onclick="copyText('connHttp')"><span class="icon i-copy"></span></button>
             </div>
           </div>
           <div class="conn-item">
-            <div class="conn-label">SSH 克隆（替换 &lt;user&gt;/&lt;repo&gt; 即可）</div>
+            <div class="conn-label">SSH 模板</div>
             <div class="conn-row">
               <code id="connSsh">-</code>
-              <button class="btn btn-ghost btn-sm" title="复制 SSH 模板" onclick="copyText('connSsh')"><span class="icon i-copy"></span></button>
+              <button class="btn btn-ghost btn-sm" title="复制 SSH 模板（把 &lt;user&gt;/&lt;repo&gt; 换成仓库全名）" onclick="copyText('connSsh')"><span class="icon i-copy"></span></button>
             </div>
           </div>
         </div>
         <div id="lanFwRow" class="conn-fw"></div>
-        <div id="svcStatusRow" style="font-size:12px;color:var(--text-soft);margin-bottom:10px;line-height:1.8"></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button class="btn btn-primary" onclick="openGitea()"><span class="icon i-external"></span> 打开 Gitea</button>
           <button class="btn btn-default btn-sm" id="btnFixFirewall" onclick="fixFirewall()"><span class="icon i-shield"></span> 放行防火墙端口</button>
@@ -180,7 +191,6 @@
           <canvas id="procChart" width="600" height="72" style="width:100%;max-width:600px;display:block"></canvas>
           <div style="font-size:11px;color:var(--text-mute);margin-top:2px"><span style="color:#4a7dff">■</span> 内存 MB　<span style="color:#f59e0b">■</span> CPU%（相对单核）</div>
         </div>
-        <p class="gh-hint" style="margin:8px 0 0">体检项：Gitea 响应 / 防火墙 / PostgreSQL / 仓库磁盘 / Gitea 版本 / 备份。故障报告会把配置（密码打码）+ 版本 + 体检结果 + 最近日志打包成 zip，发 issue 时用得上。</p>
       </div>
       <div class="card" id="ipChangeCard" style="display:none;border-left:4px solid var(--warning)">
         <h2 style="color:var(--warning)"><span class="icon i-alert"></span> 局域网 IP 已变化</h2>
@@ -192,11 +202,13 @@
       </div>
       <div class="card">
         <h2>快速操作</h2>
-        <button class="btn btn-primary" onclick="openGlobalSearch()"><span class="icon i-search"></span> 全局搜索（Ctrl+K）</button>
-        <button class="btn btn-primary" onclick="gotoPage('repos')"><span class="icon i-repo"></span> 新建仓库</button>
-        <button class="btn btn-primary" onclick="gotoPage('users')"><span class="icon i-users"></span> 新建用户</button>
-        <button class="btn btn-default" onclick="gotoPage('mirror')"><span class="icon i-mirror"></span> GitHub 镜像</button>
-        <button class="btn btn-default" onclick="gotoPage('ai')"><span class="icon i-ai"></span> 接入 AI 助手</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-default btn-sm" onclick="openGlobalSearch()"><span class="icon i-search"></span> 全局搜索（Ctrl+K）</button>
+          <button class="btn btn-default btn-sm" onclick="gotoPage('repos')"><span class="icon i-repo"></span> 新建仓库</button>
+          <button class="btn btn-default btn-sm" onclick="gotoPage('users')"><span class="icon i-users"></span> 新建用户</button>
+          <button class="btn btn-default btn-sm" onclick="gotoPage('mirror')"><span class="icon i-mirror"></span> GitHub 镜像</button>
+          <button class="btn btn-default btn-sm" onclick="gotoPage('ai')"><span class="icon i-ai"></span> 接入 AI 助手</button>
+        </div>
       </div>
     </div>
 
@@ -207,7 +219,7 @@
         <div class="form-row"><label>仓库名</label><input id="newRepoName" placeholder="例如：my-project" /></div>
         <div class="form-row"><label>描述（可选）</label><input id="newRepoDesc" placeholder="一句话说明这个仓库的用途" /></div>
         <div class="gh-checks">
-          <label><input type="checkbox" id="newRepoPrivate" checked /> 私有仓库（只有授权用户可见）</label>
+          <label><input type="checkbox" id="newRepoPrivate" checked title="只有被授权的用户能看见和克隆" /> 私有仓库</label>
           <label><input type="checkbox" id="newRepoInit" /> 初始化 README</label>
         </div>
         <button class="btn btn-primary" id="btnCreateRepo" onclick="createRepo()">创建</button>
@@ -221,24 +233,24 @@
             <button class="clear" title="清空筛选" onclick="this.previousElementSibling.value='';renderRepoTable()"><span class="icon i-close"></span></button>
           </div>
         </div>
-        <table><thead><tr><th>名称</th><th>可见性</th><th>克隆地址</th><th>最近更新</th><th>操作</th></tr></thead>
+        <table class="table-repos"><thead><tr><th>名称</th><th>可见性</th><th>克隆地址</th><th>最近更新</th><th>操作</th></tr></thead>
           <tbody id="repoTable"><tr><td colspan="5" class="empty">加载中...</td></tr></tbody></table>
 
         <!-- 编辑仓库（改名 / 描述 / 可见性） -->
         <div id="repoEditPanel" style="display:none;margin-top:14px;border:1px solid var(--border);border-radius:8px;padding:14px">
-          <div class="gh-hint" style="margin:0 0 10px">正在编辑 <b id="repoEditTarget">-</b>（保存后立即生效，克隆地址中的仓库名会跟着变）</div>
+          <div class="gh-hint" style="margin:0 0 10px">正在编辑 <b id="repoEditTarget">-</b></div>
           <div class="form-row"><label>新仓库名</label><input id="editRepoName" placeholder="留空 = 不改名" /></div>
           <div class="form-row"><label>描述</label><input id="editRepoDesc" placeholder="留空 = 不变" /></div>
+          <div class="form-row"><label>Topics</label><input id="editRepoTopics" placeholder="逗号分隔，例如 backend,docs（留空 = 不变）" /></div>
           <div class="gh-checks">
-            <label><input type="checkbox" id="editRepoPrivate" /> 私有（取消勾选 = 公开）</label>
-            <label><input type="checkbox" id="editRepoArchived" /> 归档（只读，禁止推送；随时可取消归档恢复）</label>
+            <label><input type="checkbox" id="editRepoPrivate" /> 私有</label>
+            <label><input type="checkbox" id="editRepoArchived" title="归档后禁止推送，随时可取消归档恢复读写" /> 归档（只读）</label>
           </div>
           <div class="form-row" style="margin-top:10px">
             <label>转移给</label>
             <input id="editRepoTransfer" placeholder="目标用户/组织名（留空 = 不转移）" style="width:220px" />
             <button class="btn btn-danger btn-sm" onclick="transferRepo()">转移所有权</button>
           </div>
-          <p class="gh-hint" style="margin:0 0 10px 142px">转移后克隆地址里的 owner 会变，所有同事要重新配地址；需要双重确认。</p>
           <div style="display:flex;gap:8px">
             <button class="btn btn-primary btn-sm" onclick="saveRepoEdit()">保存修改</button>
             <button class="btn btn-default btn-sm" onclick="closeRepoEdit()">取消</button>
@@ -268,13 +280,12 @@
       <div class="card">
         <h2><span class="icon i-users"></span> 新建用户</h2>
         <div class="form-row"><label>用户名</label><input id="newUser" placeholder="例如：zhangsan（字母开头，可含数字）" /></div>
-        <div class="form-row"><label>密码</label><input id="newPwd" type="password" placeholder="至少 8 位，需同时包含字母和数字" /></div>
+        <div class="form-row"><label>密码</label><input id="newPwd" type="password" placeholder="至少 8 位，需同时包含字母和数字" /><button class="btn btn-ghost btn-sm" type="button" onclick="togglePwdShow('newPwd', this)">显示</button></div>
         <div class="form-row"><label>邮箱</label><input id="newEmail" placeholder="用于 Gitea 通知，例如 zhangsan@company.local" /></div>
         <button class="btn btn-primary" id="btnCreateUser" onclick="createUser()">创建</button>
       </div>
       <div class="card">
         <h2>用户列表 <span class="hint"><button class="btn btn-ghost btn-sm" onclick="loadUsers()"><span class="icon i-restart"></span> 刷新</button></span></h2>
-        <p class="gh-hint" style="margin:0 0 8px">点用户名展开该用户的仓库与最近提交；「改密」走 Gitea CLI，「角色 / 锁定」即时生效。</p>
         <table><thead><tr><th>用户名</th><th>邮箱</th><th>角色与操作</th><th>仓库数</th><th>最近活动</th></tr></thead>
           <tbody id="userTable"><tr><td colspan="5" class="empty">加载中...</td></tr></tbody>
         </table>
@@ -285,6 +296,13 @@
           <thead><tr><th>仓库</th><th>可见性</th><th>最近提交</th></tr></thead>
           <tbody id="userDetailTable"><tr><td colspan="3" class="empty">加载中...</td></tr></tbody>
         </table>
+      </div>
+      <div class="card" id="userProfileCard" style="display:none">
+        <h2><span class="icon i-users"></span> 编辑资料 — <span id="userProfileName">-</span> <span class="hint"><button class="btn btn-ghost btn-sm" onclick="hideUserProfile()"><span class="icon i-close"></span> 收起</button></span></h2>
+        <div class="form-row"><label>邮箱</label><input id="userProfileEmail" placeholder="zhangsan@company.local" /></div>
+        <div class="form-row"><label>全名</label><input id="userProfileFullName" placeholder="显示名（可留空）" /></div>
+        <button class="btn btn-primary btn-sm" onclick="saveUserProfile()">保存资料</button>
+        <span class="gh-hint" id="userProfileMsg" style="margin:0"></span>
       </div>
     </div>
 
@@ -335,7 +353,6 @@
     <div class="page" id="page-permissions">
       <div class="card">
         <h2><span class="icon i-shield"></span> 组织成员 <span class="hint"><button class="btn btn-ghost btn-sm" onclick="loadOrgs()"><span class="icon i-restart"></span> 刷新</button></span></h2>
-        <div class="gh-hint" style="margin:0 0 12px">Gitea 的组织是把多个仓库 / 用户分组授权的单位。给组织加成员后，成员即可访问该组织下的仓库。</div>
         <div id="orgList">
           <div class="empty">加载中...</div>
         </div>
@@ -352,16 +369,31 @@
           <div>
             <div style="font-size:12px;color:var(--text-mute);margin-bottom:4px">可见性</div>
             <select id="newOrgVisibility">
-              <option value="private">private（仅成员可见）</option>
-              <option value="limited">limited（登录可见）</option>
-              <option value="public">public（完全公开）</option>
+              <option value="private" title="仅组织成员可见">私有</option>
+              <option value="limited" title="所有登录用户可见">登录可见</option>
+              <option value="public" title="任何人可见">完全公开</option>
             </select>
           </div>
           <button class="btn btn-primary" onclick="createOrg()"><span class="icon i-plus"></span> 创建组织</button>
         </div>
-        <p class="gh-hint" style="margin:8px 0 0">删除组织在下方组织条目的「删除」按钮（双重确认，删除组织会连带解除其下仓库的成员授权，仓库本身不受影响）。</p>
+        <div id="orgEditPanel" style="display:none;margin-top:14px;border:1px solid var(--border);border-radius:8px;padding:14px">
+          <div class="gh-hint" style="margin:0 0 10px">正在编辑组织 <b id="orgEditName">-</b></div>
+          <div class="form-row"><label>描述</label><input id="orgEditDesc" placeholder="一句话说明用途（留空 = 清空描述）" /></div>
+          <div class="form-row">
+            <label>可见性</label>
+            <select id="orgEditVisibility">
+              <option value="private" title="仅组织成员可见">私有</option>
+              <option value="limited" title="所有登录用户可见">登录可见</option>
+              <option value="public" title="任何人可见">完全公开</option>
+            </select>
+          </div>
+          <div style="display:flex;gap:8px">
+            <button class="btn btn-primary btn-sm" onclick="saveOrgEdit()">保存修改</button>
+            <button class="btn btn-ghost btn-sm" onclick="closeOrgEdit()">取消</button>
+          </div>
+        </div>
         <div id="orgMemberPanel" style="display:none;margin-top:14px;border:1px solid var(--border);border-radius:8px;padding:14px">
-          <div class="gh-hint" style="margin:0 0 10px">正在为组织 <b id="orgName"></b> 管理成员（角色：read 只读 / write 读写 / admin 管理）</div>
+          <div class="gh-hint" style="margin:0 0 10px">正在为组织 <b id="orgName"></b> 管理成员</div>
           <table><thead><tr><th>成员</th><th>邮箱</th><th>角色</th><th>操作</th></tr></thead>
             <tbody id="orgMemberTable"></tbody></table>
           <div class="form-row" style="margin-top:12px">
@@ -379,7 +411,6 @@
       </div>
       <div class="card">
         <h2><span class="icon i-repo"></span> 仓库协作者 <span class="hint"><button class="btn btn-ghost btn-sm" onclick="loadCollabs()"><span class="icon i-restart"></span> 刷新</button></span></h2>
-        <div class="gh-hint" style="margin:0 0 12px">把某个用户授权到单个仓库（比组织更细粒度）。权限：read / write / admin。</div>
         <div class="form-row">
           <label>目标仓库</label>
           <select id="collabRepo"></select>
@@ -404,7 +435,6 @@
     <div class="page" id="page-mirrorStatus">
       <div class="card">
         <h2><span class="icon i-mirror"></span> 镜像同步状态 <span class="hint"><button class="btn btn-ghost btn-sm" onclick="loadMirrorSync()"><span class="icon i-restart"></span> 刷新</button></span></h2>
-        <div class="gh-hint" style="margin:0 0 12px">列出所有启用了镜像的仓库及其最近一次同步结果（成功 / 失败 + 时间）。拉取镜像每 10 分钟、推送镜像每 8 小时自动同步一次；失败原因会标在右侧。</div>
         <table><thead><tr><th>仓库</th><th>类型</th><th>远端</th><th>最近同步</th><th>结果</th></tr></thead>
           <tbody id="mirrorSyncTable"><tr><td colspan="5" class="empty">加载中...</td></tr></tbody></table>
       </div>
@@ -417,17 +447,16 @@
         <h2><span class="icon i-github"></span> GitHub 账号</h2>
         <div id="ghExpiredHint" class="gh-hint gh-hint-warn" style="display:none">Token 已过期或失效，请重新登录。</div>
         <div style="display:flex;gap:6px;margin:0 0 12px;flex-wrap:wrap" id="ghAuthTabs">
-          <button class="btn btn-sm btn-default" id="ghTabPat" onclick="ghAuthTab('pat')">① PAT Token</button>
-          <button class="btn btn-sm btn-default" id="ghTabOauth" onclick="ghAuthTab('oauth')">② OAuth App 登录</button>
-          <button class="btn btn-sm btn-default" id="ghTabApp" onclick="ghAuthTab('app')">③ GitHub App</button>
+          <button class="btn btn-sm btn-default" id="ghTabPat" onclick="ghAuthTab('pat')">PAT Token</button>
+          <button class="btn btn-sm btn-default" id="ghTabOauth" onclick="ghAuthTab('oauth')">OAuth App 登录</button>
+          <button class="btn btn-sm btn-default" id="ghTabApp" onclick="ghAuthTab('app')">GitHub App</button>
         </div>
 
         <!-- 方式一：PAT（原方案保留） -->
         <div id="ghViewPat">
           <div id="ghLoggedOut">
-            <p class="gh-hint">粘贴 Personal Access Token 登录后，可直接管理 GitHub 仓库、在内外网之间一键建镜像（私有仓库也支持）。<br>
-            推荐 Token 权限：<code>repo</code>（读写仓库，含私有）＋ <code>delete_repo</code>（删除仓库，可选）。</p>
-            <div class="form-row"><label>Personal Access Token</label><input id="ghToken" type="password" placeholder="ghp_… 或 github_pat_…" autocomplete="off" /></div>
+            <p class="gh-hint">粘贴 Personal Access Token 登录，可管理 GitHub 仓库、在内外网之间建镜像（私有仓库也支持）。推荐权限：<code>repo</code> + <code>delete_repo</code>（可选）。</p>
+            <div class="form-row"><label>Personal Access Token</label><input id="ghToken" type="password" placeholder="ghp_… 或 github_pat_…" autocomplete="off" /><button class="btn btn-ghost btn-sm" type="button" onclick="togglePwdShow('ghToken', this)">显示</button></div>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
               <button class="btn btn-primary" onclick="ghLogin()">登录</button>
               <button class="btn btn-default" onclick="ghNewTokenPage()"><span class="icon i-external"></span> 去 GitHub 生成 Token（已预选权限）</button>
@@ -437,14 +466,13 @@
 
         <!-- 方式二：OAuth App（设备码流 —— 浏览器输个码就完事，零 Secret 零回调配置） -->
         <div id="ghViewOauth" style="display:none">
-          <p class="gh-hint">像第三方登录一样：点按钮 → 浏览器打开 GitHub 输入设备码 → 授权完成自动回到这里。拿到长效 token（默认永不过期）。<br>
-          无需 Client Secret、无需回调地址。仅在项目未内置 OAuth App 时，需要填一次 Client ID（github.com/settings/developers 注册并勾选 <b>Enable Device Flow</b>，之后不再碰）。</p>
+          <p class="gh-hint">像第三方登录一样：点按钮 → 浏览器输入设备码 → 授权完成自动回来，拿到长效 token，无需 Secret 与回调地址。</p>
           <div class="form-row" id="ghDeviceClientRow" style="display:none">
             <label>OAuth App Client ID（填一次，之后永久免填）</label>
             <input id="ghDeviceClientId" placeholder="Iv1.… 或 Ov23li…" />
             <div style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap;align-items:center">
-              <button class="btn btn-default btn-sm" onclick="ghOpenOauthRegister()"><span class="icon i-external"></span> 去 GitHub 注册（表单已预填，约 30 秒）</button>
-              <span class="gh-hint">① 打开注册页点「Register application」 ② 进入新应用页勾选 <b>Enable Device Flow</b> ③ 复制 Client ID 填到上面</span>
+              <button class="btn btn-default btn-sm" onclick="ghOpenOauthRegister()"><span class="icon i-external"></span> 去 GitHub 注册（表单已预填）</button>
+              <span class="gh-hint">注册页点「Register application」→ 勾选 <b>Enable Device Flow</b> → 复制 Client ID 填到上面</span>
             </div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
@@ -471,7 +499,7 @@
 
         <!-- 方式三：GitHub App（Manifest 一键创建 —— 浏览器点一下，凭据自动回传） -->
         <div id="ghViewApp" style="display:none">
-          <p class="gh-hint">细粒度权限、令牌 1 小时自动续、独立于个人登录态。现在<b>不需要手工准备任何东西</b>：点下面按钮，浏览器里确认一下创建，凭据（含私钥）会自动回传保存。</p>
+          <p class="gh-hint">细粒度权限、令牌 1 小时自动续期、独立于个人登录态。点下方按钮，浏览器里确认创建后凭据（含私钥）自动回传保存。</p>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
             <button class="btn btn-primary" id="ghManifestStartBtn" onclick="ghManifestStart()"><span class="icon i-external"></span> 一键创建 GitHub App（推荐）</button>
             <button class="btn btn-default" id="ghManifestCancelBtn" onclick="ghManifestCancel()" style="display:none">取消</button>
@@ -525,7 +553,7 @@
           <div class="form-row"><label>描述（可选）</label><input id="ghNewDesc" placeholder="一句话说明" /></div>
           <div class="gh-checks">
             <label><input type="checkbox" id="ghNewPrivate" checked /> 私有仓库</label>
-            <label><input type="checkbox" id="ghNewAutoInit" /> 初始化 README</label>
+            <label><input type="checkbox" id="ghNewAutoInit" checked /> 初始化 README</label>
           </div>
           <div style="display:flex;gap:8px">
             <button class="btn btn-primary" onclick="ghCreateRepo()">在 GitHub 上创建</button>
@@ -537,7 +565,6 @@
         <div id="ghMoreWrap" style="display:none;text-align:center;margin-top:10px">
           <button class="btn btn-default btn-sm" onclick="ghLoadRepos(ghPage + 1)">加载更多</button>
         </div>
-        <p class="gh-hint">「拉取」= 备份到内网（含私有仓库，每 10 分钟自动同步）；「推送」= 内网同名仓库 → GitHub（目标不存在会自动创建，提交后自动同步）。</p>
       </div>
 
       <!-- 手动镜像（任意地址） -->
@@ -550,25 +577,40 @@
         <div class="form-row"><label>本地仓库 owner/repo</label><input id="pushTarget" placeholder="gitadmin/my-project" /></div>
         <div class="form-row"><label>目标地址</label><input id="pushDest" placeholder="https://github.com/you/repo.git" /></div>
         <button class="btn btn-primary" onclick="pushMirror()">添加推送镜像</button>
-        <p class="gh-hint">目标是 github.com 且已登录时，推送地址会自动附带访问凭据（私有仓库也能推）；其他 Git 服务请自行在地址中带凭据。</p>
+        <hr class="gh-sep" />
+        <div class="form-row">
+          <label>默认同步间隔</label>
+          <input id="cfgMirrorPullInt" placeholder="10m" style="width:80px" />
+          <span class="gh-hint" style="margin:0">拉取</span>
+          <input id="cfgMirrorPushInt" placeholder="8h" style="width:80px" />
+          <span class="gh-hint" style="margin:0">推送</span>
+          <button class="btn btn-default btn-sm" onclick="saveMirrorIntervals()">保存默认间隔</button>
+        </div>
+        <p class="gh-hint" style="margin:4px 0 0">目标为 github.com 且已登录时，推送地址会自动附带访问凭据；其他 Git 服务请自行在地址中带凭据。</p>
       </div>
 
       <!-- Webhook 事件接收器（与登录方式互补） -->
       <div class="card" id="ghWebhookCard">
         <h2>Webhook 事件接收 <span id="ghWebhookPill"></span></h2>
-        <p class="gh-hint">让 GitHub 把 push / PR / Release 事件主动推给本应用：事件流实时展示；push 可自动触发内网拉取镜像同步（Gitea mirror-sync）。与登录方式互补、互相独立。</p>
         <div class="gh-checks">
-          <label><input type="checkbox" id="ghWebhookEnabled" /> 启用接收器（随应用常驻，托盘时也活着）</label>
+          <label><input type="checkbox" id="ghWebhookEnabled" /> 启用接收器（随应用常驻）</label>
           <label><input type="checkbox" id="ghWebhookAutoSync" /> push 自动同步内网拉取镜像</label>
         </div>
         <div class="form-row"><label>监听端口</label><input id="ghWebhookPort" placeholder="8399" /></div>
         <div class="form-row"><label>Webhook Secret</label><input id="ghWebhookSecret" type="password" placeholder="已保存（留空 = 不修改）" autocomplete="off" /></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
           <button class="btn btn-primary" onclick="ghWebhookSave()">保存并生效</button>
+          <button class="btn btn-default" onclick="ghGenerateWebhookSecret()"><span class="icon i-copy"></span> 生成随机 Secret</button>
           <button class="btn btn-default" onclick="ghCopyText(document.getElementById('ghWebhookUrl').textContent)"><span class="icon i-copy"></span> 复制接收地址</button>
         </div>
-        <div class="form-row"><label>接收地址（填到 GitHub 仓库 / 组织的 Webhook 设置，Content type 选 application/json）</label><code id="ghWebhookUrl" style="user-select:all"></code></div>
-        <p class="gh-hint">GitHub 云端推送要求本机公网可达（端口映射 / 内网穿透自备）；局域网内使用需放行该端口入站。Secret 与 GitHub 侧必须一致，否则一律 401 拒收。</p>
+        <div class="form-row"><label>接收地址</label><code id="ghWebhookUrl" style="user-select:all"></code></div>
+        <details class="gh-hint" style="margin-top:8px">
+          <summary style="cursor:pointer">GitHub 侧配置步骤</summary>
+          <p style="margin:8px 0 4px;line-height:1.7">
+            GitHub 云端推送要求本机公网可达（端口映射 / 内网穿透自备）；局域网内使用需放行该端口入站。Secret 与 GitHub 侧必须一致，否则一律 401 拒收。<br />
+            GitHub 仓库页 <b>Settings → Webhooks → Add webhook</b>（组织级在组织页同路径）——Payload URL 粘贴上方接收地址，Secret 粘贴生成的随机值，Content type 选 application/json。
+          </p>
+        </details>
         <div id="ghWebhookEvents"><p class="gh-hint">尚未收到事件。</p></div>
       </div>
     </div>
@@ -577,7 +619,7 @@
     <div class="page" id="page-storage">
       <div class="card">
         <h2><span class="icon i-storage"></span> 仓库存储路径</h2>
-        <p class="gh-hint" style="margin:0 0 12px">默认存本机 AppData；要把仓库放到 NAS / 移动硬盘，改成本机盘符路径或 <code>\\NAS\共享名\…</code> 网络路径即可。保存并重启服务后生效。</p>
+        <p class="gh-hint" style="margin:0 0 12px">支持本机盘符或 <code>\\NAS\共享名\…</code> 网络路径；保存并重启服务后生效。</p>
         <div class="form-row"><label>仓库根目录</label><input id="cfgRepoRoot" oninput="checkNas()" /></div>
         <div id="nasWarn"></div>
         <div class="form-row" style="margin-top:12px"><label>LFS 路径</label><input id="cfgLfs" /></div>
@@ -591,8 +633,7 @@
 
       <div class="card" style="margin-top:14px">
         <h2><span class="icon i-logs"></span> 存储状态体检 <span class="hint"><button class="btn btn-ghost btn-sm" onclick="loadStorageInfo(true)"><span class="icon i-restart"></span> 重新体检</button></span></h2>
-        <p class="gh-hint" style="margin:0 0 12px">各路径是否存在、当前占用多少、所在磁盘还剩多少空间。
-        仓库占用统计限量（最多 10 万文件 / 20 秒），超出时数值为「已统计部分」；NAS 大仓库首次统计可能稍慢。</p>
+        <p class="gh-hint" style="margin:0 0 12px">仓库占用统计限量（最多 10 万文件 / 20 秒），超出时数值为「已统计部分」。</p>
         <table>
           <thead><tr><th>路径</th><th>状态</th><th>当前占用</th><th>所在磁盘</th></tr></thead>
           <tbody id="storageHealthTable"><tr><td colspan="4" class="empty">体检中...</td></tr></tbody></table>
@@ -600,7 +641,7 @@
 
       <div class="card" style="margin-top:14px">
         <h2><span class="icon i-storage"></span> 磁盘容量</h2>
-        <p class="gh-hint" style="margin:0 0 12px">各固定盘的总容量与可用空间（60 秒缓存）。仓库要长期落盘，建议目标盘可用空间 ≥ 30 GB。</p>
+        <p class="gh-hint" style="margin:0 0 12px">仓库要长期落盘，建议目标盘可用空间 ≥ 30 GB。</p>
         <table>
           <thead><tr><th>盘符</th><th>可用</th><th>总容量</th><th style="width:220px">使用率</th></tr></thead>
           <tbody id="storageDriveTable"><tr><td colspan="4" class="empty">检测中...</td></tr></tbody></table>
@@ -612,20 +653,21 @@
       <div class="card">
         <h2><span class="icon i-gear"></span> Gitea 应用配置</h2>
         <p style="font-size:13px;color:var(--text-soft);margin-bottom:12px">
-          编辑 Gitea <code>app.ini</code> 的可配置项（白名单制）。保存后会自动重启 Gitea 使配置生效，未列出的手动键不会被覆盖。
+          仅列出常用配置项；保存后自动重启 Gitea 生效，未列出的手动键不会被覆盖。
         </p>
         <div id="giteaCfgLoading" class="empty">加载 schema…</div>
         <div id="giteaCfgForm" style="display:none"></div>
         <div class="form-row" style="margin-top:16px">
           <label>
             <input type="checkbox" id="giteaCfgRestart" checked />
-            保存后立即重启 Gitea（推荐）
+            保存后立即重启
           </label>
         </div>
         <div style="display:flex;gap:8px">
           <button class="btn btn-primary" id="btnGiteaCfgSave" onclick="saveGiteaCfg()">保存并重启</button>
           <button class="btn btn-default" onclick="loadGiteaCfg()">放弃修改</button>
           <button class="btn btn-default" onclick="giteaManualRestart()">手动重启</button>
+          <button class="btn btn-default" onclick="giteaCfgGenSecret()" title="生成 32 位随机密钥填入 [security] SECRET_KEY（轮换后所有登录会话失效）">随机生成会话密钥</button>
         </div>
         <div id="giteaCfgStatus" style="margin-top:12px;font-size:13px;color:var(--text-soft)"></div>
       </div>
@@ -647,7 +689,7 @@
           <button class="btn btn-default btn-sm" onclick="giteaInstallOpenDir()"><span class="icon i-folder"></span> 打开目录</button>
           <button class="btn btn-default btn-sm" onclick="giteaInstallPick()"><span class="icon i-logs"></span> 选择本地 gitea.exe</button>
         </div>
-        <p style="font-size:11px;color:var(--text-mute);margin:8px 0 0 0" id="giteaInstallPath"></p>
+        <p class="install-path" id="giteaInstallPath"></p>
       </div>
     </div>
 
@@ -661,6 +703,11 @@
             <tr><td style="color:var(--text-soft)">安装目录</td><td id="pgCfgDir" style="word-break:break-all">-</td></tr>
             <tr><td style="color:var(--text-soft)">postgres.exe</td><td id="pgCfgExe" style="word-break:break-all">-</td></tr>
             <tr><td style="color:var(--text-soft)">数据占用</td><td id="pgCfgSize">-</td></tr>
+            <tr><td style="color:var(--text-soft)">postgres 超级密码</td><td>
+              <input id="pgSuperPwd" type="password" readonly style="width:200px;font-family:monospace;font-size:12px" title="便携版 PG 的 postgres 超级用户口令，手工 psql 运维用" placeholder="-" />
+              <button class="btn btn-default btn-sm" onclick="togglePgSuperPwd()">显示</button>
+              <button class="btn btn-default btn-sm" onclick="copyPgSuperPwd()">复制</button>
+            </td></tr>
           </tbody>
         </table>
         <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
@@ -668,18 +715,28 @@
           <button class="btn btn-default btn-sm" id="btnPgStop" onclick="pgStopNow()"><span class="icon i-stop"></span> 停止 PG 服务</button>
           <button class="btn btn-default btn-sm" onclick="refreshPgCfg()"><span class="icon i-restart"></span> 刷新</button>
         </div>
-        <p class="gh-hint" style="margin:8px 0 0">单独停止 PG 前建议先停止 Gitea 服务（Gitea 依赖 PG）；启动是幂等的——已初始化时只拉起服务。</p>
       </div>
 
       <div class="card">
-        <h2>连接参数 <span class="hint">本机便携版通常无需修改</span></h2>
-        <p class="gh-hint" style="margin:0 0 12px">用于连接<b>外部 PostgreSQL</b> 或调整端口等高级场景。修改后需重启 Gitea 才会生效（保存时运行中会自动重启）。</p>
+        <h2>连接参数 <span class="hint">外部 PG / 高级场景才需修改 · 保存后自动重启生效</span></h2>
         <div class="form-row"><label>主机</label><input id="cfgPgHost" placeholder="127.0.0.1" /></div>
         <div class="form-row"><label>端口</label><input id="cfgPgPort" type="number" min="1" max="65535" placeholder="5432" /></div>
         <div class="form-row"><label>数据库用户</label><input id="cfgPgUser" placeholder="gitea" /></div>
         <div class="form-row"><label>密码</label><input id="cfgPgPwd" type="password" placeholder="留空 = 不修改" /></div>
         <div class="form-row"><label>数据库名</label><input id="cfgPgDb" placeholder="gitea" /></div>
         <button class="btn btn-primary" onclick="savePgConn()">保存连接参数</button>
+      </div>
+
+      <!-- 备份/恢复工具路径 -->
+      <div class="card" style="margin-top:14px">
+        <h2><span class="icon i-backup"></span> 备份工具（pg_dump） <span class="hint" id="pgDumpHint">检测中…</span></h2>
+        <p class="gh-hint" style="margin:0 0 12px">备份 / 恢复用 pg_dump.exe 执行。通常自动探测内置或已安装的 PostgreSQL；探测不到（如只装了便携版、或用了外部 PG）时在这里手动指定。</p>
+        <div class="form-row"><label>pg_dump 路径</label><input id="cfgPgDumpPath" placeholder="例如 C:\Program Files\PostgreSQL\16\bin\pg_dump.exe" /></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <button class="btn btn-primary btn-sm" onclick="savePgDumpPath()">保存</button>
+          <button class="btn btn-default btn-sm" onclick="pgPickDump()">选择文件…</button>
+          <button class="btn btn-default btn-sm" onclick="clearPgDumpPath()">清除（恢复自动探测）</button>
+        </div>
       </div>
 
       <!-- PG 安装 / 便携版管理（从系统设置迁入） -->
@@ -698,7 +755,7 @@
           <button class="btn btn-default btn-sm" onclick="pgInstallPick()"><span class="icon i-logs"></span> 选择本地 ZIP</button>
           <button class="btn btn-default btn-sm" id="pgInstallStart" style="display:none" onclick="pgInstallInitStart()"><span class="icon i-play"></span> 启动 PG 服务</button>
         </div>
-        <p style="font-size:11px;color:var(--text-mute);margin:8px 0 0 0" id="pgInstallPath"></p>
+        <p class="install-path" id="pgInstallPath"></p>
       </div>
     </div>
 
@@ -742,7 +799,7 @@
       </div>
       <div class="card">
         <h2><span class="icon i-check"></span> 客户端接入状态</h2>
-        <p class="gh-hint" style="margin:0 0 12px">点「一键接入」会把 MCP 配置写入对应客户端的配置文件（已存在的其他 server 会保留），完成后重启该客户端即可使用。</p>
+        <p class="gh-hint" style="margin:0 0 12px">「一键接入」写入对应客户端的配置文件，重启该客户端后生效。</p>
         <table>
           <thead><tr><th>客户端</th><th>配置文件</th><th>状态</th><th>操作</th></tr></thead>
           <tbody id="mcpClientTable"><tr><td colspan="4" class="empty">检测中...</td></tr></tbody>
@@ -751,8 +808,7 @@
       </div>
       <div class="card">
         <h2><span class="icon i-plus"></span> 其他工具（通用接入）</h2>
-        <p class="gh-hint" style="margin:0 0 12px">任何 MCP 客户端都能接：填工具名 + 它的 MCP 配置文件绝对路径 + 格式，
-        保存后按「保留已有 server、只合并 WinGitServer 两个 MCP」的规则写入，并出现在上方「客户端接入状态」表里。</p>
+        <p class="gh-hint" style="margin:0 0 12px">任何 MCP 客户端都能接；写入时保留已有 server，只合并 WinGitServer 的两个 MCP。</p>
         <div class="form-row"><label>工具名</label><input id="customMcpName" placeholder="如 openwebui / my-ide，用于识别" style="width:220px" /></div>
         <div class="form-row"><label>配置文件</label><input id="customMcpPath" placeholder="C:\Users\you\.your-tool\mcp.json 或 config.toml" /></div>
         <div class="form-row">
@@ -783,17 +839,23 @@
     <!-- 备份恢复 -->
     <div class="page" id="page-backup">
       <div class="card">
-        <h2><span class="icon i-backup"></span> 说明</h2>
-        <p style="font-size:13px;color:var(--text-soft);line-height:1.8">
-          备份内容：PostgreSQL 数据库（用户/仓库/Issue/PR/镜像）+ Gitea 配置文件。
-          <b>不包含</b>仓库代码文件本身（它们在 NAS 上）。<br/>
-          备份文件保存在：<code id="backupDir">-</code>
-        </p>
+        <h2><span class="icon i-backup"></span> 备份目录</h2>
+        <div class="form-row"><label>备份目录</label><input id="cfgBackupDir" placeholder="留空 = 默认 AppData\WinGitServer\backups" /></div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:4px">
+          <button class="btn btn-primary btn-sm" onclick="saveBackupDir()">保存目录</button>
+          <button class="btn btn-default btn-sm" onclick="openBackupDir()"><span class="icon i-folder"></span> 打开目录</button>
+          <code id="backupDir" style="font-size:12px">-</code>
+          <span class="gh-hint" id="backupDirMsg" style="margin:0"></span>
+        </div>
       </div>
       <div class="card">
         <h2><span class="icon i-download"></span> 立即备份</h2>
-        <p style="font-size:13px;color:var(--text-mute);margin-bottom:12px">备份过程会短暂占用数据库，建议在低峰期执行。</p>
-        <button class="btn btn-primary" id="btnDoBackup" onclick="doBackup()">开始备份</button>
+        <p style="font-size:13px;color:var(--text-soft);line-height:1.8;margin-bottom:12px">
+          备份 PostgreSQL 数据库（用户 / 仓库 / Issue / PR / 镜像）与 Gitea 配置文件；
+          <b>不包含仓库代码文件本身</b>（它们在 NAS 上）。
+        </p>
+        <button class="btn btn-primary" id="btnDoBackup" onclick="doBackup()" title="备份会短暂占用数据库，建议在低峰期执行">开始备份</button>
+        <div class="gh-hint" id="backupProgress" style="margin:8px 0 0"></div>
       </div>
       <div class="card">
         <h2><span class="icon i-logs"></span> 备份历史 <span class="hint"><button class="btn btn-ghost btn-sm" onclick="loadBackups()"><span class="icon i-restart"></span> 刷新</button></span></h2>
@@ -816,11 +878,16 @@
         </div>
         <div class="form-row">
           <label>备份频率</label>
-          <select id="cfgAutoPreset">
+          <select id="cfgAutoPreset" onchange="onBackupPresetChange()">
             <option value="daily">每天凌晨 3 点</option>
             <option value="weekly">每周日凌晨 3 点</option>
             <option value="monthly">每月 1 号 3 点</option>
+            <option value="custom">自定义（cron 表达式）</option>
           </select>
+        </div>
+        <div class="form-row" id="cfgAutoCronRow" style="display:none">
+          <label>cron 表达式</label>
+          <input id="cfgAutoCron" placeholder="5 段：0 3 * * *（分 时 日 月 周）" style="width:240px" />
         </div>
         <div class="form-row"><label>保留最近 N 份</label><input id="cfgAutoKeep" type="number" min="1" max="100" value="10" /></div>
         <div class="form-row">
@@ -834,7 +901,8 @@
         <div class="form-row"><label>NAS 端保留份数</label><input id="cfgCopyKeep" type="number" min="1" max="200" value="12" /></div>
         <div style="font-size:12px;color:var(--text-mute);margin:8px 0 12px 140px" id="lastAutoBackup">-</div>
         <button class="btn btn-primary" onclick="saveAutoBackup()">保存设置</button>
-        <button class="btn btn-default" onclick="runNow()">立即跑一次</button>
+        <button class="btn btn-default" onclick="enableAutoBackupPreset()" title="每天 03:00 备份，保留最近 10 份，立即启用">启用推荐配置</button>
+        <button class="btn btn-default" onclick="runNow(this)">立即跑一次</button>
       </div>
       <div class="card" style="border-left:4px solid var(--danger)">
         <h2 style="color:var(--danger)"><span class="icon i-alert"></span>️ 危险操作</h2>
@@ -848,15 +916,11 @@
     <!-- 日志 -->
     <div class="page" id="page-logs">
       <div class="card">
-        <h2><span class="icon i-logs"></span> 运行日志（进程实时输出） <span class="hint">（最近 2000 行，自动刷新）</span></h2>
+        <h2><span class="icon i-logs"></span> 运行日志 <span class="hint">最近 2000 行</span></h2>
         <div style="display:flex;gap:8px;margin-bottom:12px">
           <button class="btn btn-default btn-sm" onclick="refreshLogs()"><span class="icon i-restart"></span> 刷新</button>
           <button class="btn btn-default btn-sm" onclick="autoRefreshToggle()"><span id="autoRefreshLabel">开启自动刷新</span></button>
           <button class="btn btn-ghost btn-sm" onclick="clearLogs()"><span class="icon i-trash"></span> 清空缓冲</button>
-        </div>
-        <div style="display:flex;gap:16px;font-size:12px;color:var(--text-soft);margin-bottom:6px">
-          <span>stdout: <b id="logStdoutCount">-</b> 行</span>
-          <span>stderr: <b id="logStderrCount">-</b> 行</span>
         </div>
         <div class="log-view" id="logView"></div>
       </div>
@@ -866,8 +930,7 @@
           <button class="btn btn-ghost btn-sm" onclick="loadLogFiles()"><span class="icon i-restart"></span> 刷新</button>
           <button class="btn btn-ghost btn-sm" onclick="openLogDir()" title="在资源管理器中打开日志目录"><span class="icon i-external"></span> 打开目录</button>
         </span></h2>
-        <p class="gh-hint" style="margin:0 0 12px">Gitea 的运行日志写在 <code id="logDirPath">AppData/WinGitServer/logs/</code>。
-        这里可以查看、截断（只留最近内容）或删除历史日志，防止单个文件无限膨胀。</p>
+        <p class="gh-hint" style="margin:0 0 12px">Gitea 的运行日志写在 <code id="logDirPath">AppData/WinGitServer/logs/</code>，可在此截断（只留最近内容）或删除历史文件。</p>
         <table>
           <thead><tr><th>文件</th><th>大小</th><th>最后更新</th><th>操作</th></tr></thead>
           <tbody id="logFileTable"><tr><td colspan="4" class="empty">加载中...</td></tr></tbody>
@@ -880,8 +943,7 @@
         <h2><span class="icon i-logs"></span> 渲染端错误（界面诊断） <span class="hint">
           <button class="btn btn-ghost btn-sm" onclick="loadRendererErrors()"><span class="icon i-restart"></span> 刷新</button>
         </span></h2>
-        <p class="gh-hint" style="margin:0 0 12px">页面空白、点击没反应时，界面抛过的错误都留在这里（落盘，重启也在）。
-        反馈问题时把本卡片内容一并截图。文件：<code id="rendererErrFile">-</code></p>
+        <p class="gh-hint" style="margin:0 0 12px">界面抛过的错误都留在这里（落盘，重启也在）；反馈问题时把本卡片内容一并截图。文件：<code id="rendererErrFile">-</code></p>
         <div id="rendererErrView" class="log-view" style="max-height:280px"></div>
       </div>
     </div>
@@ -906,11 +968,11 @@
         <div class="form-row">
           <label>SSH 服务</label>
           <select id="cfgStartSsh">
-            <option value="true">启用（Git 走 SSH 克隆）</option>
-            <option value="false">停用（仅 HTTP/HTTPS）</option>
+            <option value="true">启用</option>
+            <option value="false">停用</option>
           </select>
         </div>
-        <p class="gh-hint" style="margin:0">改端口后需要重新放行防火墙（下方「访问与网络」卡可一键处理）；改 IP 后其他电脑的克隆地址会跟着变。</p>
+        <p class="gh-hint" style="margin:0">停用后 Git 仅走 HTTP/HTTPS 克隆。</p>
       </div>
       <div class="card">
         <h2><span class="icon i-shield"></span> 访问与网络</h2>
@@ -927,29 +989,46 @@
           <button class="btn btn-default btn-sm" onclick="openGitea()"><span class="icon i-external"></span> 打开 Gitea Web</button>
           <span class="gh-hint" id="fwMsg" style="margin:0;align-self:center"></span>
         </div>
-        <p class="gh-hint" style="margin:8px 0 0">放行 / 移除需要管理员权限（系统会弹 UAC）；改完 HTTP 端口请重新放行。</p>
       </div>
       <div class="card">
         <h2><span class="icon i-users"></span> 管理员账号</h2>
         <div class="form-row"><label>用户名</label><input id="cfgAdminUser" placeholder="gitadmin（admin 是 Gitea 1.22 保留名）" /></div>
-        <div class="form-row"><label>初始密码</label><input id="cfgAdminPwd" type="password" placeholder="留空 = 不修改（当前密码见下方凭据卡）" /></div>
-        <p style="font-size:12px;color:var(--text-mute);margin:4px 0 0 142px">策略：≥ 8 位，含字母+数字，避开常见弱密码</p>
+        <div class="form-row"><label>初始密码</label><input id="cfgAdminPwd" type="password" placeholder="留空 = 不修改（当前密码见下方凭据卡）" /><button class="btn btn-ghost btn-sm" type="button" onclick="togglePwdShow('cfgAdminPwd', this)">显示</button></div>
+      </div>
+      <div class="card">
+        <h2><span class="icon i-storage"></span> 数据目录 <span class="hint">高级</span></h2>
+        <p class="gh-hint" style="margin:0 0 12px">
+          Gitea 工作目录与 PG 数据目录默认都在本机 AppData，可改到其他盘或 NAS；迁移要求对应服务已停止。
+        </p>
+        <div class="form-row"><label>Gitea 工作目录</label><input id="cfgGiteaWorkPath" placeholder="留空 = 默认 AppData\WinGitServer" /></div>
+        <div class="form-row"><label>PG 数据目录</label><input id="cfgPgDataDir" placeholder="留空 = 默认 AppData\WinGitServer\pgdata" /></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <button class="btn btn-primary btn-sm" onclick="saveDataDirs()">保存并迁移</button>
+          <button class="btn btn-default btn-sm" onclick="openDataDirPath('giteaWorkPath')"><span class="icon i-folder"></span> 打开 Gitea 目录</button>
+          <button class="btn btn-default btn-sm" onclick="openDataDirPath('pgDataDir')"><span class="icon i-folder"></span> 打开 PG 目录</button>
+        </div>
+        <p class="gh-hint" id="dataDirMsg" style="margin:8px 0 0"></p>
       </div>
       <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:4px">
         <button class="btn btn-primary" onclick="saveSettings()">保存并重启服务</button>
-        <span class="gh-hint" style="margin:0">服务运行中会自动重启使配置生效；未运行则下次启动生效。</span>
       </div>
 
       <div class="card" id="bootstrapCard" style="margin-top:14px;display:none">
         <h2><span class="icon i-shield"></span> 开箱即用凭据 <span class="hint" id="bootstrapHint"></span></h2>
         <p style="font-size:13px;color:var(--text-soft);line-height:1.6;margin-bottom:12px">
-          首次启动已自动完成：随机生成凭据 → 初始化 PostgreSQL → 创建 gitea 库 → 创建管理员。请妥善保存以下信息。
+          首次启动已自动生成以下凭据，请妥善保存。
         </p>
         <table style="font-size:12px">
           <tbody>
             <tr><td style="color:var(--text-soft);width:140px">Gitea 地址</td><td><a id="bsUrl" href="#" target="_blank">-</a></td></tr>
             <tr><td style="color:var(--text-soft)">管理员用户</td><td><b id="bsAdminUser">-</b></td></tr>
             <tr><td style="color:var(--text-soft)">管理员密码</td><td><code id="bsAdminPwd">-</code> <button class="btn btn-default btn-sm" onclick="copyBootstrapPwd()">复制</button></td></tr>
+            <tr><td style="color:var(--text-soft)">API Token</td><td>
+              <input id="bsToken" type="password" readonly style="width:260px;font-family:monospace;font-size:11px" title="面板调 Gitea API 与带凭据克隆地址用的令牌" />
+              <button class="btn btn-default btn-sm" onclick="toggleBsToken()">显示</button>
+              <button class="btn btn-default btn-sm" onclick="copyBsToken()">复制</button>
+              <button class="btn btn-danger btn-sm" onclick="regenApiToken()">重新生成</button>
+            </td></tr>
             <tr><td style="color:var(--text-soft)">数据库</td><td id="bsDb">-</td></tr>
           </tbody>
         </table>
@@ -962,7 +1041,11 @@
       </div><!-- /settingsTabService -->
       <div id="settingsTabApp" style="display:none">
       <div class="card">
-        <h2><span class="icon i-play"></span> 启动行为</h2>
+        <h2><span class="icon i-play"></span> 站点与启动行为</h2>
+        <div class="form-row">
+          <label>站点名称</label>
+          <input id="cfgAppName" placeholder="Gitea Web 页标题，默认 WinGitServer" />
+        </div>
         <div class="form-row">
           <label>启动应用时</label>
           <select id="cfgAutoStart">
@@ -975,6 +1058,13 @@
           <select id="cfgAutoBrowser">
             <option value="true">自动打开浏览器进入 Gitea</option>
             <option value="false">不打开浏览器</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <label>开机自启</label>
+          <select id="cfgLoginItem">
+            <option value="true">自动运行（最小化到托盘）</option>
+            <option value="false">不自动运行</option>
           </select>
         </div>
         <button class="btn btn-primary btn-sm" onclick="saveAppSettings()">保存应用设置</button>
@@ -990,11 +1080,10 @@
             <option value="system">跟随系统</option>
           </select>
         </div>
-        <p class="gh-hint" style="margin:0">标题栏的日/夜按钮与此同步。</p>
       </div>
       <div class="card">
         <h2><span class="icon i-backup"></span> 配置导入 / 导出</h2>
-        <p class="gh-hint" style="margin:0 0 12px">换机器或重装后不用再重新填：导出会把全部设置（敏感项在 WINGIT_ENCRYPT=1 时已加密）存成一个 json；导入是逐项合并，已有配置不会被清空。</p>
+        <p class="gh-hint" style="margin:0 0 12px">导出全部设置为 json（敏感项已加密）；导入逐项合并，不清空已有配置。</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button class="btn btn-default btn-sm" onclick="exportConfig()"><span class="icon i-download"></span> 导出配置</button>
           <label class="btn btn-default btn-sm" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px"><span class="icon i-repo"></span> 导入配置<input type="file" id="cfgImportFile" accept="application/json" style="display:none" onchange="importConfig(this)" /></label>
@@ -1004,9 +1093,6 @@
 
       <div class="card" style="margin-top:14px">
         <h2><span class="icon i-search"></span> 版本检测</h2>
-        <p style="font-size:13px;color:var(--text-soft);margin-bottom:12px">
-          检查 Gitea / PostgreSQL 是否有新版本可用。
-        </p>
         <button class="btn btn-primary btn-sm" onclick="checkAllVersions()"><span class="icon i-search"></span> 检查更新</button>
         <table style="font-size:12px;margin-top:12px">
           <thead><tr><th>组件</th><th>当前版本</th><th>最新版本</th><th>状态</th></tr></thead>
@@ -1049,18 +1135,25 @@
             <tr><td style="color:var(--text-soft)">协议</td><td id="aboutLicense">-</td></tr>
             <tr><td style="color:var(--text-soft)">内置组件</td><td id="aboutComponents">-</td></tr>
             <tr><td style="color:var(--text-soft)">安装日期</td><td id="aboutInstalledAt">-</td></tr>
-            <tr><td style="color:var(--text-soft)">数据目录</td><td><code id="aboutDataDir">-</code></td></tr>
-            <tr><td style="color:var(--text-soft)">备份目录</td><td><code id="aboutBackupDir">-</code></td></tr>
-            <tr><td style="color:var(--text-soft)">程序目录</td><td><code id="aboutProgramDir">-</code></td></tr>
             <tr><td style="color:var(--text-soft)">仓库</td><td id="aboutRepo">-</td></tr>
             <tr><td style="color:var(--text-soft)">Release</td><td id="aboutReleases">-</td></tr>
             <tr><td style="color:var(--text-soft)">文档</td><td id="aboutDocs">-</td></tr>
             <tr><td style="color:var(--text-soft)">问题反馈</td><td id="aboutIssues">-</td></tr>
-            <tr><td style="color:var(--text-soft)">运行时</td><td id="aboutElectron">-</td></tr>
-            <tr><td style="color:var(--text-soft)">平台 / 语言</td><td id="aboutPlatform">-</td></tr>
-            <tr><td style="color:var(--text-soft)">本进程</td><td id="aboutUptime">-</td></tr>
           </tbody>
         </table>
+        <details style="margin-top:10px">
+          <summary style="cursor:pointer;font-size:12px;color:var(--text-soft)">目录与运行环境</summary>
+          <table style="font-size:12px;margin-top:8px">
+            <tbody>
+              <tr><td style="color:var(--text-soft);width:140px">数据目录</td><td><code id="aboutDataDir">-</code></td></tr>
+              <tr><td style="color:var(--text-soft)">备份目录</td><td><code id="aboutBackupDir">-</code></td></tr>
+              <tr><td style="color:var(--text-soft)">程序目录</td><td><code id="aboutProgramDir">-</code></td></tr>
+              <tr><td style="color:var(--text-soft)">运行时</td><td id="aboutElectron">-</td></tr>
+              <tr><td style="color:var(--text-soft)">平台 / 语言</td><td id="aboutPlatform">-</td></tr>
+              <tr><td style="color:var(--text-soft)">本进程</td><td id="aboutUptime">-</td></tr>
+            </tbody>
+          </table>
+        </details>
         <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
           <button class="btn btn-default btn-sm" onclick="window.open('https://github.com/Hermitweb/win-git-server/blob/main/README.md','_blank')"><span class="icon i-external"></span> README</button>
           <button class="btn btn-default btn-sm" onclick="window.open('https://github.com/Hermitweb/win-git-server/blob/main/CHANGELOG.md','_blank')"><span class="icon i-external"></span> CHANGELOG</button>
@@ -1079,13 +1172,12 @@
 <div class="toast-container" id="toastContainer"></div>
 
 <!-- 全局搜索（Ctrl/Cmd + K）：仓库 / 用户 / Issue 三合一 -->
-<div id="globalSearch" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:100;padding-top:12vh">
+<div id="globalSearch" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:100;padding-top:12vh" role="dialog" aria-modal="true" aria-label="全局搜索">
   <div style="max-width:640px;margin:0 auto;background:var(--bg,#14171c);border:1px solid var(--border);border-radius:10px;overflow:hidden">
     <div style="display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--border);position:relative">
       <span class="icon i-search" style="color:var(--text-mute);position:absolute;left:14px;pointer-events:none"></span>
       <input id="globalSearchInput" placeholder="搜索仓库 / 用户 / Issue，回车跳到结果" style="flex:1;background:transparent;border:none;outline:none;color:var(--text);font-size:14px;padding-left:24px" />
       <button class="search-clear" title="清空" style="display:none;width:22px;height:22px;padding:0;border:none;border-radius:50%;background:transparent;color:var(--text-mute);cursor:pointer;align-items:center;justify-content:center;font-size:12px"><span class="icon i-close" style="width:12px;height:12px"></span></button>
-      <span class="gh-hint" style="margin:0;font-size:11px">Esc 关闭</span>
     </div>
     <div id="globalSearchResults" style="max-height:50vh;overflow:auto"></div>
   </div>
@@ -1094,7 +1186,7 @@
 <!-- 文本输入弹窗：替代 window.prompt（Electron 不支持 prompt，调了就抛
      「prompt() is and will not be supported」异步错误）。z-index 101 高于全局搜索 100，
      两者不会同时打开。Esc 取消 / 回车提交，行为与 prompt 等价（取消 → null/原值语义由调用方判空）。 -->
-<div id="textAsk" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:101;padding-top:18vh">
+<div id="textAsk" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:101;padding-top:18vh" role="dialog" aria-modal="true" aria-label="输入">
   <div style="width:640px;max-width:90vw;margin:0 auto;background:var(--bg,#14171c);border:1px solid var(--border);border-radius:10px;overflow:hidden">
     <div style="padding:14px 16px 8px">
       <div style="font-size:13px;font-weight:600;color:var(--text)" id="textAskTitle">输入</div>
@@ -1103,9 +1195,25 @@
         style="width:100%;box-sizing:border-box;padding:8px 12px;background:var(--surface-1,#141516);color:var(--text);border:1px solid var(--border,#23252a);border-radius:6px;font-size:13px;font-family:inherit;outline:none" />
     </div>
     <div style="display:flex;justify-content:flex-end;gap:8px;padding:10px 16px;border-top:1px solid var(--border,#23252a)">
-      <span class="gh-hint" style="margin:0;font-size:11px;align-self:center">Esc 取消 · 回车提交</span>
       <button class="btn btn-default" onclick="closeTextAsk()">取消</button>
       <button class="btn btn-primary" onclick="submitTextAsk()">确定</button>
+    </div>
+  </div>
+</div>
+
+<!-- 确认弹窗：替代原生 window.confirm（系统级对话框与自绘主题割裂）。
+     danger=true 时确认按钮为红色；requireText 用于高危操作（输入完整名称才能确认）。
+     z-index 102 高于 textAsk，可在输入弹窗流程之上叠放。 -->
+<div id="confirmAsk" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:102;padding-top:18vh" role="dialog" aria-modal="true" aria-label="确认">
+  <div style="width:520px;max-width:90vw;margin:0 auto;background:var(--bg,#14171c);border:1px solid var(--border,#23252a);border-radius:10px;overflow:hidden">
+    <div style="padding:16px 18px 8px">
+      <div style="font-size:13px;font-weight:600;color:var(--text);display:flex;align-items:center;gap:8px" id="confirmAskTitle">确认</div>
+      <div style="font-size:12px;color:var(--text-soft);line-height:1.7;margin:8px 0 0;white-space:pre-line" id="confirmAskDesc"></div>
+      <input id="confirmAskInput" autocomplete="off" spellcheck="false" style="display:none;width:100%;box-sizing:border-box;margin-top:10px;padding:8px 12px;background:var(--surface-1,#141516);color:var(--text);border:1px solid var(--border,#23252a);border-radius:6px;font-size:13px;font-family:inherit;outline:none" />
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;padding:12px 18px 14px">
+      <button class="btn btn-default" id="confirmAskCancel" onclick="closeConfirmAsk()">取消</button>
+      <button class="btn btn-primary" id="confirmAskOk" onclick="submitConfirmAsk()">确定</button>
     </div>
   </div>
 </div>

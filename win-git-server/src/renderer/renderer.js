@@ -2,22 +2,33 @@
 // 所有 onclick / 事件处理都集中在这里
 
 // ============== 全局错误捕获（诊断"点击没反应"） ==============
-// 除了 toast，还落到主进程磁盘日志（日志页「渲染端错误」可回看）；toast 有 3 秒自动消失，写盘才能留着排障
+// 除了 toast，还落到主进程磁盘日志（日志页「渲染端错误」可回看）。
+// 用户可见的 toast 只出一句人话 + 行动指引；技术细节（原始 message / stack）只进日志页。
 function persistRendererError(level, reason) {
   try {
     const msg = (reason && (reason.stack || reason.message)) || String(reason);
     window.api.rendererLog?.(level, msg);
   } catch {}
 }
+/** 把开发者向的异常翻译成用户能行动的一句话（原文仍落盘，日志页可查） */
+function friendlyError(raw) {
+  const s = String(raw || '');
+  if (/is not a function/.test(s)) return '界面与主进程版本不匹配，部分功能不可用——重启应用可修复；详情见「日志」页';
+  if (/Cannot read propert/.test(s)) return '界面数据异常，操作已中止；详情见「日志」页';
+  if (/Failed to fetch|ECONNREFUSED|network/i.test(s)) return '网络请求失败——请确认 Gitea 服务是否正在运行';
+  if (/EACCES|EPERM|permission/i.test(s)) return '权限不足，操作被系统拒绝';
+  if (/ENOENT/i.test(s)) return '文件或目录不存在';
+  return '操作失败，详情见「日志」页';
+}
 window.addEventListener('error', (e) => {
   console.error('[renderer error]', e.error || e.message);
   persistRendererError('script', e.error || e.message);
-  toast('脚本错误：' + (e.error?.message || e.message), false);
+  toast(friendlyError(e.error?.message || e.message), false);
 });
 window.addEventListener('unhandledrejection', (e) => {
   console.error('[renderer unhandled]', e.reason);
   persistRendererError('unhandled', e.reason);
-  toast('异步错误：' + (e.reason?.message || e.reason), false);
+  toast(friendlyError(e.reason?.message || e.reason), false);
 });
 
 const $ = id => document.getElementById(id);
@@ -37,16 +48,94 @@ function safeCall(fn) {
   };
 }
 
+// ============ Toast（去重 / 限量 / 不遮页头） ============
+// - 同文案 3 秒内重复出现 → 合并为一条并计次数（×n），不再刷屏叠罗汉
+// - 容器最多同时 3 条，超出淘汰最旧
+// - 超长文案截断展示（完整内容进 title），错误类自动给行动指引
+const TOAST_MAX = 3;
+const TOAST_MS = 3200;
+const TOAST_CLIP = 160;
+const activeToasts = new Map();   // msg -> {el, count, timer, badge}
+
 function toast(msg, ok = true) {
   const c = $('toastContainer');
   if (!c) return;
+  const text = String(msg);
+  const kind = ok === true ? 'ok' : ok === 'warn' ? 'warn' : 'err';
+  // 去重合并
+  const hit = activeToasts.get(text);
+  if (hit && hit.el.isConnected) {
+    hit.count++;
+    if (hit.badge) hit.badge.textContent = '×' + hit.count;
+    clearTimeout(hit.timer);
+    hit.timer = setTimeout(() => removeToast(text), TOAST_MS);
+    return;
+  }
+  // 限量：超过 3 条淘汰最旧
+  while (c.children.length >= TOAST_MAX) {
+    const oldest = c.firstElementChild;
+    const key = oldest?.__toastKey;
+    if (key !== undefined) removeToast(key); else oldest?.remove();
+  }
   const t = document.createElement('div');
-  t.className = 'toast ' + (ok === true ? 'ok' : ok === 'warn' ? 'warn' : 'err');
-  t.innerHTML = `<span>${escapeHtml(String(msg))}</span><span class="close" title="关闭"><span class="icon i-close"></span></span>`;
-  t.querySelector('.close').onclick = () => t.remove();
+  t.className = 'toast ' + kind;
+  t.__toastKey = text;
+  const clipped = text.length > TOAST_CLIP ? text.slice(0, TOAST_CLIP) + '…' : text;
+  t.title = text;   // 完整内容悬停可见
+  t.innerHTML = `<span>${escapeHtml(clipped)}</span><span class="dup-badge"></span><span class="close" title="关闭"><span class="icon i-close"></span></span>`;
+  t.querySelector('.close').onclick = () => removeToast(text);
   c.appendChild(t);
-  setTimeout(() => t.remove(), 3000);
+  const rec = { el: t, count: 1, badge: t.querySelector('.dup-badge'), timer: setTimeout(() => removeToast(text), TOAST_MS) };
+  activeToasts.set(text, rec);
 }
+function removeToast(msg) {
+  const rec = activeToasts.get(msg);
+  if (!rec) return;
+  clearTimeout(rec.timer);
+  rec.el.remove();
+  activeToasts.delete(msg);
+}
+
+// ============ 输入防呆：字段级内联错误（红框 + 字段下方提示 + 焦点定位） ============
+// toast 3 秒就消失且不指明错在哪一格；这里把错误钉在出问题的字段上：
+// fieldErr(id, msg) 高亮输入框、在 .form-row 下方插入红色提示并 focus；
+// 任何字段一输入就自动清掉自己的错误态（全局委托，表单无需单独写清错逻辑）。
+function fieldErr(id, msg) {
+  const el = $(id);
+  if (!el) { toast(msg, false); return; }
+  el.classList.add('input-err');
+  const row = el.closest('.form-row');
+  let tip = el.__fieldErrTip;
+  if (!tip || !tip.isConnected) {
+    tip = document.createElement('div');
+    tip.className = 'field-err' + (row ? ' in-row' : '');
+    (row || el).parentNode.insertBefore(tip, (row || el).nextSibling);
+    el.__fieldErrTip = tip;
+  }
+  tip.textContent = msg;
+  try { el.focus(); } catch {}
+}
+
+function clearFieldErr(id) {
+  const el = $(id);
+  if (!el) return;
+  el.classList.remove('input-err');
+  if (el.__fieldErrTip) { el.__fieldErrTip.remove(); el.__fieldErrTip = null; }
+}
+
+/** 密码 / Token 输入框明文切换：盲输密码没法当场核对，点一下「显示」即可 */
+function togglePwdShow(id, btn) {
+  const el = $(id);
+  if (!el) return;
+  const show = el.type === 'password';
+  el.type = show ? 'text' : 'password';
+  if (btn) btn.textContent = show ? '隐藏' : '显示';
+}
+
+document.addEventListener('input', (e) => {
+  const el = e.target;
+  if (el && el.classList && el.classList.contains('input-err') && el.id) clearFieldErr(el.id);
+});
 
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
@@ -69,8 +158,7 @@ async function askText(opts = {}) {
   $('textAskDesc').textContent = opts.desc || '';
   input.value = opts.defaultValue || '';
   input.placeholder = opts.placeholder || '';
-  box.style.display = '';
-  input.focus();
+  showModal(box, input);
   input.select();
   return new Promise((resolve) => {
     textAskResolve = (v) => { textAskResolve = null; resolve(v); };
@@ -79,13 +167,13 @@ async function askText(opts = {}) {
 function closeTextAsk() {
   if (textAskResolve) textAskResolve(null);
   const box = $('textAsk');
-  if (box) box.style.display = 'none';
+  if (box) hideModal(box);
 }
 function submitTextAsk() {
   const input = $('textAskInput');
   if (textAskResolve) textAskResolve(input ? input.value : '');
   const box = $('textAsk');
-  if (box) box.style.display = 'none';
+  if (box) hideModal(box);
 }
 // 输入框内：回车提交 / Esc 取消；document 层兜底（焦点在按钮上时 Esc 也生效）
 const taInput0 = $('textAskInput');
@@ -98,6 +186,135 @@ if (taInput0) {
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && textAskResolve && document.activeElement !== $('textAskInput')) closeTextAsk();
 });
+
+// ============ 主题化确认弹窗（替代原生 window.confirm） ============
+// 原生 confirm 是系统级对话框，与自绘主题/无边框窗口完全割裂；统一走 #confirmAsk：
+// 返回 Promise<boolean>（Esc / 取消 → false）；danger 变体确认按钮为红色；
+// requireText 用于高危操作（输入完整名称才能点确认，防误触）。
+let confirmResolve = null;
+async function askConfirm(opts = {}) {
+  const box = $('confirmAsk');
+  if (!box) return Boolean(window.confirm(opts.desc || '确认？'));  // 节点缺失兜底，不阻塞流程
+  $('confirmAskTitle').textContent = opts.title || '确认操作';
+  $('confirmAskDesc').textContent = opts.desc || '';
+  const okBtn = $('confirmAskOk');
+  okBtn.textContent = opts.okText || '确定';
+  okBtn.classList.toggle('btn-danger', !!opts.danger);
+  okBtn.classList.toggle('btn-primary', !opts.danger);
+  const input = $('confirmAskInput');
+  if (opts.requireText) {
+    input.style.display = '';
+    input.value = '';
+    input.placeholder = `输入 ${opts.requireText} 以确认`;
+    input.dataset.require = opts.requireText;
+    okBtn.disabled = true;
+    showModal(box, input);
+  } else {
+    input.style.display = 'none';
+    input.value = '';
+    delete input.dataset.require;
+    okBtn.disabled = false;
+    showModal(box, okBtn);
+  }
+  return new Promise((resolve) => { confirmResolve = (v) => { confirmResolve = null; resolve(v); }; });
+}
+function closeConfirmAsk() {
+  if (confirmResolve) confirmResolve(false);
+  const box = $('confirmAsk');
+  if (box) hideModal(box);
+}
+function submitConfirmAsk() {
+  const input = $('confirmAskInput');
+  const req = input?.dataset.require;
+  if (req && input.value.trim() !== req) return;  // 名称不一致：确认按钮本就禁用，兜底再拦一道
+  if (confirmResolve) confirmResolve(true);
+  const box = $('confirmAsk');
+  if (box) hideModal(box);
+}
+{
+  const input = $('confirmAskInput');
+  input?.addEventListener('input', () => {
+    const okBtn = $('confirmAskOk');
+    if (okBtn) okBtn.disabled = input.dataset.require ? input.value.trim() !== input.dataset.require : false;
+  });
+  input?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); submitConfirmAsk(); }
+  });
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && confirmResolve) { e.preventDefault(); closeConfirmAsk(); }
+});
+
+// ============ 弹窗焦点管理：打开记焦点 / 关闭还原 + Tab 循环（focus trap） ============
+// 键盘 Tab 不会游离到被遮罩的背景页面；关闭后焦点回到触发元素。
+let modalLastFocus = null;
+function showModal(box, focusEl) {
+  modalLastFocus = document.activeElement;
+  box.style.display = '';
+  if (focusEl) { try { focusEl.focus(); } catch {} }
+}
+function hideModal(box) {
+  box.style.display = 'none';
+  if (modalLastFocus && modalLastFocus.isConnected) { try { modalLastFocus.focus(); } catch {} }
+  modalLastFocus = null;
+}
+function trapTab(box, e) {
+  const list = Array.from(box.querySelectorAll('button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])'))
+    .filter(el => !el.disabled && el.offsetParent !== null);
+  if (!list.length) return;
+  const first = list[0], last = list[list.length - 1];
+  if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Tab') return;
+  const box = ['#globalSearch', '#textAsk', '#confirmAsk']
+    .map(sel => document.querySelector(sel))
+    .find(el => el && el.style.display !== 'none');
+  if (box) trapTab(box, e);
+});
+
+// ============ 行内下拉菜单（复制克隆地址 / 行内更多操作） ============
+// 轻量弹出菜单：点击按钮出现，点击别处 / Esc / 滚动自动关闭。
+// items：{label, icon, danger, title, onClick} 或 'sep'。
+let openMenuEl = null;
+function closeMenu() {
+  if (openMenuEl) { openMenuEl.remove(); openMenuEl = null; }
+}
+function openMenu(anchor, items) {
+  closeMenu();
+  const menu = document.createElement('div');
+  menu.className = 'menu';
+  menu.setAttribute('role', 'menu');
+  for (const it of items) {
+    if (it === 'sep') { const s = document.createElement('div'); s.className = 'menu-sep'; menu.appendChild(s); continue; }
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'menu-item' + (it.danger ? ' danger' : '');
+    b.setAttribute('role', 'menuitem');
+    if (it.title) b.title = it.title;
+    b.innerHTML = `${it.icon ? `<span class="icon ${it.icon}"></span>` : ''}<span>${escapeHtml(it.label)}</span>`;
+    b.onclick = () => { closeMenu(); it.onClick?.(); };
+    menu.appendChild(b);
+  }
+  document.body.appendChild(menu);
+  const r = anchor.getBoundingClientRect();
+  const mw = menu.offsetWidth, mh = menu.offsetHeight;
+  let x = Math.max(8, Math.min(r.left, window.innerWidth - mw - 8));
+  let y = r.bottom + 4;
+  if (y + mh > window.innerHeight - 8) y = Math.max(8, r.top - mh - 4);
+  menu.style.left = x + 'px';
+  menu.style.top = y + 'px';
+  openMenuEl = menu;
+  const firstItem = menu.querySelector('.menu-item');
+  if (firstItem) firstItem.focus();
+}
+document.addEventListener('click', (e) => {
+  if (openMenuEl && !openMenuEl.contains(e.target)) closeMenu();
+}, true);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && openMenuEl) { closeMenu(); e.preventDefault(); } });
+window.addEventListener('scroll', closeMenu, true);
+window.addEventListener('resize', closeMenu);
 
 function fmtSize(bytes) {
   if (!bytes) return '0 B';
@@ -161,19 +378,110 @@ function gotoPage(p) {
   if (p === 'logs') loadLogs();
   if (p === 'giteaCfg') { loadGiteaCfg(); giteaInstallInit(); }
   if (p === 'pgCfg') { loadConfig(); pgInstallInit(); refreshPgCfg(); }
-  if (p === 'settings') { loadSystemInfo(); giteaInstallInit(); pgInstallInit(); loadAbout(); loadIpOptions(); loadBootstrapCard(); loadAppSettingsFields(); refreshFwStatus(); }
+  if (p === 'settings') { loadSystemInfo(); giteaInstallInit(); pgInstallInit(); loadAbout(); loadIpOptions(); loadBootstrapCard(); loadAppSettingsFields(); refreshFwStatus(); loadDataDirs(); }
 }
 
-/** 应用设置分区（主题 / 启动行为）+ 防火墙状态 */
+/** 应用设置分区（主题 / 启动行为 / 开机自启）+ 防火墙状态 */
 async function loadAppSettingsFields() {
   if (config) {
     const a = $('cfgAutoStart'); if (a) a.value = config.autoStartOnLaunch === false ? 'false' : 'true';
     const b = $('cfgAutoBrowser'); if (b) b.value = config.autoOpenBrowser === false ? 'false' : 'true';
     const s = $('cfgStartSsh'); if (s) s.value = config.startSshServer === false ? 'false' : 'true';
   }
+  const li = await window.api.loginItemGet();
+  const login = $('cfgLoginItem');
+  if (login) login.value = li?.ok ? (li.openAtLogin ? 'true' : 'false') : 'false';
   const t = await window.api.themeGet();
   const sel = $('cfgTheme');
   if (sel) sel.value = t?.theme === 'light' ? 'light' : 'dark';
+}
+
+// ============== 数据目录（Gitea 工作目录 / PG 数据目录） ==============
+
+/** 读运行时生效路径（含默认值展示与迁移前置条件） */
+async function loadDataDirs() {
+  const r = await window.api.pathsEffective();
+  const msg = $('dataDirMsg');
+  if (!r?.ok) {
+    if (msg) msg.textContent = '读取失败：' + (r?.error || '未知错误');
+    return;
+  }
+  const g = $('cfgGiteaWorkPath'); if (g) g.value = r.giteaWorkPath || '';
+  const p = $('cfgPgDataDir'); if (p) p.value = r.pgDataDir || '';
+  if (msg) {
+    const isDefault = (r.giteaWorkPath === r.defaultGiteaWorkPath) && (r.pgDataDir === r.defaultPgDataDir);
+    msg.textContent = isDefault
+      ? '当前均为默认 AppData 目录' + (r.giteaRunning ? '；迁移前请先停止服务' : '')
+      : '已迁移：改动需服务停止后才能再次迁移';
+  }
+}
+
+/** 保存并迁移数据目录：一键到底——服务运行中自动「停止 → 迁移 → 完成后自动重启」，
+ *  不再让用户自己先停服再迁移（旧流程迁移会直接被主进程拒绝，是一处死胡同） */
+async function saveDataDirs() {
+  const gw = $('cfgGiteaWorkPath').value.trim();
+  const pd = $('cfgPgDataDir').value.trim();
+  const eff = await window.api.pathsEffective();
+  if (!eff?.ok) return toast('读取当前目录失败', false);
+  if (gw === eff.giteaWorkPath && pd === eff.pgDataDir) return toast('目录没有变化', false);
+  const parts = [];
+  if (gw !== eff.giteaWorkPath) parts.push(`Gitea 工作目录 → ${gw || '(清空回默认)'}`);
+  if (pd !== eff.pgDataDir) parts.push(`PG 数据目录 → ${pd || '(清空回默认)'}`);
+  const running = !!eff.giteaRunning;
+  let restartAfter = false;
+  if (running) {
+    if (!(await askConfirm({
+      title: '迁移数据目录',
+      desc: `服务正在运行。\n\n${parts.join('\n')}\n\n是否自动执行「停止服务 → 迁移 → 完成后自动重启」？（迁移会把 app.ini、日志、数据库等搬到新目录，同名文件跳过不覆盖）`,
+      okText: '停止并迁移',
+      danger: true,
+    }))) return;
+    restartAfter = true;
+  } else {
+    if (!(await askConfirm({
+      title: '迁移数据目录',
+      desc: `${parts.join('\n')}\n\n迁移会把 app.ini、日志、数据库等搬到新目录（同名文件跳过不覆盖）。`,
+      okText: '开始迁移',
+    }))) return;
+  }
+  const msg = $('dataDirMsg');
+  if (restartAfter) {
+    if (msg) msg.textContent = '正在停止服务…';
+    await window.api.stop();
+    await refreshStatus();
+  }
+  if (msg) msg.textContent = '迁移中…（数据量越大耗时越久，请勿关闭应用）';
+  const r = await window.api.dataDirChange({
+    giteaWorkPath: gw === eff.giteaWorkPath ? '' : gw,
+    pgDataDir: pd === eff.pgDataDir ? '' : pd
+  });
+  if (r?.ok) {
+    const detail = [
+      r.moved?.length ? `已搬移：${r.moved.join('、')}` : '',
+      r.skipped?.length ? r.skipped.join('；') : '',
+      r.errors?.length ? `异常：${r.errors.join('；')}` : ''
+    ].filter(Boolean).join('　·　');
+    if (msg) { msg.textContent = detail || '迁移完成'; msg.style.color = 'var(--success)'; }
+    await loadDataDirs();
+    if (restartAfter) {
+      toast('数据目录迁移完成，正在自动重启服务…', true);
+      await runServiceStart();
+    } else {
+      toast('数据目录迁移完成', true);
+      await refreshStatus();
+    }
+  } else {
+    if (msg) { msg.textContent = r?.error || '迁移失败'; msg.style.color = 'var(--danger)'; }
+    toast(restartAfter
+      ? '迁移失败：' + (r?.error || '未知错误') + '（服务当前已停止，排除问题后点顶部「启动服务」即可恢复）'
+      : '迁移失败：' + (r?.error || '未知错误'), false);
+    await refreshStatus();
+  }
+}
+
+async function openDataDirPath(kind) {
+  const r = await window.api.storageOpenDir(kind);
+  if (r && !r.ok) toast('打开失败：' + (r.error || ''), false);
 }
 
 /** 系统设置页的「访问与网络」卡：防火墙规则状态 + 克隆地址 */
@@ -226,17 +534,24 @@ function setSettingsTab(tab) {
   if (app) app.style.display = tab === 'app' ? '' : 'none';
 }
 
-/** 应用与系统：启动行为（只改行为开关，不动服务端口，所以不重启 Gitea） */
+/** 应用与系统：站点名称 + 启动行为 + 开机自启（不动服务端口，不强制重启） */
 async function saveAppSettings() {
   const patch = {
+    appName: $('cfgAppName').value.trim() || 'WinGitServer',
     autoStartOnLaunch: $('cfgAutoStart').value === 'true',
     autoOpenBrowser: $('cfgAutoBrowser').value === 'true'
   };
-  await window.api.setConfig(patch);
+  const r = await window.api.setConfig(patch);
+  if (r && !r.ok) return toast('保存失败：' + (r.error || '未知错误'), false);
   Object.assign(config, patch);
+  // 开机自启走系统登录项（与托盘菜单里的开关是同一份状态）
+  const li = await window.api.loginItemSet($('cfgLoginItem').value === 'true');
   const msg = $('appSettingsMsg');
   if (msg) { msg.textContent = '已保存'; msg.style.color = 'var(--success)'; setTimeout(() => { msg.textContent = ''; }, 2500); }
-  toast('应用设置已保存');
+  // 站点名称写进 app.ini（config:set 保存时已同步写盘），Gitea 重启后才显示新标题
+  const st = await window.api.status();
+  const loginMsg = li && !li.ok ? '；开机自启写入失败（权限不足？）' : '';
+  toast((st && st.running ? '已保存；站点名称需重启 Gitea 后生效' : '应用设置已保存') + loginMsg, !loginMsg);
 }
 
 /** 主题切换（与标题栏按钮共用 theme:set，选 system 时标题栏按钮跟系统走） */
@@ -295,9 +610,31 @@ async function loadBootstrapCard() {
   $('bsUrl').href = c.giteaUrl;
   $('bsAdminUser').textContent = c.adminUser;
   $('bsAdminPwd').textContent = c.adminPassword || '(未设置)';
+  const tok = $('bsToken');
+  if (tok) { tok.value = c.giteaToken || ''; tok.type = 'password'; const b = tok.nextElementSibling; if (b) b.textContent = '显示'; }
   $('bsDb').textContent = `PostgreSQL ${c.pgUser}@${c.pgHost}:${c.pgPort} / ${c.pgDatabase}`;
   $('bootstrapHint').innerHTML = '<span class="icon i-check"></span> 已自动生成';
   card.style.display = '';
+}
+
+/** 凭据卡 API Token 显示/隐藏（明文不落日志，仅切换输入框类型） */
+function toggleBsToken() {
+  const tok = $('bsToken');
+  if (!tok) return;
+  tok.type = tok.type === 'password' ? 'text' : 'password';
+  const btn = tok.nextElementSibling;
+  if (btn) btn.textContent = tok.type === 'password' ? '显示' : '隐藏';
+}
+
+async function copyBsToken() {
+  const tok = $('bsToken');
+  if (!tok?.value) return toast('Token 尚未生成（先启动服务完成初始化）', false);
+  try {
+    await navigator.clipboard.writeText(tok.value);
+    toast('API Token 已复制', true);
+  } catch {
+    toast('复制失败，请点「显示」后手动选中', false);
+  }
 }
 
 function hideBootstrapCard() {
@@ -318,10 +655,31 @@ async function copyBootstrapPwd() {
 }
 
 async function regenBootstrapPwd() {
-  if (!confirm('重置管理员密码？需要在系统设置里保存后重启 Gitea 才会生效。')) return;
+  if (!(await askConfirm({
+    title: '重置管理员密码',
+    desc: '重置后需在系统设置保存并重启 Gitea 才会生效。',
+    okText: '重置',
+  }))) return;
   await window.api.setConfig({ adminPassword: '' });
   toast('已标记重置，下次启动 Gitea 时会生成新密码');
   await loadBootstrapCard();
+}
+
+/** 重新生成 Gitea API Token（泄漏 / 401 时用）：生成后主进程立即换用，无需重启服务 */
+async function regenApiToken() {
+  if (!(await askConfirm({
+    title: '重新生成 API Token',
+    desc: '旧 Token 立即失效，本面板马上换用新 Token 继续工作。',
+    okText: '重新生成',
+    danger: true,
+  }))) return;
+  const r = await window.api.regenToken();
+  if (r?.ok) {
+    toast('API Token 已重新生成并启用', true);
+    await refreshStatus();
+  } else {
+    toast('重新生成失败：' + (r?.error || '未知错误') + '（Gitea 未运行时请先启动服务）', false);
+  }
 }
 
 // ============== 首次运行引导（开箱即用） ==============
@@ -347,10 +705,9 @@ window.api.onBootstrapEvent?.(({ event, payload }) => {
   if (!card) return;
   const msg = payload?.msg || '';
 
-  // 启动链路每一步同步到顶部按钮区的过程提示（首启自动初始化与手动启动共用）
+  // svcHint 只表达服务启停状态；首启初始化的每一步在首启卡内展示（firstRunStep / firstRunLog）
   if (event === 'start') svcBusy = true;
-  if (event === 'progress' && svcBusy) setSvcHint(msg);
-  if (event === 'done' || event === 'error') { svcBusy = false; if (event === 'done') setSvcHint(''); }
+  if (event === 'done' || event === 'error') svcBusy = false;
 
   if (event === 'start') {
     // 新一轮初始化：清空上一次的步骤清单
@@ -375,11 +732,21 @@ window.api.onBootstrapEvent?.(({ event, payload }) => {
     renderFirstRunLog();
   } else if (event === 'error') {
     card.style.display = '';
-    $('firstRunStep').innerHTML = '<span class="pill err">失败</span>';
-    if (firstRunCurrent) { firstRunSteps.push(firstRunCurrent); firstRunCurrent = ''; }
-    firstRunSteps.push(msg);
-    renderFirstRunLog();
-    toast('初始化失败：' + msg, false);
+    if (payload?.needInstall) {
+      // lite 变体首启：给一条可点击的出路，而不是把卡片永远停在失败上
+      $('firstRunStep').innerHTML = '<span class="pill warn">待安装</span>';
+      $('firstRunLog').innerHTML =
+        '<div style="margin:8px 0"><button class="btn btn-primary" onclick="gotoGiteaInstallAndDownload()">' +
+        '<span class="icon i-download"></span> 一键下载并自动完成初始化</button>' +
+        '<span class="gh-hint" style="margin-left:10px">下载完成后会自动继续：初始化数据库 → 创建管理员 → 启动服务</span></div>';
+      toast('Gitea 组件未安装：点上方按钮即可全自动完成', true);
+    } else {
+      $('firstRunStep').innerHTML = '<span class="pill err">失败</span>';
+      if (firstRunCurrent) { firstRunSteps.push(firstRunCurrent); firstRunCurrent = ''; }
+      firstRunSteps.push(msg);
+      renderFirstRunLog();
+      toast('初始化失败：' + msg, false);
+    }
   } else if (event === 'done') {
     if (firstRunCurrent) { firstRunSteps.push(firstRunCurrent); firstRunCurrent = ''; }
     card.style.display = 'none';
@@ -395,11 +762,21 @@ window.api.onBootstrapEvent?.(({ event, payload }) => {
   }
 });
 
+// 恢复 / 备份的分步提示（主进程 backup:event）：显示在「备份恢复」页的即时反馈行，
+// 不再占用页头 svcHint（那是全局服务状态的位置）
+window.api.onBackupEvent?.(({ msg }) => {
+  if (!msg) return;
+  const el = $('backupProgress');
+  if (el && $('page-backup')?.classList.contains('active')) el.textContent = msg;
+});
+
 // ============== 首启完成向导（凭据用途标注 + 克隆地址 + 下一步直达） ==============
 let firstRunWizardDismissed = false;
 
 async function showFirstRunWizard() {
   if (firstRunWizardDismissed) return;
+  // 点过「不再显示」的用户：永久收起（配置持久化，重启也不回来）
+  if (config && config.firstRunDoneDismissed) return;
   const card = $('firstRunDoneCard');
   if (!card) return;
   const c = await window.api.bootstrapCredentials();
@@ -422,6 +799,15 @@ function dismissFirstRunDone() {
   firstRunWizardDismissed = true;
   const card = $('firstRunDoneCard');
   if (card) card.style.display = 'none';
+}
+
+/** 「不再显示」：本次会话收起 + 写入配置，之后每次启动都不再弹出完成卡 */
+function dismissFirstRunDoneForever() {
+  dismissFirstRunDone();
+  window.api.setConfig({ firstRunDoneDismissed: true }).then(r => {
+    if (r && r.ok) config = { ...config, firstRunDoneDismissed: true };
+    toast('完成卡已永久隐藏，凭据可在「系统设置」查看', true);
+  });
 }
 
 async function copyFirstRunDonePwd() {
@@ -452,13 +838,12 @@ async function openGlobalSearch() {
   const clr = box.querySelector('.search-clear');
   if (clr) clr.style.display = 'none';
   $('globalSearchResults').innerHTML = '<div class="empty" style="padding:14px">输入开始搜索…</div>';
-  box.style.display = '';
-  input.focus();
+  showModal(box, input);
 }
 
 function closeGlobalSearch() {
   const box = $('globalSearch');
-  if (box) box.style.display = 'none';
+  if (box) hideModal(box);
 }
 
 async function doGlobalSearch() {
@@ -561,13 +946,14 @@ async function refreshLanCard() {
   const btn = $('btnFixFirewall');
   if (!hint || !fwRow) return;
 
+  // 防火墙状态徽章驱动：已放行不再整句复述；待放行才出现一句风险提示 + 行动按钮
   if (info.firewall?.exists) {
     hint.innerHTML = '<span class="icon i-check"></span> 已放行';
-    fwRow.innerHTML = `Windows 防火墙已放行 TCP 端口 <b>${info.giteaPort}</b>，同网段可直接访问。`;
+    fwRow.innerHTML = '';
     if (btn) btn.style.display = 'none';
   } else {
     hint.innerHTML = '<span class="pill warn">待放行</span>';
-    fwRow.innerHTML = 'Windows 防火墙默认拦截入站，<b>同网段的其他电脑可能连不上</b>。点下方按钮放行（需要管理员权限）。';
+    fwRow.innerHTML = 'Windows 防火墙默认拦截入站，<b>同网段的其他电脑可能连不上</b>。';
     if (btn) btn.style.display = '';
   }
 }
@@ -635,6 +1021,11 @@ async function copyTextStr(text, okMsg) {
 
 // 启停过程中顶部按钮区的实时反馈（启动链路的每一步 / 空闲态摘要）
 let svcBusy = false;
+// 「服务未运行」横幅：×关闭只在本会话生效，下次启动照常提示
+let svcBannerDismissed = false;
+// 启动失败等「需要留在原地被看见」的提示：refreshStatus 刷新空闲摘要时优先展示它，
+// 直到用户再次尝试启停才清除（否则 finally 的收场刷新会立刻盖掉失败指引）
+let svcHintSticky = '';
 function setSvcHint(t) { const el = $('svcHint'); if (el) el.textContent = t || ''; }
 
 /** 按钮加载态：不能用 textContent——会把 SVG 图标 span 一并冲掉；转圈图标表示进行中 */
@@ -649,10 +1040,13 @@ function btnReset(btn) {
   delete btn.dataset.orig;
 }
 
-$('btnStart').onclick = safeCall(async () => {
+/** 服务启动通用流程：按钮态 + 过程提示 + needInstall 引导到安装卡。
+ *  顶部「启动服务」按钮 / 恢复备份后自启 / 「服务未运行」横幅三处共用同一条链路 */
+async function runServiceStart() {
   const btn = $('btnStart');
   const stop = $('btnStop');
   svcBusy = true;
+  svcHintSticky = '';
   btnLoading(btn, '启动中…');
   stop.disabled = true;
   setSvcHint('正在启动服务…');
@@ -668,27 +1062,50 @@ $('btnStart').onclick = safeCall(async () => {
       refreshLanCard();
       loadBootstrapCard();
     } else if (r.needInstall) {
-      // 缺 Gitea 二进制：直接把用户带到安装面板，而不是干一句报错
-      toast(r.error || '缺少 Gitea 二进制', false);
-      gotoPage('giteaCfg');
-      // 滚到 Gitea 安装卡
-      setTimeout(() => {
-        const el = $('giteaInstallCard');
-        if (el) el.scrollIntoView({ block: 'start', behavior: 'smooth' });
-      }, 200);
+      // 缺 Gitea 二进制：不让用户再找入口——直接跳安装卡并自动开始下载，
+      // 下载完成后自动接续初始化启动（见 onGiteaInstallEvent 的 done 分支），一次点击全程到底
+      toast('缺少 Gitea 二进制，已为你自动开始下载，完成后自动启动服务', true);
+      gotoGiteaInstallAndDownload();
     } else {
       toast('启动失败：' + (r.error || '未知错误'), false);
-      setSvcHint('启动失败');
+      // 失败后的下一步去哪看？直接写在过程提示行里，不用用户猜
+      svcHintSticky = '启动失败——打开「日志」页可看 Gitea 实时输出定位原因';
+      setSvcHint(svcHintSticky);
       refreshStatus();
     }
-    refreshServiceStatus();
+    return r;
   } finally {
     svcBusy = false;
     btnReset(btn);
     stop.disabled = false;
     refreshStatus();   // 统一收场：空闲摘要 + 按钮随运行态显隐
   }
-});
+}
+
+$('btnStart').onclick = safeCall(() => runServiceStart());
+
+/** 跳到 Gitea 安装卡并立即开始下载（lite 变体 / 组件缺失的一键出路）。
+ *  下载完成由 onGiteaInstallEvent 的 done 分支自动接续初始化启动 */
+function gotoGiteaInstallAndDownload() {
+  gotoPage('giteaCfg');
+  setTimeout(() => {
+    const el = $('giteaInstallCard');
+    if (el) el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }, 200);
+  giteaInstallStart();
+}
+
+// 「服务未运行」横幅的一键启动：先收起横幅再走通用启动链路（复用顶部按钮的全部反馈与引导）
+async function bannerStartService() {
+  const b = $('svcDownBanner');
+  if (b) b.style.display = 'none';
+  await runServiceStart();
+}
+function dismissSvcBanner() {
+  svcBannerDismissed = true;
+  const b = $('svcDownBanner');
+  if (b) b.style.display = 'none';
+}
 
 $('btnStop').onclick = safeCall(async () => {
   const btn = $('btnStop');
@@ -703,7 +1120,6 @@ $('btnStop').onclick = safeCall(async () => {
     const pgOk = r && r.pg && r.pg.ok !== false;
     toast(pgOk ? '已停止全部服务（Gitea + PostgreSQL）' : 'Gitea 已停止（PostgreSQL 停止失败，可手动关闭）', pgOk);
     await refreshStatus();
-    await refreshServiceStatus();
   } finally {
     svcBusy = false;
     btnReset(btn);
@@ -725,7 +1141,10 @@ async function refreshStatus() {
   const btnStop = $('btnStop');
   if (btnStart && !btnStart.disabled) btnStart.style.display = gOk ? 'none' : '';
   if (btnStop && !btnStop.disabled) btnStop.style.display = gOk ? '' : 'none';
-  if (!svcBusy) setSvcHint(gOk ? `运行中 · 端口 ${s.gitea.port}` : '服务未运行');
+  if (!svcBusy) setSvcHint(gOk ? `运行中 · 端口 ${s.gitea.port}` : (svcHintSticky || '服务未运行'));
+  // 「服务未运行」横幅：停机 + 空闲 + 未被关闭时显示（启动中自动隐藏，避免和过程提示打架）
+  const banner = $('svcDownBanner');
+  if (banner) banner.style.display = (!gOk && !svcBusy && !svcBannerDismissed) ? '' : 'none';
 }
 
 // ============== 配置 ==============
@@ -749,6 +1168,10 @@ async function loadConfig() {
   $('cfgDomain').value = config.domain || '';
   $('cfgAdminUser').value = config.adminUser || 'gitadmin';
   $('connHttp').textContent = `http://${config.domain || '127.0.0.1'}:${config.giteaPort || 3000}`;
+  const appName = $('cfgAppName'); if (appName) appName.value = config.appName || 'WinGitServer';
+  const dump = $('cfgPgDumpPath'); if (dump) dump.value = config.pgDumpPath || '';
+  const dumpHint = $('pgDumpHint');
+  if (dumpHint) dumpHint.textContent = config.pgDumpPath ? '已手动指定' : '未指定（自动探测内置 / 已安装的 PG）';
   renderBackupStat();
 }
 
@@ -784,7 +1207,6 @@ function fmtDate(d) {
 // ============== 仪表盘 ==============
 async function loadDashboard() {
   await Promise.all([loadDashboardStats(), loadRecentRepos()]);
-  refreshServiceStatus();
   runHealth();
   checkLanIpChange();
   pollProcChart(); // 曲线图轮询自带节流：非仪表盘页自动停
@@ -936,20 +1358,6 @@ function dismissIpChange() {
   $('ipChangeCard').style.display = 'none';
 }
 
-/** 「连接与克隆」卡里的服务状态行：Gitea / PG 各自就绪没 */
-async function refreshServiceStatus() {
-  const row = $('svcStatusRow');
-  if (!row) return;
-  const r = await window.api.serviceStatus();
-  if (!r?.ok) { row.innerHTML = ''; return; }
-  const gOk = !!r.gitea?.running;
-  const pOk = !!r.pg?.ok;
-  row.innerHTML =
-    `<span class="icon ${gOk ? 'i-check' : 'i-close'}"></span> Gitea：${gOk ? `运行中（端口 ${r.gitea.port}）` : '未运行'}` +
-    `　·　<span class="icon ${pOk ? 'i-check' : 'i-close'}"></span> PostgreSQL：${pOk ? '已连接' : '不可达'}`;
-  row.style.color = (gOk && pOk) ? 'var(--text-soft)' : 'var(--warning)';
-}
-
 /**
  * 指标卡：仓库数 / 用户数 / 最近推送。
  * 服务未启动时 Gitea API 调用会失败——保持「-」占位，不报错刷屏。
@@ -966,7 +1374,8 @@ async function loadDashboardStats() {
       .filter(x => x.updated_at)
       .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))[0];
     if (last) {
-      statLastPush.textContent = `${last.name} · ${fmtDate(new Date(last.updated_at))}`;
+      // 主行仓库名、副行日期：与纯数字统计卡保持同一扫描节奏
+      statLastPush.innerHTML = `${escapeHtml(last.name)} <span class="stat-sub">${fmtDate(new Date(last.updated_at))}</span>`;
       statLastPush.title = `${last.full_name} · ${new Date(last.updated_at).toLocaleString()}`;
     } else {
       statLastPush.textContent = reposR?.ok ? '暂无推送' : '-';
@@ -989,7 +1398,9 @@ async function loadRecentRepos() {
   if (!tbody) return;
   const r = await window.api.call('GET', '/api/v1/repos/search?limit=50');
   if (!r?.ok) {
-    tbody.innerHTML = '<tr><td colspan="4" class="empty">服务未启动，启动后显示仓库</td></tr>';
+    // 空状态给出路：服务没起时不用翻找入口，当场一键拉起
+    tbody.innerHTML = `<tr><td colspan="4" class="empty">服务未启动，启动后显示仓库　` +
+      `<button class="btn btn-primary btn-sm" onclick="bannerStartService()"><span class="icon i-play"></span> 一键启动服务</button></td></tr>`;
     return;
   }
   const repos = (r.data?.data || [])
@@ -1149,7 +1560,7 @@ async function saveSettings() {
   const adminPwd = $('cfgAdminPwd').value;
   if (adminPwd) {
     const c = await window.api.validatePassword(adminPwd);
-    if (!c.ok) return toast('管理员密码不符合策略：' + c.reason, false);
+    if (!c.ok) { fieldErr('cfgAdminPwd', '管理员密码不符合策略：' + c.reason); return; }
   }
   const patch = {
     giteaPort: +$('cfgHttpPort').value, sshPort: +$('cfgSshPort').value,
@@ -1162,15 +1573,17 @@ async function saveSettings() {
   if (adminPwd) patch.adminPassword = adminPwd;
 
   // 端口预检：输入框清空时 `+''` 会得到 0，直接提交只会收到主进程的拒绝。
-  // 在这里按字段给出能定位的人话提示。
+  // 在这里按字段给出能定位的人话提示（红框 + 字段下方文字 + 焦点）。
   const PORT_FIELDS = [
     ['giteaPort', 'cfgHttpPort', 'HTTP 端口'],
     ['sshPort', 'cfgSshPort', 'SSH 端口']
   ];
+  PORT_FIELDS.forEach(([, id]) => clearFieldErr(id));
   for (const [key, id, label] of PORT_FIELDS) {
     const n = $(id).value.trim() === '' ? NaN : Number($(id).value);
     if (!Number.isInteger(n) || n < 1 || n > 65535) {
-      return toast(`${label}必须是 1-65535 的整数`, false);
+      fieldErr(id, `${label}必须是 1-65535 的整数`);
+      return;
     }
     patch[key] = n;
   }
@@ -1181,6 +1594,8 @@ async function saveSettings() {
     toast('保存失败：' + ((saveRes && saveRes.error) || '未知错误'), false);
     return;
   }
+  // 端口变了 → 克隆地址跟着变、防火墙规则要重放：行为化提示替代常驻说明文字
+  const portChanged = (patch.giteaPort !== (config.giteaPort || 3000)) || (patch.sshPort !== (config.sshPort || 2222));
   // 按钮写的是「保存并重启服务」——服务在跑就当场重启，别让用户自己去点
   const st = await window.api.status();
   if (st && st.running) {
@@ -1190,6 +1605,10 @@ async function saveSettings() {
     else toast('重启失败：' + ((r && r.error) || '未知错误') + '，可到日志页排查', false);
   } else {
     toast('配置已保存，下次启动服务时生效', true);
+  }
+  if (portChanged) {
+    toast('端口已修改：其他电脑的克隆地址会跟着变，请到「访问与网络」重新放行防火墙', 'warn');
+    refreshFwStatus();
   }
   await loadConfig();
   await refreshStatus();
@@ -1229,25 +1648,42 @@ function renderRepoTable() {
   const q = ($('repoFilter')?.value || '').trim().toLowerCase();
   const list = q ? repoCache.filter(x => (x.full_name || '').toLowerCase().includes(q)) : repoCache;
   if (!list.length) {
-    tbody.innerHTML = `<tr><td colspan="5" class="empty">${q ? '没有匹配的仓库' : '暂无仓库（或服务未启动）'}</td></tr>`;
+    tbody.innerHTML = q
+      ? '<tr><td colspan="5" class="empty">没有匹配的仓库</td></tr>'
+      : `<tr><td colspan="5" class="empty">暂无仓库——直接在上方填个名字点「创建」即可；服务未启动的话　` +
+        `<button class="btn btn-primary btn-sm" onclick="bannerStartService()"><span class="icon i-play"></span> 一键启动</button></td></tr>`;
     return;
   }
   tbody.innerHTML = list.map(x => `
     <tr>
       <td><strong>${escapeHtml(x.full_name)}</strong>${x.archived ? ' <span class="pill" style="color:var(--text-mute)">已归档</span>' : ''}${x.description ? `<div class="gh-desc">${escapeHtml(x.description)}</div>` : ''}</td>
       <td>${x.private ? '<span class="pill warn">私有</span>' : '<span class="pill ok">公开</span>'}</td>
-      <td><code>${escapeHtml(x.clone_url)}</code></td>
+      <td class="cell-clone"><code title="${escapeHtml(x.clone_url)}">${escapeHtml(x.clone_url)}</code></td>
       <td>${x.updated_at ? fmtDate(new Date(x.updated_at)) : '—'}</td>
-      <td><div class="gh-actions">
+      <td><div class="gh-actions row-actions">
         <button class="btn btn-default btn-sm" title="看 Issue / PR / 分支 / 提交" onclick="openRepoDetail('${ghEsc(x.full_name)}')">详情</button>
-        <button class="btn btn-default btn-sm" title="在 Gitea Web 里打开" onclick="openRepoWeb('${ghEsc(x.full_name)}')"><span class="icon i-external"></span> 打开</button>
-        <button class="btn btn-default btn-sm" title="复制 HTTP 克隆地址" onclick="copyRepoCloneFull('${ghEsc(x.full_name)}','http')"><span class="icon i-copy"></span> HTTP</button>
-        <button class="btn btn-default btn-sm" title="复制 SSH 克隆地址" onclick="copyRepoCloneFull('${ghEsc(x.full_name)}','ssh')">SSH</button>
-        <button class="btn btn-default btn-sm" title="复制带凭据 HTTPS（粘贴即用，含内嵌 token）" onclick="copyRepoCloneFull('${ghEsc(x.full_name)}','cred')"><span class="icon i-lock"></span> 带凭据</button>
-        <button class="btn btn-default btn-sm" title="${x.archived ? '取消归档恢复读写' : '归档为只读'}" onclick="editRepo('${ghEsc(x.full_name)}')">编辑</button>
-        <button class="btn btn-danger btn-sm" onclick="delRepo('${ghEsc(x.full_name)}')">删除</button>
+        <button class="btn btn-default btn-sm" title="复制克隆地址" onclick="repoCloneMenu(this,'${ghEsc(x.full_name)}')"><span class="icon i-copy"></span> 复制<span class="icon i-chevron-down"></span></button>
+        <button class="btn btn-default btn-sm" title="更多操作" onclick="repoMoreMenu(this,'${ghEsc(x.full_name)}',${x.archived ? 1 : 0})"><span class="icon i-gear"></span></button>
+        <button class="btn btn-danger btn-sm" title="永久删除仓库" onclick="delRepo('${ghEsc(x.full_name)}')">删除</button>
       </div></td>
     </tr>`).join('');
+}
+
+/** 行内「复制」下拉：HTTP / SSH / 带凭据 HTTPS 三个目标天然成组 */
+function repoCloneMenu(anchor, fullName) {
+  openMenu(anchor, [
+    { label: 'HTTP 克隆地址', icon: 'i-copy', title: '局域网通用', onClick: () => copyRepoCloneFull(fullName, 'http') },
+    { label: 'SSH 克隆地址', icon: 'i-copy', onClick: () => copyRepoCloneFull(fullName, 'ssh') },
+    { label: '带凭据 HTTPS', icon: 'i-lock', title: '粘贴即用，token 内嵌在地址里', onClick: () => copyRepoCloneFull(fullName, 'cred') },
+  ]);
+}
+
+/** 行内「更多」菜单：低频操作收进来，行内只留高频动作 */
+function repoMoreMenu(anchor, fullName, archived) {
+  openMenu(anchor, [
+    { label: '在 Gitea Web 打开', icon: 'i-external', onClick: () => openRepoWeb(fullName) },
+    { label: archived ? '取消归档恢复读写' : '编辑（名称 / 描述 / 可见性）', icon: 'i-gear', onClick: () => editRepo(fullName) },
+  ]);
 }
 
 /** 在 Gitea Web 界面里打开仓库（经主进程 shell.openExternal，本机回环、不受 CSP 限制） */
@@ -1270,6 +1706,7 @@ function editRepo(fullName) {
   $('editRepoName').value = '';
   $('editRepoName').placeholder = `当前：${fullName.split('/')[1]}（留空不改名）`;
   $('editRepoDesc').value = x.description || '';
+  $('editRepoTopics').value = Array.isArray(x.topics) ? x.topics.join(', ') : '';
   $('editRepoPrivate').checked = !!x.private;
   $('editRepoArchived').checked = !!x.archived;
   $('editRepoTransfer').value = '';
@@ -1288,7 +1725,12 @@ async function transferRepo() {
   if (!repoEditTarget) return;
   const target = ($('editRepoTransfer').value || '').trim();
   if (!target) return toast('请填写目标用户 / 组织名', false);
-  if (!confirm(`确认把 ${repoEditTarget} 转移给「${target}」？\n转移后克隆地址会变成 ${target}/…，所有同事的远程地址都要更新。`)) return;
+  if (!(await askConfirm({
+    title: '转移仓库所有权',
+    desc: `确认把 ${repoEditTarget} 转移给「${target}」？转移后克隆地址会变成 ${target}/…，所有同事的远程地址都要更新。`,
+    okText: '继续转移',
+    danger: true,
+  }))) return;
   const typed = await askText({
     title: '高危操作确认',
     desc: `请输入完整仓库名（${repoEditTarget}）以继续转移`,
@@ -1312,6 +1754,7 @@ async function saveRepoEdit() {
   const newDesc = $('editRepoDesc').value.trim();
   const isPrivate = $('editRepoPrivate').checked;
   const archived = $('editRepoArchived').checked;
+  const topicsRaw = $('editRepoTopics').value.trim();
   const [owner, repo] = repoEditTarget.split('/');
   const body = {};
   if (newName) body.name = newName;
@@ -1319,18 +1762,28 @@ async function saveRepoEdit() {
   body.private = isPrivate;
   body.archived = archived; // Gitea EditRepoOption.archived：true 归档（只读）/ false 取消归档
   const r = await window.api.call('PATCH', `/api/v1/repos/${owner}/${repo}`, body);
-  if (r?.ok) {
-    toast(archived ? '仓库已归档（只读）' : '仓库已更新', true);
-    closeRepoEdit();
-    await loadRepos();
-  } else {
-    toast('保存失败：' + ((r && r.data && (r.data.message || r.data)) || (r && r.error) || ''), false);
+  if (!r?.ok) {
+    return toast('保存失败：' + ((r && r.data && (r.data.message || r.data)) || (r && r.error) || ''), false);
   }
+  // topics 整体替换（PUT）；留空 = 不变。全清空需要输入一个空格占位再清——面板内简化为不支持清空到 0 个
+  if (topicsRaw) {
+    const topics = topicsRaw.split(/[,，]/).map(s => s.trim().toLowerCase()).filter(Boolean);
+    const t = await window.api.call('PUT', `/api/v1/repos/${owner}/${repo}/topics`, { topics });
+    if (!t?.ok) toast('Topics 更新失败：' + ((t?.data && (t.data.message || '')) || t?.error || ''), false);
+  }
+  toast(archived ? '仓库已归档（只读）' : '仓库已更新', true);
+  closeRepoEdit();
+  await loadRepos();
 }
 
 async function createRepo() {
   const name = $('newRepoName').value.trim();
-  if (!name) return toast('请输入仓库名', false);
+  clearFieldErr('newRepoName');
+  if (!name) { fieldErr('newRepoName', '请输入仓库名'); return; }
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) {
+    fieldErr('newRepoName', '仓库名只能用字母 / 数字开头，可含 . _ -（Gitea 命名规则）');
+    return;
+  }
   const btn = $('btnCreateRepo');
   if (btn.disabled) return;
   btn.disabled = true;
@@ -1344,10 +1797,19 @@ async function createRepo() {
       default_branch: 'main'
     });
     if (r.ok) {
-      toast('仓库已创建', true);
       $('newRepoName').value = '';
       $('newRepoDesc').value = '';
       await loadRepos();
+      // 建仓即给克隆地址：自动复制 HTTP 地址到剪贴板，省去再开详情页找复制按钮
+      const full = (r.data && (r.data.full_name
+        || ((r.data.owner && r.data.owner.login) ? `${r.data.owner.login}/${r.data.name}` : r.data.name))) || name;
+      const urls = await window.api.cloneUrls(full);
+      if (urls && urls.ok) {
+        try { await navigator.clipboard.writeText(urls.http); } catch {}
+        toast(`仓库已创建！HTTP 克隆地址已复制到剪贴板：\n${urls.http}`, true);
+      } else {
+        toast('仓库已创建', true);
+      }
     } else {
       toast('失败：' + ((r.data && r.data.message) || r.error || ''), false);
     }
@@ -1358,7 +1820,13 @@ async function createRepo() {
 }
 
 async function delRepo(full) {
-  if (!confirm(`确认删除仓库 ${full}？\n\n仓库内的代码、Issue、PR 将一并永久删除，此操作不可恢复！`)) return;
+  if (!(await askConfirm({
+    title: '删除仓库',
+    desc: `仓库 ${full} 及其中的代码、Issue、PR 将一并永久删除，此操作不可恢复。`,
+    okText: '永久删除',
+    danger: true,
+    requireText: full,
+  }))) return;
   const body = { remove_mirror: true, auto_mirror: false };
   const r = await window.api.call('DELETE', `/api/v1/repos/${full}`, body);
   if (r.ok) { toast('已删除', true); await loadRepos(); }
@@ -1414,9 +1882,56 @@ async function openIssueComments(full, number) {
   const list = $('cc-list');
   if (list) {
     const items = rr?.ok ? rr.data : [];
+    issueCommentCache = {};
     list.innerHTML = items.length
-      ? items.map(c => `<div><b>${escapeHtml(c.user?.login || '?')}</b>：${escapeHtml(c.body || '')}</div>`).join('')
+      ? items.map(c => {
+          issueCommentCache[c.id] = c.body || '';
+          return `<div style="margin-bottom:4px"><b>${escapeHtml(c.user?.login || '?')}</b>：${escapeHtml(c.body || '')}
+            <button class="btn btn-ghost btn-sm" title="编辑评论" onclick="editIssueComment('${full}',${c.id},${number})">编辑</button>
+            <button class="btn btn-danger btn-sm" title="删除评论" onclick="deleteIssueComment('${full}',${c.id},${number})">删除</button></div>`;
+        }).join('')
       : '暂无评论';
+  }
+}
+
+/** 评论正文缓存（编辑弹窗预填用） */
+let issueCommentCache = {};
+
+/** 编辑 Issue 评论（PATCH …/issues/comments/{id}） */
+async function editIssueComment(full, commentId, number) {
+  const cur = issueCommentCache[commentId] || '';
+  const next = await askText({
+    title: `编辑评论（${full} #${number}）`,
+    desc: '保存后立即生效。',
+    defaultValue: cur,
+  });
+  if (next === null) return;
+  const [owner, repo] = full.split('/');
+  const r = await window.api.call('PATCH', `/api/v1/repos/${owner}/${repo}/issues/comments/${commentId}`, { body: next });
+  if (r?.ok) {
+    toast('评论已更新', true);
+    issueCommentCache[commentId] = next;
+    setRepoDetailTab('issues');
+  } else {
+    toast('编辑失败：' + ((r?.data && r.data.message) || r?.error || '未知错误'), false);
+  }
+}
+
+/** 删除 Issue 评论（DELETE …/issues/comments/{id}） */
+async function deleteIssueComment(full, commentId, number) {
+  if (!(await askConfirm({
+    title: '删除评论',
+    desc: `删除 ${full} #${number} 的这条评论？此操作不可恢复。`,
+    okText: '删除',
+    danger: true,
+  }))) return;
+  const [owner, repo] = full.split('/');
+  const r = await window.api.call('DELETE', `/api/v1/repos/${owner}/${repo}/issues/comments/${commentId}`);
+  if (r?.ok) {
+    toast('评论已删除', true);
+    setRepoDetailTab('issues');
+  } else {
+    toast('删除失败：' + ((r?.data && r.data.message) || r?.error || '未知错误'), false);
   }
 }
 
@@ -1435,9 +1950,34 @@ async function postIssueComment(full, number) {
   }
 }
 
+/** 编辑 Issue 标题（PATCH issues/{index} {title}，即时生效） */
+async function editIssueTitle(full, number) {
+  const [owner, repo] = full.split('/');
+  const cur = await window.api.call('GET', `/api/v1/repos/${owner}/${repo}/issues/${number}`);
+  const next = await askText({
+    title: `编辑 Issue #${number} 标题`,
+    desc: `仓库：${full}`,
+    defaultValue: cur?.data?.title || '',
+  });
+  if (next === null) return;
+  const title = next.trim();
+  if (!title) return toast('标题不能为空', false);
+  const r = await window.api.call('PATCH', `/api/v1/repos/${owner}/${repo}/issues/${number}`, { title });
+  if (r?.ok) {
+    toast('标题已更新', true);
+    setRepoDetailTab('issues');
+  } else {
+    toast('编辑失败：' + ((r?.data && (r.data.message || '')) || r?.error || '未知错误'), false);
+  }
+}
+
 /** 保护分支：POST branch_protections（禁直推，改动必须走 PR）；Gitea 1.22 用 rule_name */
 async function protectBranch(full, branch) {
-  if (!confirm(`保护分支 ${branch}？保护后禁止直接 push，改动必须通过 PR 合入。`)) return;
+  if (!(await askConfirm({
+    title: '保护分支',
+    desc: `保护 ${branch} 后禁止直接 push，改动必须通过 PR 合入。`,
+    okText: '保护',
+  }))) return;
   const [owner, repo] = full.split('/');
   const body = {
     rule_name: branch,
@@ -1451,7 +1991,11 @@ async function protectBranch(full, branch) {
 
 /** 解除分支保护：DELETE branch_protections/{rule_name} */
 async function unprotectBranch(full, branch) {
-  if (!confirm(`解除 ${branch} 的保护？解除后所有人都能直接 push。`)) return;
+  if (!(await askConfirm({
+    title: '解除分支保护',
+    desc: `解除 ${branch} 的保护后，所有人都能直接 push。`,
+    okText: '解除保护',
+  }))) return;
   const [owner, repo] = full.split('/');
   const r = await window.api.call('DELETE', `/api/v1/repos/${owner}/${repo}/branch_protections/${encodeURIComponent(branch)}`);
   if (r?.ok) { toast(`${branch} 已解除保护`, true); setRepoDetailTab('branches'); }
@@ -1519,6 +2063,7 @@ async function loadRepoDetailTab(tab) {
           <td>${escapeHtml(x.user?.login || '-')}</td>
           <td style="white-space:nowrap">
             <button class="btn btn-default btn-sm" onclick="openIssueComments('${full}',${x.number})">评论</button>
+            <button class="btn btn-default btn-sm" title="改标题" onclick="editIssueTitle('${full}',${x.number})">编辑</button>
             <button class="btn btn-default btn-sm" onclick="toggleIssue('${full}',${x.number})">${x.state === 'open' ? '关闭' : '重开'}</button>
           </td>
         </tr>`).join('')}</tbody></table>`
@@ -1526,10 +2071,22 @@ async function loadRepoDetailTab(tab) {
     // 列表上方插入新建表单（Gitea 支持 PR 仓库也走 issues 通道，这里只对新仓库开放避免歧义）
     body.insertAdjacentHTML('afterbegin', form);
   } else if (tab === 'pulls') {
+    const metaR = await window.api.call('GET', `/api/v1/repos/${owner}/${repo}`);
+    const defaultBranch = (metaR?.data?.default_branch) || 'main';
     r = await window.api.call('GET', api + 'pulls?state=all&limit=50');
     if (!r?.ok) { body.innerHTML = '<div class="empty">加载失败</div>'; return; }
     const list = r.data || [];
-    body.innerHTML = list.length ? `<table><thead><tr><th>#</th><th>标题</th><th>状态</th><th>提交者</th><th>操作</th></tr></thead>
+    const prForm = `
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;max-width:640px">
+        <input id="newPrHead" placeholder="源分支（例如 feature-x）" style="box-sizing:border-box;padding:7px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:13px" />
+        <input id="newPrBase" value="${escapeHtml(defaultBranch)}" placeholder="目标分支" style="box-sizing:border-box;padding:7px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:13px" />
+        <input id="newPrTitle" placeholder="PR 标题" style="grid-column:1/-1;box-sizing:border-box;padding:7px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:13px" />
+        <div style="grid-column:1/-1;display:flex;gap:8px;align-items:center">
+          <button class="btn btn-primary btn-sm" onclick="repoCreatePr('${full}')"><span class="icon i-plus"></span> 新建 PR</button>
+          <span id="newPrMsg" style="font-size:12px;color:var(--text-mute)"></span>
+        </div>
+      </div><hr class="gh-sep" />`;
+    body.innerHTML = prForm + (list.length ? `<table><thead><tr><th>#</th><th>标题</th><th>状态</th><th>提交者</th><th>操作</th></tr></thead>
       <tbody>${list.map(x => `
         <tr>
           <td>${x.number}</td>
@@ -1537,9 +2094,11 @@ async function loadRepoDetailTab(tab) {
           <td>${x.merged ? '<span class="pill ok">已合并</span>'
             : x.state === 'open' ? '<span class="pill ok">开放</span>' : '<span class="pill">已关闭</span>'}</td>
           <td>${escapeHtml(x.user?.login || '-')}</td>
-          <td>${x.state === 'open' ? `<button class="btn btn-default btn-sm" onclick="toggleIssue('${full}',${x.number})">关闭</button>` : ''}</td>
+          <td style="white-space:nowrap">${x.state === 'open' ? `
+            <button class="btn btn-primary btn-sm" title="合并到目标分支" onclick="repoMergePr('${full}',${x.number})">合并</button>
+            <button class="btn btn-default btn-sm" onclick="toggleIssue('${full}',${x.number})">关闭</button>` : ''}</td>
         </tr>`).join('')}</tbody></table>`
-      : '<div class="empty">该仓库没有 PR</div>';
+      : '<div class="empty">该仓库没有 PR</div>');
   } else if (tab === 'branches') {
     // 分支保护规则列表（Gitea 1.22：rule_name 为准；branches 的 protected 字段来自分支本身）
     const protR = await window.api.call('GET', `/api/v1/repos/${owner}/${repo}/branch_protections`);
@@ -1590,8 +2149,14 @@ async function loadRepoDetailTab(tab) {
     const m = meta?.data || {};
     let html = '';
     if (m.mirror) {
-      html += `<div class="gh-hint" style="margin:0 0 8px">拉取镜像：每 ${escapeHtml(m.mirror_interval || '?')} 自动同步一次` +
-        (m.mirror_updated ? `，最近同步 ${fmtDate(new Date(m.mirror_updated))}` : '') + `。</div>
+      // 同步间隔可改（PATCH repo mirror_interval），下拉按当前值就近选中
+      const intervals = ['10m', '30m', '1h', '6h', '8h', '24h'];
+      const cur = String(m.mirror_interval || '').replace(/0s$/, '').replace(/(\d+)h0m$/, '$1h');
+      const sel = `<select id="pullIntervalSel" onchange="repoSetMirrorInterval('${full}', this.value)">` +
+        intervals.map(v => `<option value="${v}" ${cur === v ? 'selected' : ''}>每 ${v}</option>`).join('') +
+        `</select>`;
+      html += `<div class="gh-hint" style="margin:0 0 8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">拉取镜像：同步间隔 ${sel}` +
+        (m.mirror_updated ? `，最近同步 ${fmtDate(new Date(m.mirror_updated))}` : '') + `</div>
         <button class="btn btn-primary btn-sm" onclick="repoPullSync('${full}')"><span class="icon i-restart"></span> 立即同步（从远端拉取最新）</button>
         <p class="gh-hint" style="margin:8px 0 0">同步会把远端仓库的新提交拉进内网；推送方向在下方推送镜像里配置。</p>
         <hr class="gh-sep" />`;
@@ -1600,17 +2165,30 @@ async function loadRepoDetailTab(tab) {
     }
     const pr = await window.api.call('GET', `/api/v1/repos/${owner}/${repo}/push_mirrors`);
     const pushList = pr?.ok ? (pr.data || []) : [];
+    repoDetailPushMirrors = pushList;
+    const pushAddForm = `
+      <div class="gh-toolbar" style="margin:0 0 10px;align-items:center;flex-wrap:wrap;gap:8px">
+        <input id="newPushMirrorAddr" placeholder="目标地址 https://host/you/repo.git" style="width:320px" />
+        <input id="newPushMirrorInt" value="${escapeHtml(config.githubPushMirrorInterval || '8h')}" style="width:70px" title="同步间隔，如 8h" />
+        <button class="btn btn-primary btn-sm" onclick="repoPushMirrorAdd('${full}')"><span class="icon i-plus"></span> 添加推送镜像</button>
+        <span class="gh-hint" style="margin:0">目标带凭据请写进地址（https://user:pass@host/…）；本仓库不是拉取镜像时也可单独推送备份。</span>
+      </div>`;
     html += `<h3 style="font-size:14px;margin:4px 0 8px">推送镜像（内网 → 远端）</h3>` +
+      pushAddForm +
       (pushList.length
         ? `<button class="btn btn-primary btn-sm" style="margin-bottom:8px" onclick="repoPushMirrorSync('${full}')"><span class="icon i-restart"></span> 全部立即推送</button>
-           <table><thead><tr><th>名称</th><th>远端地址</th><th>最近推送</th><th>操作</th></tr></thead><tbody>${pushList.map(x => `
+           <table><thead><tr><th>名称</th><th>远端地址</th><th>间隔</th><th>最近推送</th><th>操作</th></tr></thead><tbody>${pushList.map(x => `
              <tr>
                <td><code>${escapeHtml(x.remote_name || '-')}</code></td>
                <td><code style="font-size:12px">${escapeHtml(String(x.remote_address || '').replace(/\/\/[^@/]+:[^@]+@/, '//***@'))}</code></td>
+               <td>${escapeHtml(String(x.interval || '-').replace(/0s$/, ''))}</td>
                <td>${x.last_update && !x.last_update.startsWith('0001') ? fmtDate(new Date(x.last_update)) : '—'}</td>
-               <td><button class="btn btn-danger btn-sm" onclick="repoPushMirrorDelete('${full}','${ghEsc(x.remote_name || '')}')">删除</button></td>
+               <td style="white-space:nowrap">
+                 <button class="btn btn-default btn-sm" title="改远端地址 / 同步间隔" onclick="editPushMirror('${full}','${ghEsc(x.remote_name || '')}')">编辑</button>
+                 <button class="btn btn-danger btn-sm" onclick="repoPushMirrorDelete('${full}','${ghEsc(x.remote_name || '')}')">删除</button>
+               </td>
              </tr>`).join('')}</tbody></table>`
-        : '<div class="empty">没有推送镜像 —— 在「GitHub 镜像」页或下方手动镜像卡里添加</div>');
+        : '<div class="empty">还没有推送镜像 —— 用上方表单添加</div>');
     body.innerHTML = html;
   } else if (tab === 'hooks') {
     const r = await window.api.call('GET', `/api/v1/repos/${owner}/${repo}/hooks`);
@@ -1622,7 +2200,11 @@ async function loadRepoDetailTab(tab) {
           <td><code style="font-size:12px;word-break:break-all">${escapeHtml(x.config?.url || '-')}</code></td>
           <td>${x.active ? '<span class="pill ok">启用</span>' : '<span class="pill">停用</span>'}</td>
           <td>${escapeHtml((x.events || []).join(', ') || '-')}</td>
-          <td><button class="btn btn-danger btn-sm" onclick="repoHookDelete('${full}',${x.id})">删除</button></td>
+          <td style="white-space:nowrap">
+            <button class="btn btn-default btn-sm" title="向目标 URL 发送测试事件" onclick="repoHookTest('${full}',${x.id})">测试</button>
+            <button class="btn btn-default btn-sm" onclick="repoHookToggle('${full}',${x.id},${x.active ? 1 : 0})">${x.active ? '停用' : '启用'}</button>
+            <button class="btn btn-danger btn-sm" onclick="repoHookDelete('${full}',${x.id})">删除</button>
+          </td>
         </tr>`).join('')}</tbody></table>`
       : '<div class="empty">还没有 Webhook</div>';
     body.innerHTML = `<h3 style="font-size:14px;margin:4px 0 8px">已有 Webhook</h3>${hookRows}
@@ -1655,6 +2237,42 @@ async function toggleIssue(fullName, number) {
   }
 }
 
+/** 新建 PR（POST …/pulls）：源分支 → 目标分支 */
+async function repoCreatePr(fullName) {
+  const [owner, repo] = fullName.split('/');
+  const head = $('newPrHead')?.value.trim();
+  const base = $('newPrBase')?.value.trim();
+  const title = $('newPrTitle')?.value.trim();
+  const msg = $('newPrMsg');
+  const fail = (t) => { if (msg) { msg.textContent = t; msg.style.color = 'var(--danger)'; } toast(t, false); };
+  if (!head || !base || !title) return fail('源分支 / 目标分支 / 标题都要填');
+  if (msg) { msg.textContent = '提交中…'; msg.style.color = 'var(--text-mute)'; }
+  const r = await window.api.call('POST', `/api/v1/repos/${owner}/${repo}/pulls`, { head, base, title });
+  if (r?.ok) {
+    toast(`PR #${r.data?.number ?? ''} 已创建`, true);
+    setRepoDetailTab('pulls');
+  } else {
+    fail('创建失败：' + ((r?.data && (r.data.message || '')) || r?.error || '未知错误'));
+  }
+}
+
+/** 合并 PR（POST …/pulls/{index}/merge，默认 merge 方式） */
+async function repoMergePr(fullName, number) {
+  if (!(await askConfirm({
+    title: '合并 PR',
+    desc: `合并 PR #${number}？合并后源分支的提交进入目标分支。`,
+    okText: '合并',
+  }))) return;
+  const [owner, repo] = fullName.split('/');
+  const r = await window.api.call('POST', `/api/v1/repos/${owner}/${repo}/pulls/${number}/merge`, { Do: 'merge' });
+  if (r?.ok) {
+    toast(`PR #${number} 已合并`, true);
+    setRepoDetailTab('pulls');
+  } else {
+    toast('合并失败：' + ((r?.data && (r.data.message || '')) || r?.error || '未知错误'), false);
+  }
+}
+
 // ============== 仓库详情：分支 / 镜像 / Webhook 操作 ==============
 
 /** 新建分支（基于当前默认分支） */
@@ -1679,7 +2297,12 @@ async function repoBranchCreate(fullName) {
 
 /** 删除分支（默认分支 Gitea 会拒绝，这里提前拦） */
 async function repoBranchDelete(fullName, branch) {
-  if (!confirm(`删除分支 ${branch}？\n未合并的提交将不可通过该分支访问（分支可重建，提交对象短期内仍在）。`)) return;
+  if (!(await askConfirm({
+    title: '删除分支',
+    desc: `删除分支 ${branch}？未合并的提交将不可通过该分支访问（分支可重建，提交对象短期内仍在）。`,
+    okText: '删除',
+    danger: true,
+  }))) return;
   const [owner, repo] = fullName.split('/');
   const r = await window.api.call('DELETE', `/api/v1/repos/${owner}/${repo}/branches/${encodeURIComponent(branch)}`);
   if (r?.ok) {
@@ -1692,7 +2315,11 @@ async function repoBranchDelete(fullName, branch) {
 
 /** 切换仓库默认分支（PUT edit repo） */
 async function repoSetDefault(fullName, branch) {
-  if (!confirm(`把 ${fullName} 的默认分支切到「${branch}」？\n克隆和 Issue 列表默认都会指向新分支（克隆地址本身不变）。`)) return;
+  if (!(await askConfirm({
+    title: '切换默认分支',
+    desc: `把 ${fullName} 的默认分支切到「${branch}」？克隆和 Issue 列表默认都会指向新分支（克隆地址本身不变）。`,
+    okText: '切换',
+  }))) return;
   const [owner, repo] = fullName.split('/');
   const r = await window.api.call('PATCH', `/api/v1/repos/${owner}/${repo}`, { default_branch: branch });
   if (r?.ok) {
@@ -1721,7 +2348,11 @@ async function repoPushMirrorSync(fullName) {
 
 /** 删除一条推送镜像 */
 async function repoPushMirrorDelete(fullName, remoteName) {
-  if (!confirm(`删除推送镜像「${remoteName}」？\n只删除推送配置，内网仓库与远端仓库本身不受影响。`)) return;
+  if (!(await askConfirm({
+    title: '删除推送镜像',
+    desc: `删除推送镜像「${remoteName}」？只删除推送配置，内网仓库与远端仓库本身不受影响。`,
+    okText: '删除',
+  }))) return;
   const [owner, repo] = fullName.split('/');
   const r = await window.api.call('DELETE',
     `/api/v1/repos/${owner}/${repo}/push_mirrors/${encodeURIComponent(remoteName)}`);
@@ -1762,7 +2393,11 @@ async function repoHookAdd(fullName) {
 
 /** 删除仓库 Webhook */
 async function repoHookDelete(fullName, id) {
-  if (!confirm(`删除这条 Webhook（#${id}）？对端将不再收到事件。`)) return;
+  if (!(await askConfirm({
+    title: '删除 Webhook',
+    desc: `删除这条 Webhook（#${id}）？对端将不再收到事件。`,
+    okText: '删除',
+  }))) return;
   const [owner, repo] = fullName.split('/');
   const r = await window.api.call('DELETE', `/api/v1/repos/${owner}/${repo}/hooks/${id}`);
   if (r?.ok) {
@@ -1770,6 +2405,92 @@ async function repoHookDelete(fullName, id) {
     setRepoDetailTab('hooks');
   } else {
     toast('删除失败：' + ((r?.data?.message) || r?.error || ''), false);
+  }
+}
+
+/** 测试仓库 Webhook：向目标 URL 投递一条测试事件（POST …/hooks/{id}/test） */
+async function repoHookTest(fullName, id) {
+  const [owner, repo] = fullName.split('/');
+  const r = await window.api.call('POST', `/api/v1/repos/${owner}/${repo}/hooks/${id}/test`);
+  if (r?.ok) toast('测试事件已投递，到对端确认是否收到', true);
+  else toast('测试失败：' + ((r?.data?.message) || r?.error || ''), false);
+}
+
+/** 启用 / 停用仓库 Webhook（PATCH …/hooks/{id} {active}），即时生效 */
+async function repoHookToggle(fullName, id, active) {
+  const [owner, repo] = fullName.split('/');
+  const r = await window.api.call('PATCH', `/api/v1/repos/${owner}/${repo}/hooks/${id}`, { active: !active });
+  if (r?.ok) {
+    toast(!active ? 'Webhook 已启用' : 'Webhook 已停用', true);
+    setRepoDetailTab('hooks');
+  } else {
+    toast('操作失败：' + ((r?.data?.message) || r?.error || ''), false);
+  }
+}
+
+// ============== 拉取 / 推送镜像编辑 ==============
+
+/** 镜像 tab 的推送镜像缓存（编辑弹窗预填用） */
+let repoDetailPushMirrors = [];
+
+/** 改拉取镜像同步间隔（PATCH repo mirror_interval，保存后立即生效） */
+async function repoSetMirrorInterval(fullName, interval) {
+  const [owner, repo] = fullName.split('/');
+  const r = await window.api.call('PATCH', `/api/v1/repos/${owner}/${repo}`, { mirror_interval: interval });
+  if (r?.ok) toast(`拉取镜像同步间隔已改为每 ${interval}`, true);
+  else {
+    toast('修改失败：' + ((r?.data?.message) || r?.error || ''), false);
+    setRepoDetailTab('mirrors'); // 回滚下拉显示
+  }
+}
+
+/** 详情页添加推送镜像（POST push_mirrors，目标地址可带凭据） */
+async function repoPushMirrorAdd(fullName) {
+  const [owner, repo] = fullName.split('/');
+  const addr = $('newPushMirrorAddr')?.value.trim();
+  const interval = ($('newPushMirrorInt')?.value.trim() || '8h');
+  if (!addr) return toast('请填写目标地址', false);
+  if (!/^https?:\/\/|^git@/.test(addr)) return toast('目标地址需以 http(s):// 或 git@ 开头', false);
+  const r = await window.api.call('POST', `/api/v1/repos/${owner}/${repo}/push_mirrors`, {
+    remote_address: addr, interval, sync_on_commit: true, push_update: true
+  });
+  if (r?.ok) {
+    toast('推送镜像已添加，提交后自动同步', true);
+    setRepoDetailTab('mirrors');
+  } else {
+    toast('添加失败：' + ((r?.data && (r.data.message || '')) || r?.error || '未知错误'), false);
+  }
+}
+
+/** 编辑推送镜像：远端地址（留掩码不变 = 只改间隔）+ 同步间隔 */
+async function editPushMirror(fullName, remoteName) {
+  const [owner, repo] = fullName.split('/');
+  const cur = repoDetailPushMirrors.find(x => x.remote_name === remoteName);
+  if (!cur) return toast('找不到该推送镜像，请刷新后重试', false);
+  const masked = String(cur.remote_address || '').replace(/\/\/[^@/]+:[^@]+@/, '//***@');
+  const addr = await askText({
+    title: `编辑推送镜像 ${remoteName}`,
+    desc: '远端地址（带凭据部分显示为 ***，保持原样 = 不修改凭据；改地址时请填写完整含凭据的新地址）：',
+    defaultValue: masked,
+    placeholder: 'https://github.com/you/repo.git',
+  });
+  if (addr === null) return;
+  const curInterval = String(cur.interval || '8h').replace(/0s$/, '').replace(/(\d+)h0m$/, '$1h');
+  const interval = await askText({
+    title: '推送间隔',
+    desc: 'Gitea 时长格式：30m / 1h / 8h / 24h 等。',
+    defaultValue: curInterval,
+    placeholder: '8h',
+  });
+  if (interval === null) return;
+  const body = { interval: interval.trim() || '8h' };
+  if (addr.trim() && addr.trim() !== masked) body.remote_address = addr.trim(); // 掩码未动 = 保留原凭据
+  const r = await window.api.call('PATCH', `/api/v1/repos/${owner}/${repo}/push_mirrors/${encodeURIComponent(remoteName)}`, body);
+  if (r?.ok) {
+    toast('推送镜像已更新', true);
+    setRepoDetailTab('mirrors');
+  } else {
+    toast('更新失败：' + ((r?.data?.message) || r?.error || ''), false);
   }
 }
 
@@ -1939,10 +2660,48 @@ async function loadOrgs() {
       <strong>@${escapeHtml(o.name || o.full_name)}</strong>
       <span class="gh-hint" style="margin:0">${escapeHtml(o.full_name && o.full_name !== o.name ? o.full_name : (o.description || ''))}</span>
       <span style="flex:1"></span>
+      <button class="btn btn-default btn-sm" onclick="editOrg('${ghEsc(o.name || o.full_name)}')">编辑</button>
       <button class="btn btn-default btn-sm" onclick="manageOrgMembers('${ghEsc(o.name || o.full_name)}')">管理成员</button>
       <button class="btn btn-danger btn-sm" onclick="deleteOrgByName('${ghEsc(o.name || o.full_name)}')">删除</button>
     </div>`).join('')
     : '<div class="empty">还没有组织 —— 在下方创建第一个</div>';
+}
+
+// ============== 组织编辑（描述 / 可见性） ==============
+let orgEditTarget = '';
+
+/** 打开编辑面板：拉组织详情预填 */
+async function editOrg(name) {
+  const r = await window.api.call('GET', `/api/v1/orgs/${encodeURIComponent(name)}`);
+  if (!r?.ok) return toast('读取组织详情失败：' + ((r?.data && r.data.message) || r?.error || ''), false);
+  orgEditTarget = name;
+  $('orgEditName').textContent = '@' + name;
+  $('orgEditDesc').value = r.data.description || '';
+  $('orgEditVisibility').value = ['private', 'limited', 'public'].includes(r.data.visibility) ? r.data.visibility : 'private';
+  $('orgEditPanel').style.display = '';
+}
+
+/** 保存组织修改（PATCH /orgs/{org}，立即生效） */
+async function saveOrgEdit() {
+  if (!orgEditTarget) return;
+  const body = {
+    description: $('orgEditDesc').value,
+    visibility: $('orgEditVisibility').value
+  };
+  const r = await window.api.call('PATCH', `/api/v1/orgs/${encodeURIComponent(orgEditTarget)}`, body);
+  if (r?.ok) {
+    toast(`组织 @${orgEditTarget} 已更新`, true);
+    closeOrgEdit();
+    await loadOrgs();
+  } else {
+    toast('保存失败：' + ((r?.data && (r.data.message || '')) || r?.error || '未知错误'), false);
+  }
+}
+
+function closeOrgEdit() {
+  orgEditTarget = '';
+  const p = $('orgEditPanel');
+  if (p) p.style.display = 'none';
 }
 
 /** 创建组织（面板内闭环，不需要去 Gitea Web 端） */
@@ -1950,9 +2709,11 @@ async function createOrg() {
   const name = $('newOrgName').value.trim();
   const desc = $('newOrgDesc').value.trim();
   const visibility = $('newOrgVisibility').value;
-  if (!name) return toast('请填写组织名', false);
+  clearFieldErr('newOrgName');
+  if (!name) { fieldErr('newOrgName', '请填写组织名'); return; }
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) {
-    return toast('组织名只能用字母 / 数字开头，含 . _ -（Gitea 命名规则）', false);
+    fieldErr('newOrgName', '组织名只能用字母 / 数字开头，含 . _ -（Gitea 命名规则）');
+    return;
   }
   const r = await window.api.call('POST', '/api/v1/orgs', {
     username: name,
@@ -1969,10 +2730,15 @@ async function createOrg() {
   await loadOrgs();
 }
 
-/** 删除组织（双重确认：会解除组织与其成员/团队的关联，仓库本身保留） */
+/** 删除组织（双重确认合并为一道：输入组织名 + 危险色确认；会解除组织与其成员/团队的关联，仓库本身保留） */
 async function deleteOrgByName(name) {
-  if (!confirm(`删除组织 @${name}？\n该组织的团队与成员授权将被解除（组织下的仓库会保留，转为无归属状态）。`)) return;
-  if (!confirm(`再次确认：真的删除 @${name} 吗？此操作不可撤销。`)) return;
+  if (!(await askConfirm({
+    title: '删除组织',
+    desc: `删除组织 @${name}？该组织的团队与成员授权将被解除（组织下的仓库会保留，转为无归属状态），此操作不可撤销。`,
+    okText: '永久删除',
+    danger: true,
+    requireText: name,
+  }))) return;
   const r = await window.api.call('DELETE', `/api/v1/orgs/${encodeURIComponent(name)}`);
   if (!r?.ok) {
     const msg = (r && r.data && r.data.message) || (r && r.error) || '未知错误';
@@ -2020,7 +2786,11 @@ async function addOrgMember() {
 }
 
 async function removeOrgMember(orgName, username) {
-  if (!confirm(`将 ${username} 移出组织 ${orgName}？`)) return;
+  if (!(await askConfirm({
+    title: '移出成员',
+    desc: `将 ${username} 移出组织 ${orgName}？`,
+    okText: '移出',
+  }))) return;
   const r = await window.api.call('DELETE', `/api/v1/orgs/${orgName}/members/${username}`);
   if (r?.ok) { toast('已移出', true); await loadOrgMembers(); }
   else toast('操作失败：' + ((r?.data?.message) || r?.error || ''), false);
@@ -2072,7 +2842,11 @@ async function removeCollab() {
 async function removeCollabOne(full, username) {
   if (!full || !username) return;
   const [owner, repo] = full.split('/');
-  if (!confirm(`取消 ${username} 对 ${full} 的授权？`)) return;
+  if (!(await askConfirm({
+    title: '取消授权',
+    desc: `取消 ${username} 对 ${full} 的授权？`,
+    okText: '取消授权',
+  }))) return;
   const r = await window.api.call('DELETE', `/api/v1/repos/${owner}/${repo}/collaborators/${username}`);
   if (r?.ok) { toast('已取消授权', true); await loadCollabs(); }
   else toast('操作失败：' + ((r?.data?.message) || r?.error || ''), false);
@@ -2130,10 +2904,12 @@ async function loadUsers() {
   if (!r || !r.ok || !r.data?.length) {
     tbody.innerHTML = '<tr><td colspan="6" class="empty">暂无用户（或服务未启动）</td></tr>';
     userStats = {};
+    userCache = [];
     return;
   }
   // 统计拉取与渲染并行：先画主表（仓库数/最近活动稍后补），避免大团队时卡屏
   userStats = {};
+  userCache = r.data;
   tbody.innerHTML = r.data.map(x => renderUserRow(x)).join('');
   $('statUsers').textContent = r.data.length;
   for (const x of r.data.slice(0, 50)) { // 大团队时前 50 个拉统计，超出显示 "—"
@@ -2150,30 +2926,41 @@ async function loadUsers() {
   }
 }
 
-/** 一行：用户名(可点开下钻) / 邮箱 / 角色 / 仓库数 / 最近活动；操作按钮挂在角色列下 */
+/** 一行：用户名(可点开下钻) / 邮箱 / 角色 / 仓库数 / 最近活动；行内只留高频「改密」，其余收进「更多」菜单 */
 function renderUserRow(x) {
   const role = x.login_disabled
     ? '<span class="pill" style="color:var(--danger)">已锁定</span>'
     : (x.is_admin ? '<span class="pill ok">管理员</span>' : '<span class="pill">成员</span>');
   const ops = [
-    '<button class="btn btn-default btn-sm" data-act="pwd">改密</button>',
-    `<button class="btn btn-default btn-sm" data-act="role">${x.is_admin ? '设为成员' : '设为管理员'}</button>`,
-    `<button class="btn btn-default btn-sm" data-act="lock">${x.login_disabled ? '解锁' : '锁定'}</button>`,
-    '<button class="btn btn-default btn-sm" data-act="token" title="生成可用于推送的访问 token">生成 token</button>',
-    '<button class="btn btn-danger btn-sm" data-act="del">删除</button>'
+    '<button class="btn btn-default btn-sm" data-act="pwd" title="设置新密码">改密</button>',
+    '<button class="btn btn-default btn-sm" data-act="more" title="更多操作"><span class="icon i-gear"></span></button>',
   ].join('');
   return `
     <tr>
       <td><a href="javascript:void(0)" onclick="showUserDetail('${ghEsc(x.login)}')" style="color:var(--primary)"><b>${escapeHtml(x.login)}</b></a></td>
       <td>${escapeHtml(x.email)}</td>
       <td>${role}
-        <div class="gh-user-actions" data-u="${ghEsc(x.login)}" data-admin="${x.is_admin ? 1 : 0}" data-lock="${x.login_disabled ? 1 : 0}" style="display:flex;gap:4px;margin-top:4px;flex-wrap:wrap">
+        <div class="gh-user-actions row-actions" data-u="${ghEsc(x.login)}" data-admin="${x.is_admin ? 1 : 0}" style="display:flex;gap:4px;margin-top:4px">
           ${ops}
         </div>
       </td>
       <td data-stat="repos">…</td>
       <td data-stat="latest">…</td>
     </tr>`;
+}
+
+/** 用户行「更多」菜单：编辑资料 / 角色 / 锁定 / token / 删除 */
+function userMoreMenu(anchor, login, isAdmin) {
+  const u = userCache.find(x => x.login === login);
+  const locked = !!(u && u.login_disabled);
+  openMenu(anchor, [
+    { label: '编辑资料', icon: 'i-users', onClick: () => userEditProfile(login) },
+    { label: isAdmin ? '设为成员' : '设为管理员', icon: 'i-shield', onClick: () => userToggleRole(login, isAdmin) },
+    { label: locked ? '解锁' : '锁定', icon: 'i-lock', onClick: () => userToggleLock(login) },
+    { label: '生成 token', icon: 'i-copy', title: '生成可用于推送的访问 token', onClick: () => userGenerateToken(login) },
+    'sep',
+    { label: '删除用户', icon: 'i-trash', danger: true, onClick: () => delUser(login) },
+  ]);
 }
 
 /** 统计拉完回填「仓库数 / 最近活动」两列 */
@@ -2188,7 +2975,7 @@ function fillUserStatCells(login) {
   if (latest) latest.textContent = st.latest ? fmtDate(new Date(st.latest)) : '无活动记录';
 }
 
-/** 事件委托：用户行上的 改密 / 角色 / 锁定 按钮 */
+/** 事件委托：用户行上的 改密 / 更多 按钮 */
 document.addEventListener('click', async (e) => {
   const btn = e.target.closest('.gh-user-actions button[data-act]');
   if (!btn || !$('userTable')?.contains(btn)) return;
@@ -2196,11 +2983,50 @@ document.addEventListener('click', async (e) => {
   const login = wrap.dataset.u;
   const isAdmin = wrap.dataset.admin === '1';
   if (btn.dataset.act === 'pwd') return userChangePwd(login);
-  if (btn.dataset.act === 'role') return userToggleRole(login, isAdmin, btn);
-  if (btn.dataset.act === 'lock') return userToggleLock(login, btn);
-  if (btn.dataset.act === 'del') return delUser(login);
-  if (btn.dataset.act === 'token') return userGenerateToken(login);
+  if (btn.dataset.act === 'more') return userMoreMenu(btn, login, isAdmin);
 });
+
+// ============== 用户资料编辑（邮箱 / 全名） ==============
+let userCache = [];   // 最近一次 admin users 列表（编辑资料预填用）
+let userProfileTarget = '';
+
+/** 打开资料编辑卡：从缓存的用户列表预填 */
+async function userEditProfile(login) {
+  const u = userCache.find(x => x.login === login);
+  if (!u) return toast('找不到该用户，请刷新后重试', false);
+  userProfileTarget = login;
+  $('userProfileName').textContent = login;
+  $('userProfileEmail').value = u.email || '';
+  $('userProfileFullName').value = u.full_name || '';
+  $('userProfileCard').style.display = '';
+  $('userProfileMsg').textContent = '';
+}
+
+/** 保存资料（PATCH admin/users/{login}，即时生效） */
+async function saveUserProfile() {
+  if (!userProfileTarget) return;
+  const email = $('userProfileEmail').value.trim();
+  const fullName = $('userProfileFullName').value.trim();
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return toast('邮箱格式不合法', false);
+  }
+  const body = { email, full_name: fullName };
+  const r = await window.api.call('PATCH', `/api/v1/admin/users/${userProfileTarget}`, body);
+  const msg = $('userProfileMsg');
+  if (r?.ok) {
+    if (msg) { msg.textContent = '已保存'; msg.style.color = 'var(--success)'; setTimeout(() => { msg.textContent = ''; }, 2500); }
+    toast(`@${userProfileTarget} 的资料已更新`, true);
+    await loadUsers();
+  } else {
+    if (msg) { msg.textContent = '保存失败：' + ((r?.data && (r.data.message || '')) || r?.error || ''); msg.style.color = 'var(--danger)'; }
+  }
+}
+
+function hideUserProfile() {
+  userProfileTarget = '';
+  const card = $('userProfileCard');
+  if (card) card.style.display = 'none';
+}
 
 /** 改密：新密码在输入框里给，走 CLI（OpenAPI 改不了别人的密码） */
 async function userChangePwd(login) {
@@ -2218,7 +3044,7 @@ async function userChangePwd(login) {
 }
 
 /** 角色：管理员 ↔ 成员（PUT admin/users，即时生效） */
-async function userToggleRole(login, isAdmin, btn) {
+async function userToggleRole(login, isAdmin) {
   const r = await window.api.call('PATCH', `/api/v1/admin/users/${login}`, { is_admin: !isAdmin });
   if (r?.ok) {
     toast(isAdmin ? `${login} 已降级为成员` : `${login} 已升为管理员`, true);
@@ -2226,10 +3052,10 @@ async function userToggleRole(login, isAdmin, btn) {
   } else toast('操作失败：' + ((r && r.error) || '未知错误'), false);
 }
 
-/** 锁定：禁/启登录（login_disabled），不影响已有会话直到下次登录 */
-async function userToggleLock(login, btn) {
-  const wrap = btn.closest('.gh-user-actions');
-  const locked = wrap.dataset.lock === '1';
+/** 锁定：禁/启登录（login_disabled），不影响已有会话直到下次登录；锁定态从 userCache 读取 */
+async function userToggleLock(login) {
+  const u = userCache.find(x => x.login === login);
+  const locked = !!(u && u.login_disabled);
   const res = await window.api.call('PATCH', `/api/v1/admin/users/${login}`, { login_disabled: !locked });
   if (res?.ok) toast(locked ? `${login} 已解锁` : `${login} 已锁定（下次登录被拒）`, true);
   else toast('操作失败：' + ((res && res.error) || '未知错误'), false);
@@ -2269,10 +3095,19 @@ async function createUser() {
   const username = $('newUser').value.trim();
   const pwd = $('newPwd').value;
   const email = $('newEmail').value.trim();
-  if (!username) return toast('请输入用户名', false);
-  if (!email) return toast('请输入邮箱', false);
+  clearFieldErr('newUser'); clearFieldErr('newPwd'); clearFieldErr('newEmail');
+  if (!username) { fieldErr('newUser', '请输入用户名'); return; }
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(username)) {
+    fieldErr('newUser', '用户名只能用字母 / 数字开头，可含 . _ -（Gitea 命名规则）');
+    return;
+  }
+  if (!email) { fieldErr('newEmail', '请输入邮箱（同事找回密码 / 接收通知用）'); return; }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    fieldErr('newEmail', '邮箱格式看起来不对，形如 name@example.com');
+    return;
+  }
   const pw = await window.api.validatePassword(pwd);
-  if (!pw.ok) return toast('密码不符合策略：' + pw.reason, false);
+  if (!pw.ok) { fieldErr('newPwd', '密码不符合策略：' + pw.reason); return; }
   const btn = $('btnCreateUser');
   if (btn.disabled) return;
   btn.disabled = true;
@@ -2282,9 +3117,12 @@ async function createUser() {
       username, password: pwd, email, send_notify: false
     });
     if (r.ok) {
-      toast('用户已创建', true);
+      // 初始密码直接复制进剪贴板 + 给出登录地址：发同事这件事一步完成
+      try { await navigator.clipboard.writeText(pwd); } catch {}
+      const host = String(config.domain || '').trim() || '127.0.0.1';
       $('newUser').value = $('newPwd').value = $('newEmail').value = '';
       await loadUsers();
+      toast(`用户已创建！登录地址 http://${host}:${config.giteaPort || 3000} ，初始密码已复制到剪贴板，可直接发给同事`, true);
     } else {
       toast('失败：' + (r.error || ''), false);
     }
@@ -2327,7 +3165,12 @@ async function userGenerateToken(login) {
 }
 
 async function delUser(name) {
-  if (!confirm(`确认删除用户 ${name}？`)) return;
+  if (!(await askConfirm({
+    title: '删除用户',
+    desc: `删除用户 ${name}？该用户将无法登录 Gitea。`,
+    okText: '删除',
+    danger: true,
+  }))) return;
   const r = await window.api.call('DELETE', `/api/v1/admin/users/${name}`);
   if (r.ok) { toast('已删除', true); await loadUsers(); }
   else toast('删除失败：' + (r.error || ''), false);
@@ -2555,10 +3398,30 @@ async function ghSetAppMode(on) {
   await loadGithub();
 }
 
+/** 生成随机 Webhook Secret：填入输入框（转为明文可见）并复制到剪贴板。
+ *  用户不再需要自己发明 secret——粘贴到 GitHub 仓库 / 组织的 Webhook 设置即可 */
+async function ghGenerateWebhookSecret() {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  const secret = Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
+  const input = $('ghWebhookSecret');
+  if (input) { input.type = 'text'; input.value = secret; }
+  try {
+    await navigator.clipboard.writeText(secret);
+    toast('已生成随机 Secret 并复制——请粘贴到 GitHub 仓库 / 组织的 Webhook 设置，再点「保存并生效」', true);
+  } catch {
+    toast('已生成随机 Secret（已填入输入框，可手动复制）——粘贴到 GitHub 侧后点「保存并生效」', true);
+  }
+}
+
 async function ghWebhookSave() {
   const port = $('ghWebhookPort').value.trim();
   const secret = $('ghWebhookSecret').value.trim();
-  if (port && !/^\d+$/.test(port)) return toast('端口必须是数字', false);
+  clearFieldErr('ghWebhookPort');
+  if (port && (!/^\d+$/.test(port) || +port < 1 || +port > 65535)) {
+    fieldErr('ghWebhookPort', '端口必须是 1-65535 的数字，默认 8399');
+    return;
+  }
   const patch = {
     githubWebhookEnabled: $('ghWebhookEnabled').checked,
     githubWebhookAutoSync: $('ghWebhookAutoSync').checked
@@ -2645,6 +3508,9 @@ async function loadGithub() {
   $('ghExpiredHint').style.display = 'none';
   ghAuthTab('pat');
   ghLoadAccessPanel();
+  // 默认同步间隔（新建拉取/推送镜像用；可保存为长期默认）
+  const pi = $('cfgMirrorPullInt'); if (pi && !pi.value) pi.value = config.githubPullMirrorInterval || '10m';
+  const po = $('cfgMirrorPushInt'); if (po && !po.value) po.value = config.githubPushMirrorInterval || '8h';
   const st = await window.api.githubStatus();
   if (!st || !st.ok) {
     $('ghLoggedOut').style.display = '';
@@ -2666,6 +3532,19 @@ async function loadGithub() {
   }
 }
 
+/** 保存镜像默认同步间隔（新建镜像时生效） */
+async function saveMirrorIntervals() {
+  const pull = $('cfgMirrorPullInt').value.trim() || '10m';
+  const push = $('cfgMirrorPushInt').value.trim() || '8h';
+  const bad = (v) => !/^(\d+\s*[smhd])+$/i.test(v);
+  if (bad(pull) || bad(push)) return toast('间隔格式：10m / 1h / 8h / 24d 等（数字+单位）', false);
+  const r = await window.api.setConfig({ githubPullMirrorInterval: pull, githubPushMirrorInterval: push });
+  if (r && !r.ok) return toast('保存失败：' + (r.error || '未知错误'), false);
+  config.githubPullMirrorInterval = pull;
+  config.githubPushMirrorInterval = push;
+  toast(`默认间隔已保存：拉取 ${pull} / 推送 ${push}`, true);
+}
+
 function renderGhAccount(user, unverified, appMode) {
   const img = $('ghAvatar');
   if (user && user.avatarData) { img.src = user.avatarData; img.style.visibility = ''; }
@@ -2683,17 +3562,24 @@ function renderGhAccount(user, unverified, appMode) {
   if (!scopes.length) {
     el.innerHTML = '<span class="pill warn" title="fine-grained Token 不回报权限范围；若私有仓库不可见，请改用 classic Token">权限未知</span>';
   } else {
-    el.innerHTML = scopes.map(s => `<span class="pill">${ghEsc(s)}</span>`).join('') +
-      (scopes.some(s => s === 'repo' || s.startsWith('repo:')) ? '' : '<span class="pill warn" title="缺少 repo 权限，无法读写私有仓库">缺 repo</span>');
+    // 原始 scope 名进 title（可复制可核对），可见文案用中文
+    const scopeLabel = { repo: '仓库读写', delete_repo: '删除仓库', workflow: 'Workflow', user: '账号', gist: 'Gist', 'admin:org': '组织管理' };
+    el.innerHTML = scopes.map(s => `<span class="pill" title="${ghEsc(s)}">${ghEsc(scopeLabel[s] || s)}</span>`).join('') +
+      (scopes.some(s => s === 'repo' || s.startsWith('repo:')) ? '' : '<span class="pill warn" title="缺少 repo 权限，无法读写私有仓库">缺仓库权限</span>');
   }
 }
 
 async function ghLogin() {
   const btns = [...document.querySelectorAll('#ghLoggedOut .btn')];
   const token = $('ghToken').value.trim();
+  clearFieldErr('ghToken');
   if (!token) {
-    toast('请先粘贴 Token', false);
-    $('ghToken').focus();
+    fieldErr('ghToken', '请先粘贴 Token');
+    return;
+  }
+  // 与主进程同一套前缀规则：提前拦截，免得用户等 1-5 秒网络验证后才收到报错
+  if (!/^(ghp_|gho_|ghu_|ghs_|github_pat_)/.test(token)) {
+    fieldErr('ghToken', 'Token 格式不对：应以 ghp_ / gho_ / github_pat_ 开头。可点下方「获取 Token」按钮去 GitHub 生成（权限已预选）');
     return;
   }
   // 验证中：按钮进加载态，避免"点了没反应"的观感
@@ -2723,9 +3609,9 @@ async function ghLogout() {
   const cfg = await window.api.getConfig();
   const inAppMode = cfg && cfg.githubAuthMode === 'app';
   const msg = inAppMode
-    ? '退出 GitHub 登录？将清除 PAT/OAuth Token，并把凭据模式切回 PAT。\n（GitHub App 凭据保留，随时可在页签里重新勾选启用）'
-    : '退出 GitHub 账号？本地保存的 Token 将被清除。';
-  if (!confirm(msg)) return;
+    ? '将清除 PAT/OAuth Token，并把凭据模式切回 PAT（GitHub App 凭据保留，随时可在页签里重新勾选启用）。'
+    : '本地保存的 Token 将被清除。';
+  if (!(await askConfirm({ title: '退出 GitHub 登录', desc: msg, okText: '退出', danger: true }))) return;
   if (inAppMode) {
     const r = await window.api.setConfig({ githubAuthMode: 'pat' });
     if (!r || !r.ok) return toast('切回 PAT 模式失败：' + ((r && r.error) || '未知错误'), false);
@@ -2762,7 +3648,8 @@ function renderGhRepos() {
   const tbody = $('ghRepoTable');
   $('ghMoreWrap').style.display = ghHasMore && !q ? '' : 'none';
   if (!list.length) {
-    tbody.innerHTML = `<tr><td colspan="6" class="empty">${q ? '没有匹配的仓库' : '账号下还没有仓库'}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="6" class="empty">${q ? '没有匹配的仓库'
+      : '账号下还没有仓库——点上方「+ 新建仓库」即可创建，或用下方「手动镜像」把任意 Git 地址拉到内网'}</td></tr>`;
     return;
   }
   tbody.innerHTML = list.map(x => `
@@ -2773,31 +3660,50 @@ function renderGhRepos() {
       <td>${x.stars}</td>
       <td>${x.pushedAt ? ghEsc(x.pushedAt.slice(0, 10)) : '—'}</td>
       <td><div class="gh-actions">
-        <button class="btn btn-default btn-sm" title="备份到内网（私有仓库也支持）" onclick="ghPull('${ghEsc(x.fullName)}')">拉取</button>
-        <button class="btn btn-default btn-sm" title="内网同名仓库 → GitHub（目标不存在会自动创建）" onclick="ghPush('${ghEsc(x.fullName)}')">推送</button>
+        <button class="btn btn-default btn-sm" title="备份到内网（含私有仓库，默认每 10 分钟自动同步）" onclick="ghPull('${ghEsc(x.fullName)}', this)">拉取</button>
+        <button class="btn btn-default btn-sm" title="内网同名仓库 → GitHub（目标不存在会自动创建，提交后自动同步）" onclick="ghPush('${ghEsc(x.fullName)}', this)">推送</button>
         <button class="btn btn-default btn-sm" title="在浏览器打开" onclick="ghOpenRepo('${ghEsc(x.htmlUrl)}')"><span class="icon i-external"></span></button>
         <button class="btn btn-danger btn-sm" onclick="ghDelete('${ghEsc(x.fullName)}')">删除</button>
       </div></td>
     </tr>`).join('');
 }
 
-async function ghPull(fullName) {
+async function ghPull(fullName, btn) {
   const info = ghRepos.find(x => x.fullName === fullName);
+  if (btn) { btn.disabled = true; btn.textContent = '拉取中…'; }
   toast('正在创建拉取镜像…');
-  const r = await window.api.githubMirrorPull({
-    cloneUrl: info ? info.cloneUrl : `https://github.com/${fullName}.git`,
-    name: fullName.split('/')[1],
-    isPrivate: info ? info.private : true
-  });
-  if (r.ok) toast(`拉取镜像已创建：内网 ${r.repo}（每 10 分钟自动同步）`, true);
-  else toast('失败：' + r.error, false);
+  try {
+    const r = await window.api.githubMirrorPull({
+      cloneUrl: info ? info.cloneUrl : `https://github.com/${fullName}.git`,
+      name: fullName.split('/')[1],
+      isPrivate: info ? info.private : true
+    });
+    if (r.ok) {
+      toast(`拉取镜像已创建：内网 ${r.repo}（每 10 分钟自动同步）`, true);
+      // 让「镜像同步」页与仓库详情的下一次加载拿到最新状态
+      loadMirrorSync();
+    } else {
+      toast('失败：' + r.error, false);
+    }
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '拉取'; }
+  }
 }
 
-async function ghPush(fullName) {
+async function ghPush(fullName, btn) {
+  if (btn) { btn.disabled = true; btn.textContent = '推送中…'; }
   toast('正在配置推送镜像…');
-  const r = await window.api.githubMirrorPush({ fullName });
-  if (r.ok) toast(`推送镜像已就绪：内网 ${r.local} → ${r.remote}（提交后自动同步）`, true);
-  else toast('失败：' + r.error, false);
+  try {
+    const r = await window.api.githubMirrorPush({ fullName });
+    if (r.ok) {
+      toast(`推送镜像已就绪：内网 ${r.local} → ${r.remote}（提交后自动同步）`, true);
+      loadMirrorSync();
+    } else {
+      toast('失败：' + r.error, false);
+    }
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '推送'; }
+  }
 }
 
 function ghOpenRepo(url) {
@@ -2805,8 +3711,13 @@ function ghOpenRepo(url) {
 }
 
 async function ghDelete(fullName) {
-  if (!confirm(`确认删除 GitHub 上的 ${fullName}？\n\n仓库将被永久删除，此操作不可恢复！`)) return;
-  if (!confirm(`再次确认：真的要永久删除 ${fullName} 吗？`)) return;
+  if (!(await askConfirm({
+    title: '删除 GitHub 仓库',
+    desc: `GitHub 上的 ${fullName} 将被永久删除，此操作不可恢复。`,
+    okText: '永久删除',
+    danger: true,
+    requireText: fullName,
+  }))) return;
   const r = await window.api.githubDeleteRepo(fullName);
   if (r.ok) { toast(`已删除 ${fullName}`, true); await ghLoadRepos(1); }
   else toast('删除失败：' + r.error, false);
@@ -2819,7 +3730,12 @@ function ghToggleCreate() {
 
 async function ghCreateRepo() {
   const name = $('ghNewName').value.trim();
-  if (!name) return toast('请填写仓库名', false);
+  clearFieldErr('ghNewName');
+  if (!name) { fieldErr('ghNewName', '请填写仓库名'); return; }
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) {
+    fieldErr('ghNewName', 'GitHub 仓库名只能用字母 / 数字开头，可含 . _ -');
+    return;
+  }
   const r = await window.api.githubCreateRepo({
     name,
     isPrivate: $('ghNewPrivate').checked,
@@ -2841,37 +3757,44 @@ async function ghCreateRepo() {
 async function pullMirror() {
   const src = $('mirrorSrc').value.trim();
   if (!src) return toast('请填写源仓库地址', false);
+  const interval = $('cfgMirrorPullInt').value.trim() || '10m';
   const m = src.match(/^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/);
   if (m) {
     // GitHub 源：走主进程通道，已登录时自动带 Token（私有仓库也能拉）
     const r = await window.api.githubMirrorPull({
       cloneUrl: src,
       name: $('mirrorName').value.trim() || m[2],
-      isPrivate: true
+      isPrivate: true,
+      interval
     });
-    if (r.ok) toast(`拉取镜像已添加：内网 ${r.repo}，10 分钟内首次同步`, true);
+    if (r.ok) toast(`拉取镜像已添加：内网 ${r.repo}，${interval} 内首次同步`, true);
     else toast('失败：' + r.error, false);
     return;
   }
   const r = await window.api.call('POST', '/api/v1/repos/migrate', {
     clone_addr: src,
     repo_name: $('mirrorName').value || undefined,
-    mirror: true, private: true
+    mirror: true, mirror_interval: interval, private: true
   });
-  if (r.ok) toast('拉取镜像已添加，10 分钟内自动同步', true);
+  if (r.ok) toast(`拉取镜像已添加，${interval} 内自动同步`, true);
   else toast('失败：' + ((r.data && r.data.message) || r.error || ''), false);
 }
 
 async function pushMirror() {
   const [owner, repo] = $('pushTarget').value.split('/').map(s => s.trim());
-  if (!owner || !repo) return toast('请填 owner/repo 格式', false);
+  clearFieldErr('pushTarget');
+  if (!owner || !repo) {
+    fieldErr('pushTarget', '请填 owner/repo 格式，例如 myteam/myrepo');
+    return;
+  }
   const dest = $('pushDest').value.trim();
   if (!dest) return toast('请填写目标地址', false);
+  const interval = $('cfgMirrorPushInt').value.trim() || '8h';
   // github.com 目标且已登录时，主进程会把凭据嵌进地址（私有仓库也能推）
   const auth = await window.api.githubAuthUrl(dest);
   const url = (auth && auth.ok) ? auth.url : dest;
   const r = await window.api.call('POST', `/api/v1/repos/${owner}/${repo}/push_mirrors`, {
-    interval: '8h', remote_address: url, sync_on_commit: true, push_update: true
+    interval, remote_address: url, sync_on_commit: true, push_update: true
   });
   if (r.ok) toast('推送镜像已添加，提交后自动同步', true);
   else toast('失败：' + ((r.data && r.data.message) || r.error || ''), false);
@@ -3072,8 +3995,17 @@ async function loadBackups() {
   const r = await window.api.backupList();
   if (!r) return;
   $('backupDir').textContent = r.dir || '-';
+  const bd = $('cfgBackupDir'); if (bd && document.activeElement !== bd) bd.value = config.backupDir || '';
   $('cfgAutoEnabled').value = String(!!config.autoBackupEnabled);
-  $('cfgAutoPreset').value = config.autoBackupPreset || 'weekly';
+  const preset = $('cfgAutoPreset');
+  // 自定义 cron 非空 → 下拉切到「自定义」并展开表达式输入框
+  if (config.autoBackupCron && preset) {
+    preset.value = 'custom';
+  } else if (preset && !['daily', 'weekly', 'monthly'].includes(preset.value)) {
+    preset.value = 'weekly';
+  }
+  onBackupPresetChange();
+  const cron = $('cfgAutoCron'); if (cron) cron.value = config.autoBackupCron || '';
   $('cfgAutoKeep').value = config.autoBackupKeep || 10;
   $('cfgCopyEnabled').value = String(!!config.backupCopyEnabled);
   $('cfgCopyPath').value = config.backupCopyPath || '';
@@ -3085,7 +4017,7 @@ async function loadBackups() {
     $('lastAutoBackup').textContent = '尚未执行过自动备份';
   }
   const tbody = $('backupTable');
-  if (!r.items?.length) { tbody.innerHTML = '<tr><td colspan="5" class="empty">暂无备份</td></tr>'; return; }
+  if (!r.items?.length) { tbody.innerHTML = '<tr><td colspan="5" class="empty">暂无备份——点上方「开始备份」创建第一份</td></tr>'; return; }
   tbody.innerHTML = r.items.map(b => `
     <tr>
       <td><code>${escapeHtml(b.name)}</code></td>
@@ -3094,7 +4026,7 @@ async function loadBackups() {
       <td><span id="bakCheck_${ghEsc(b.name)}" style="font-size:12px">未校验</span></td>
       <td><div class="gh-actions">
         <button class="btn btn-default btn-sm" title="校验 gzip 完整性 + 成员 + MANIFEST" onclick="verifyBackupOne('${ghEsc(b.name)}','${b.path.replace(/\\/g, '\\\\')}')">校验</button>
-        <button class="btn btn-default btn-sm" onclick="doRestore('${b.path.replace(/\\/g, '\\\\')}')">恢复</button>
+        <button class="btn btn-default btn-sm" onclick="doRestore('${b.path.replace(/\\/g, '\\\\')}', this)">恢复</button>
         <button class="btn btn-danger btn-sm" onclick="doDeleteBackup('${b.path.replace(/\\/g, '\\\\')}')">删除</button>
       </div></td>
     </tr>`).join('');
@@ -3114,9 +4046,16 @@ async function verifyBackupOne(name, path) {
   toast(`${name} 校验通过（${r.members} 个成员）`, true);
 }
 
-/** 恢复前先校验一次，损坏的备份不覆盖数据库 */
-async function doRestore(path) {
-  if (!confirm('恢复将停止 Gitea 服务并覆盖当前数据库，确认继续？')) return;
+/** 恢复一键到底：先校验（损坏的备份不覆盖数据库）→ 恢复（按钮 busy + 过程提示实时显示每一步）
+ *  → 成功后自动走与「启动服务」相同的链路重启服务，不用再手动点启动 */
+async function doRestore(path, btn) {
+  if (btn && btn.disabled) return;
+  if (!(await askConfirm({
+    title: '恢复备份',
+    desc: '恢复将停止 Gitea 服务并覆盖当前数据库；恢复前会自动备份当前状态，完成后自动重启服务。',
+    okText: '开始恢复',
+    danger: true,
+  }))) return;
   const v = await window.api.backupVerify(path);
   if (v && !v.ok) {
     toast('恢复中断：备份不完整（' + (v.error || '未知原因') + '），请换一份或重新备份', false);
@@ -3125,15 +4064,28 @@ async function doRestore(path) {
   const name = String(path).split(/[\\/]/).pop();
   const cell = $('bakCheck_' + name);
   if (cell && v && v.ok) cell.innerHTML = '<span class="pill ok">完整</span>';
-  const r = await window.api.backupRestore(path);
-  if (r.ok) {
-    let msg = '恢复完成，请点顶部「启动服务」';
-    if (r.preRecoveryBackup) msg += `\n恢复前快照：${r.preRecoveryBackup}`;
-    toast(msg, true);
-  } else {
-    toast('恢复失败：' + (r.error || ''), false);
+  if (btn) { btn.disabled = true; btn.textContent = '恢复中…'; }
+  const prog = $('backupProgress');
+  svcBusy = true;   // 服务状态轮询期间不覆盖空闲摘要
+  if (prog) prog.textContent = '正在恢复备份…';
+  try {
+    const r = await window.api.backupRestore(path);
+    if (r.ok) {
+      const sr = await runServiceStart();
+      const ok = !!(sr && sr.ok);
+      let msg = ok ? '恢复完成，服务已自动重启' : '恢复完成，但服务未能自动启动——请点顶部「启动服务」';
+      if (r.preRecoveryBackup) msg += `\n恢复前快照：${r.preRecoveryBackup}`;
+      toast(msg, ok);
+    } else {
+      toast('恢复失败：' + (r.error || ''), false);
+      if (prog) prog.textContent = '';
+    }
+  } finally {
+    svcBusy = false;
+    if (btn) { btn.disabled = false; btn.textContent = '恢复'; }
+    if (prog) prog.textContent = '';
+    await refreshStatus();
   }
-  await refreshStatus();
 }
 
 /** 顺序校验全部备份并标记状态 */
@@ -3158,7 +4110,11 @@ async function cleanupBackups() {
   const maxGb = parseFloat($('bakMaxGb').value) || 0;
   const maxBytes = maxGb > 0 ? Math.floor(maxGb * 1073741824) : 0;
   const desc = `保留最新 ${keep} 份${maxGb > 0 ? `、总大小 ≤ ${maxGb} GB` : ''}`;
-  if (!confirm(`确认按规则清理旧备份？（${desc}，最新一份始终保留）`)) return;
+  if (!(await askConfirm({
+    title: '清理旧备份',
+    desc: `按规则清理旧备份：${desc}，最新一份始终保留。`,
+    okText: '清理',
+  }))) return;
   const r = await window.api.backupCleanup({ keep, maxTotalBytes: maxBytes });
   if (r?.ok) {
     toast(`清理完成：删除 ${r.removed.length} 份，释放 ${fmtSize(r.freed)}`, true);
@@ -3171,6 +4127,9 @@ async function cleanupBackups() {
 async function doBackup() {
   $('btnDoBackup').disabled = true;
   $('btnDoBackup').textContent = '备份中…';
+  const prog = $('backupProgress');
+  svcBusy = true;   // 服务状态轮询期间不覆盖空闲摘要
+  if (prog) prog.textContent = '正在备份…';
   try {
     const r = await window.api.backupCreate();
     if (r.ok) {
@@ -3182,35 +4141,97 @@ async function doBackup() {
     }
     await loadBackups();
   } finally {
+    svcBusy = false;
     $('btnDoBackup').disabled = false;
     $('btnDoBackup').textContent = '开始备份';
+    if (prog) prog.textContent = '';
   }
 }
 
 async function doDeleteBackup(path) {
-  if (!confirm('确认删除此备份？')) return;
+  if (!(await askConfirm({
+    title: '删除备份',
+    desc: '确认删除此备份文件？',
+    okText: '删除',
+    danger: true,
+  }))) return;
   const r = await window.api.backupDelete(path);
   if (r.ok) { toast('已删除', true); await loadBackups(); }
   else toast('删除失败：' + (r.error || ''), false);
 }
 
 async function saveAutoBackup() {
-  await window.api.setConfig({
+  const preset = $('cfgAutoPreset').value;
+  const cronVal = preset === 'custom' ? $('cfgAutoCron').value.trim() : '';
+  if (preset === 'custom' && cronVal && !/^\S+\s+\S+\s+\S+\s+\S+\s+\S+$/.test(cronVal)) {
+    return toast('cron 表达式需为 5 段（分 时 日 月 周），例如 0 3 * * *', false);
+  }
+  const r = await window.api.setConfig({
     autoBackupEnabled: $('cfgAutoEnabled').value === 'true',
-    autoBackupPreset: $('cfgAutoPreset').value,
+    autoBackupPreset: preset,
+    autoBackupCron: cronVal,
     autoBackupKeep: parseInt($('cfgAutoKeep').value) || 10,
     backupCopyEnabled: $('cfgCopyEnabled').value === 'true',
     backupCopyPath: $('cfgCopyPath').value.trim(),
     backupCopyKeep: parseInt($('cfgCopyKeep').value) || 12
   });
-  toast('自动备份设置已保存，调度器已重启');
+  if (r && !r.ok) return toast('保存失败：' + (r.error || '未知错误'), false);
+  Object.assign(config, {
+    autoBackupEnabled: $('cfgAutoEnabled').value === 'true',
+    autoBackupPreset: preset, autoBackupCron: cronVal,
+    backupCopyEnabled: $('cfgCopyEnabled').value === 'true',
+    backupCopyPath: $('cfgCopyPath').value.trim(),
+    backupCopyKeep: parseInt($('cfgCopyKeep').value) || 12
+  });
+  toast('自动备份设置已保存，调度器已按新计划重载');
 }
 
-async function runNow() {
+/** 一键开启自动备份：套用推荐配置（每天凌晨 3 点、保留最近 10 份）并立即生效，
+ *  不用逐项理解「频率 / 保留份数 / cron」这些概念——想再细调随时改表单 */
+async function enableAutoBackupPreset() {
+  $('cfgAutoEnabled').value = 'true';
+  $('cfgAutoPreset').value = 'daily';
+  onBackupPresetChange();
+  $('cfgAutoKeep').value = 10;
+  await saveAutoBackup();
+  toast('自动备份已开启：每天凌晨 3 点自动打包数据库与配置，保留最近 10 份', true);
+}
+
+/** 备份频率下拉切换：custom 时展开 cron 表达式输入框 */
+function onBackupPresetChange() {
+  const row = $('cfgAutoCronRow');
+  if (row) row.style.display = $('cfgAutoPreset').value === 'custom' ? '' : 'none';
+}
+
+/** 保存备份目录（立即生效：手动备份 / 定时备份 / 清理都按新目录读写，旧目录文件不动） */
+async function saveBackupDir() {
+  const dir = $('cfgBackupDir').value.trim();
+  const r = await window.api.setConfig({ backupDir: dir });
+  if (r && !r.ok) return toast('保存失败：' + (r.error || '未知错误'), false);
+  config.backupDir = dir;
+  const msg = $('backupDirMsg');
+  if (msg) { msg.textContent = '已保存，立即生效'; msg.style.color = 'var(--success)'; setTimeout(() => { msg.textContent = ''; }, 2500); }
+  toast('备份目录已保存：' + (dir || '（默认 AppData 目录）'), true);
+  await loadBackups();
+}
+
+/** 在资源管理器打开当前备份目录 */
+async function openBackupDir() {
+  const r = await window.api.backupOpenDir();
+  if (r && !r.ok) toast('打开失败：' + (r.error || ''), false);
+}
+
+async function runNow(btn) {
+  if (btn) { btn.disabled = true; btn.textContent = '执行中…'; }
   toast('开始执行自动备份...', 'warn');
-  const r = await window.api.schedulerRunNow();
-  if (r.ok) { toast('自动备份执行完成', true); await loadBackups(); }
-  else toast('执行失败：' + (r.error || ''), false);
+  try {
+    const r = await window.api.schedulerRunNow();
+    if (r.ok) { toast('自动备份执行完成', true); await loadBackups(); }
+    else if (r.skipped) toast('上一次备份仍在进行中，已跳过本次请求——等它完成后再看结果即可', false);
+    else toast('执行失败：' + (r.error || ''), false);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '立即跑一次'; }
+  }
 }
 
 // ============== 日志 ==============
@@ -3226,7 +4247,7 @@ async function refreshLogs() {
   err.forEach(l => lines.push({ kind: 'err', text: l }));
   const view = $('logView');
   if (!lines.length) {
-    view.innerHTML = '<span class="placeholder">暂无日志 —— 启动服务后，Gitea 的运行输出会实时出现在这里</span>';
+    view.innerHTML = '<span class="placeholder">暂无日志，启动服务后实时输出会出现在这里</span>';
   } else {
     view.innerHTML = lines.map(l =>
       l.kind === 'err'
@@ -3234,8 +4255,6 @@ async function refreshLogs() {
         : `<span>[out]</span> ${escapeHtml(l.text)}\n`
     ).join('');
   }
-  $('logStdoutCount').textContent = out.length;
-  $('logStderrCount').textContent = err.length;
   view.scrollTop = view.scrollHeight;
 }
 function autoRefreshToggle() {
@@ -3248,7 +4267,11 @@ function autoRefreshToggle() {
   }
 }
 async function clearLogs() {
-  if (!confirm('清空 Gitea 日志缓冲？')) return;
+  if (!(await askConfirm({
+    title: '清空日志缓冲',
+    desc: '清空当前缓冲区里的 Gitea 运行日志？',
+    okText: '清空',
+  }))) return;
   const r = await window.api.clearLogs();
   if (r?.ok) { toast('已清空', true); await refreshLogs(); }
   else toast('清空失败', false);
@@ -3303,14 +4326,23 @@ async function viewLogFile(name) {
 }
 
 async function truncateLogFile(name) {
-  if (!confirm(`截断 ${name}？\n\n只保留最近 2000 行，其余历史内容将丢失。`)) return;
+  if (!(await askConfirm({
+    title: '截断日志文件',
+    desc: `截断 ${name}？只保留最近 2000 行，其余历史内容将丢失。`,
+    okText: '截断',
+  }))) return;
   const r = await window.api.truncateFileLog(name);
   if (r?.ok) { toast(`${name} 已截断（保留 ${r.kept} 行）`, true); await loadLogFiles(); }
   else toast('截断失败：' + (r?.error || ''), false);
 }
 
 async function deleteLogFile(name) {
-  if (!confirm(`确认删除日志文件 ${name}？`)) return;
+  if (!(await askConfirm({
+    title: '删除日志文件',
+    desc: `删除日志文件 ${name}？`,
+    okText: '删除',
+    danger: true,
+  }))) return;
   const r = await window.api.deleteLogFile(name);
   if (r?.ok) { toast(`已删除 ${name}`, true); await loadLogFiles(); }
   else toast('删除失败：' + (r?.error || ''), false);
@@ -3393,8 +4425,10 @@ async function giteaInstallInit() {
           $('giteaInstallProgress').style.display = 'none';
           $('giteaInstallDownload').disabled = false;
           $('giteaInstallDownload').innerHTML = '<span class="icon i-check"></span> 已安装';
-          toast('Gitea 已就绪，可启动服务', true);
+          toast('下载完成，正在自动初始化并启动服务…', true);
           setTimeout(giteaInstallInit, 800);
+          // 一键到底：下载完成自动接续完整启动链路（已在运行时会优雅返回「已在运行」）
+          setTimeout(() => { runServiceStart(); }, 900);
           break;
         case 'upgrade-start':
           toast(`开始升级 Gitea (${payload.from} → ${payload.to})`, 'warn');
@@ -3414,17 +4448,24 @@ async function giteaInstallStart() {
   $('giteaInstallProgress').style.display = 'block';
   $('giteaInstallBar').style.width = '0%';
   $('giteaInstallStatus').textContent = '准备下载…';
+  const failHint = () => {
+    // 全部镜像失败时不只留一句报错：给出「选本地文件」这条现成的出路
+    const st = $('giteaInstallStatus');
+    if (st) st.textContent = '所有镜像均失败：可点「选择本地 gitea.exe」用你手动下载的文件，或稍后重试';
+  };
   try {
     const r = await window.api.giteaInstallDownload();
     if (!r?.ok) {
       toast('下载失败：' + (r?.error || '未知错误'), false);
       $('giteaInstallDownload').disabled = false;
       $('giteaInstallDownload').textContent = '⬇ 重试下载';
+      failHint();
     }
   } catch (e) {
     toast('下载异常：' + e.message, false);
     $('giteaInstallDownload').disabled = false;
     $('giteaInstallDownload').textContent = '⬇ 重试下载';
+    failHint();
   }
 }
 
@@ -3435,8 +4476,10 @@ async function giteaInstallOpenDir() {
 async function giteaInstallPick() {
   const r = await window.api.giteaInstallPick();
   if (r?.ok) {
-    toast('已选用本地 gitea.exe', true);
+    toast('已选用本地 gitea.exe，正在自动初始化并启动服务…', true);
     setTimeout(giteaInstallInit, 500);
+    // 与一键下载同款闭环：本地文件就位后自动接续启动链路
+    setTimeout(() => { runServiceStart(); }, 700);
   } else if (!r?.canceled) {
     toast('选用失败：' + (r?.error || ''), false);
   }
@@ -3585,6 +4628,35 @@ async function refreshPgCfg() {
   const btnStop = document.getElementById('btnPgStop');
   if (btnStart) btnStart.disabled = pgOk;
   if (btnStop) btnStop.disabled = !pgOk;
+  ensurePgSuperPwd();
+}
+
+/** PG 超级用户口令：懒加载（进 PG 页才取），显示/隐藏切换 */
+async function ensurePgSuperPwd() {
+  const el = $('pgSuperPwd');
+  if (!el || el.value) return;
+  const r = await window.api.pgCredentials();
+  if (r?.ok) el.value = r.pgSuperPassword || '(未生成，先完成初始化)';
+}
+
+function togglePgSuperPwd() {
+  const el = $('pgSuperPwd');
+  if (!el) return;
+  el.type = el.type === 'password' ? 'text' : 'password';
+  const btn = el.nextElementSibling;
+  if (btn) btn.textContent = el.type === 'password' ? '显示' : '隐藏';
+}
+
+async function copyPgSuperPwd() {
+  await ensurePgSuperPwd();
+  const el = $('pgSuperPwd');
+  if (!el?.value || el.value.startsWith('(未生成')) return toast('超级密码尚未生成', false);
+  try {
+    await navigator.clipboard.writeText(el.value);
+    toast('postgres 超级密码已复制', true);
+  } catch {
+    toast('复制失败，请「显示」后手动选中', false);
+  }
 }
 
 /** 启动 PG（幂等：已初始化时只拉起服务）；进度走安装卡的进度条 */
@@ -3601,11 +4673,16 @@ async function pgStartNow() {
   }
 }
 
-/** 停止 PG（pg_ctl -m fast）；Gitea 还在跑时先提醒 */
+/** 停止 PG（pg_ctl -m fast）；Gitea 还在跑时先确认（依赖关系在确认弹窗里说明，不常驻页面） */
 async function pgStopNow() {
   const st = await window.api.serviceStatus();
   if (st && st.gitea && st.gitea.running) {
-    if (!confirm('Gitea 服务正在运行，停止 PG 会导致 Gitea 数据库连接中断。\n确定继续停止 PostgreSQL 吗？')) return;
+    if (!(await askConfirm({
+      title: '停止 PostgreSQL',
+      desc: 'Gitea 服务正在运行，停止 PG 会导致 Gitea 数据库连接中断。确定继续吗？',
+      okText: '停止 PG',
+      danger: true,
+    }))) return;
   }
   const btn = $('btnPgStop');
   btnLoading(btn, '停止中…');
@@ -3649,8 +4726,34 @@ async function pgInstallOpenDir() {
   await window.api.pgInstallOpenDir();
 }
 
+/** 保存 pg_dump 工具路径（备份/恢复立即生效；清空 = 恢复自动探测） */
+async function savePgDumpPath() {
+  const p = $('cfgPgDumpPath').value.trim();
+  const r = await window.api.setConfig({ pgDumpPath: p });
+  if (r && !r.ok) return toast('保存失败：' + (r.error || '未知错误'), false);
+  config.pgDumpPath = p;
+  const hint = $('pgDumpHint');
+  if (hint) hint.textContent = p ? '已手动指定' : '未指定（自动探测内置 / 已安装的 PG）';
+  toast(p ? 'pg_dump 路径已保存，备份/恢复立即使用' : '已清除，恢复自动探测', true);
+}
+
+/** 文件选择对话框挑 pg_dump.exe */
+async function pgPickDump() {
+  const r = await window.api.pgPickDump();
+  if (r && r.ok && r.path) $('cfgPgDumpPath').value = r.path;
+}
+
+async function clearPgDumpPath() {
+  $('cfgPgDumpPath').value = '';
+  await savePgDumpPath();
+}
+
 async function giteaInstallUpgrade() {
-  if (!confirm('升级 Gitea 会重启服务，并保留旧版本为 .bak。是否继续？')) return;
+  if (!(await askConfirm({
+    title: '升级 Gitea',
+    desc: '升级会重启服务，旧版本保留为 .bak。',
+    okText: '继续升级',
+  }))) return;
   const st = await window.api.giteaInstallStatus();
   if (!st?.installed) return toast('未安装 Gitea，无法升级', false);
   const target = await askText({
@@ -3670,7 +4773,11 @@ async function giteaInstallUpgrade() {
 }
 
 async function giteaInstallRollback() {
-  if (!confirm('回滚会恢复 .bak 版本，是否继续？')) return;
+  if (!(await askConfirm({
+    title: '回滚 Gitea',
+    desc: '回滚会恢复 .bak 版本，是否继续？',
+    okText: '回滚',
+  }))) return;
   const r = await window.api.giteaInstallRollback();
   if (r?.ok) {
     toast('已回滚', true);
@@ -3798,7 +4905,11 @@ async function updDownload() {
   $('updBtnDownload').disabled = false;
 }
 async function updInstall() {
-  if (!confirm('安装更新将关闭应用并重启，确认？')) return;
+  if (!(await askConfirm({
+    title: '安装更新',
+    desc: '安装更新将关闭应用并重启。',
+    okText: '安装并重启',
+  }))) return;
   const r = await window.api.updaterInstall();
   if (!r?.ok) toast('安装失败：' + (r?.error || ''), false);
 }
@@ -3834,8 +4945,8 @@ async function loadGiteaCfg() {
 }
 
 function renderGiteaCfgForm(schema, values) {
-  // 分组排序：常用 → 安全 → 服务 → 高级
-  const sectionOrder = ['server', 'service', 'mailer', 'webhook', 'attachment', 'lfs', 'session', 'picture', 'api', 'log', 'security', 'other'];
+  // 分组排序：站点 → 常用 → 安全 → 服务 → 高级
+  const sectionOrder = ['app', 'server', 'repository', 'service', 'mailer', 'webhook', 'attachment', 'lfs', 'session', 'picture', 'api', 'log', 'security', 'other'];
   const html = [];
   for (const section of sectionOrder) {
     const keys = schema[section];
@@ -3941,7 +5052,11 @@ async function saveGiteaCfg() {
 }
 
 async function giteaManualRestart() {
-  if (!confirm('立即重启 Gitea？运行中的 SSH / Web 连接会短暂中断')) return;
+  if (!(await askConfirm({
+    title: '重启 Gitea',
+    desc: '立即重启 Gitea？运行中的 SSH / Web 连接会短暂中断。',
+    okText: '重启',
+  }))) return;
   $('giteaCfgStatus').textContent = '重启中…';
   const r = await window.api.giteaRestart();
   if (r?.ok) {
@@ -3952,6 +5067,16 @@ async function giteaManualRestart() {
     toast('重启失败：' + (r?.error || r?.msg || ''), false);
     $('giteaCfgStatus').textContent = '重启失败：' + (r?.error || r?.msg || '');
   }
+}
+
+/** 随机生成 32 位十六进制会话密钥填入 [security] SECRET_KEY（不自动保存，用户确认后点「保存并重启」） */
+function giteaCfgGenSecret() {
+  const el = $('cfg_security_SECRET_KEY');
+  if (!el) return toast('请先加载 Gitea 配置', false);
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  el.value = Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
+  toast('已生成新密钥（尚未保存）；保存并重启后所有登录会话将失效', 'warn');
 }
 
 // ============== 系统信息卡（Windows 版本 + 调度状态） ==============
@@ -4013,4 +5138,7 @@ async function loadSystemInfo() {
     console.error('[init]', e);
     toast('初始化失败：' + e.message, false);
   }
+  // 服务状态轻轮询：崩溃 / 被外部停掉时，状态点与「服务未运行」横幅能及时跟上，
+  // 不用等用户切换页面或点按钮才发现。窗口隐藏到托盘时跳过，避免空转。
+  setInterval(() => { if (!document.hidden && !svcBusy) refreshStatus(); }, 10000);
 })();
