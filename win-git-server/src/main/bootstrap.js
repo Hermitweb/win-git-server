@@ -108,7 +108,7 @@ async function ensureGiteaPortFree() {
 // ---------- Gitea 安装锁 ----------
 
 /**
- * 确保 app.ini 里有 INSTALL_LOCK = true，让 Gitea 跳过 Web 安装向导。
+ * 确保 app.ini 里有 INSTALL_LOCK，让 Gitea 跳过 Web 安装向导。
  *
  * 关键：INSTALL_LOCK 必须写在 **[security]** 段里（放在文件顶部不生效！）。
  * 放错位置的后果：Gitea 会以"未安装"模式启动（弹出 Web 安装向导，
@@ -116,14 +116,16 @@ async function ensureGiteaPortFree() {
  * 并且所有 `gitea admin ...` 子命令都会报
  * "Unable to load config file for a installed Gitea instance" 直接退出。
  *
- * 幂等：已有则不重复写；旧的（错误位置的）顶层写法会被清掉。
+ * 幂等：[security] 里已有 INSTALL_LOCK（无论 true/false）→ 尊重现值不重复写。
+ * false 是用户在「Gitea 配置」页显式解锁（会重新进安装向导，风险自担），
+ * 首启 here 只负责首次写入 true。
  */
 function ensureInstallLock(iniPath) {
   if (!fs.existsSync(iniPath)) return false;
   const txt = fs.readFileSync(iniPath, 'utf8');
 
-  // 已经有 [security] 段的 INSTALL_LOCK → 什么都不用做
-  if (/^\[security\][^\[]*?^\s*INSTALL_LOCK\s*=\s*true/m.test(txt)) return false;
+  // 已经有 [security] 段的 INSTALL_LOCK → 什么都不用做（尊重现值）
+  if (/^\[security\][^\[]*?^\s*INSTALL_LOCK\s*=/m.test(txt)) return false;
 
   // 清掉历史遗留的顶层 INSTALL_LOCK（位置错了，写了也白写）
   let out = txt.replace(/^[ \t]*INSTALL_LOCK[ \t]*=.*\r?\n?/m, '');
@@ -341,18 +343,20 @@ const TOKEN_NAME = 'wingitserver-ui';
  *
  * 之前这里存的是随机字符串，Gitea 根本不认识 → 界面上所有接口 401。
  */
-async function ensureApiToken() {
+async function ensureApiToken(force = false) {
   const dataDir = gitea.getDataDir();
   const iniPath = path.join(dataDir, 'app.ini');
   if (!fs.existsSync(iniPath)) return { ok: false, error: 'app.ini 不存在' };
 
   const user = pickAdminUser(store.get('adminUser'));
 
-  // 已有 Token 且能用 → 复用
-  const cur = String(store.get('giteaApiToken') || '').trim();
-  if (cur) {
-    const ok = await verifyApiToken(cur);
-    if (ok) return { ok: true, token: cur, reused: true };
+  // 已有 Token 且能用 → 复用（force=true 时跳过：凭据卡「重新生成」走这里轮换）
+  if (!force) {
+    const cur = String(store.get('giteaApiToken') || '').trim();
+    if (cur) {
+      const ok = await verifyApiToken(cur);
+      if (ok) return { ok: true, token: cur, reused: true };
+    }
   }
 
   // 生成新的（名字冲突时加后缀）
@@ -542,6 +546,8 @@ function credentialsSummary() {
   return {
     adminUser: store.get('adminUser'),
     adminPassword: store.get('adminPassword'),
+    // 面板的 API Token 也在凭据卡展示（显示/复制/重生成一条龙），泄漏自救不再需要碰配置文件
+    giteaToken: store.get('giteaApiToken'),
     pgHost: store.get('pgHost'),
     pgPort: store.get('pgPort'),
     pgUser: store.get('pgUser'),

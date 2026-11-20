@@ -74,6 +74,25 @@ test('listBackups 只识别 .tar.gz', () => {
   assert.ok(items.every(i => i.name.endsWith('.tar.gz')), '不应包含非 .tar.gz');
 });
 
+test('backupDir 可配置：store.backupDir 优先，空 = 旧默认（备份页改目录立即生效）', () => {
+  const store = require('../src/main/store');
+  const custom = path.join(tmpRoot, 'custom-backups');
+  fs.ensureDirSync(custom);
+  try {
+    store.set('backupDir', custom);
+    assert.equal(backup.backupDir(), custom, '应使用自定义备份目录');
+    // listBackups 也跟随：在自定义目录里塞一个备份
+    const p = path.join(custom, 'gitea-backup-x.tar.gz');
+    fs.writeFileSync(p, 'x');
+    const items = backup.listBackups();
+    assert.ok(items.some(i => i.name === 'gitea-backup-x.tar.gz'), 'listBackups 应读自定义目录');
+  } finally {
+    store.set('backupDir', '');  // 还原，避免污染其他用例
+  }
+  assert.equal(backup.backupDir(), path.join(fakeHome, 'AppData', 'Roaming', 'WinGitServer', 'backups'),
+    '清空配置后应回到默认目录');
+});
+
 test('清理临时目录', () => {
   fs.removeSync(tmpRoot);
 });

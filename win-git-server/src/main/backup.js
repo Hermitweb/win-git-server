@@ -1,5 +1,6 @@
 // 备份 / 恢复：PG 数据库 dump + 配置文件，打成单个 tar.gz
 const { spawn, spawnSync } = require('child_process');
+const net = require('net');
 const path = require('path');
 const fs = require('fs-extra');
 const os = require('os');
@@ -8,14 +9,58 @@ const secret = require('./secret-store');
 const gitea = require('./gitea');
 const archiver = require('archiver');
 
+// ---------- 恢复进度事件（与 bootstrap.js 同款模式）----------
+// 恢复是长操作（停服务 → 快照 → 解压 → 重建库），主进程桥接后渲染端实时显示每一步
+const listeners = [];
+function onEvent(cb) { listeners.push(cb); return () => { const i = listeners.indexOf(cb); if (i >= 0) listeners.splice(i, 1); }; }
+function emitStep(msg) { for (const cb of listeners.slice()) { try { cb(msg); } catch {} } }
+
+/** TCP 探测：PG 端口能否连通（能连通 = 在跑） */
+function probePg(host, port, timeoutMs = 2000) {
+  return new Promise(resolve => {
+    const sock = new net.Socket();
+    let done = false;
+    const finish = ok => { if (done) return; done = true; sock.destroy(); resolve(ok); };
+    sock.setTimeout(timeoutMs);
+    sock.once('connect', () => finish(true));
+    sock.once('timeout', () => finish(false));
+    sock.once('error', () => finish(false));
+    sock.connect(port, host);
+  });
+}
+
+/**
+ * 备份 / 恢复都依赖 PG 在跑；服务整体停止时直接执行只会得到一句难懂的
+ * psql connection refused。这里先探测，没跑就自动拉起（initDataAndStart 幂等），
+ * 拉不起来给出明确的人话指引，而不是让用户对着 psql 报错猜。
+ */
+async function ensurePgRunning() {
+  const host = store.get('pgHost') || '127.0.0.1';
+  const port = Number(store.get('pgPort')) || 5432;
+  if (await probePg(host, port)) return;
+  emitStep('PostgreSQL 未启动，正在自动启动…');
+  const pgInstaller = require('./pg-installer');
+  const r = await pgInstaller.initDataAndStart();
+  if (!r || !r.ok) {
+    throw new Error(`PostgreSQL 未能自动启动：${(r && r.error) || '未知原因'}——请到「PostgreSQL」页检查（安装 / 启动）后再重试`);
+  }
+  if (!(await probePg(host, port))) {
+    throw new Error('PostgreSQL 启动后端口仍未就绪，请稍候重试，或到「PostgreSQL」页查看状态');
+  }
+}
+
 function backupDir() {
-  const dir = path.join(os.homedir(), 'AppData', 'Roaming', 'WinGitServer', 'backups');
+  // 可配置（备份页「备份目录」）：空 = 沿用旧默认，老用户升级后行为不变
+  const dir = String(store.get('backupDir') || '').trim()
+    || path.join(os.homedir(), 'AppData', 'Roaming', 'WinGitServer', 'backups');
   fs.ensureDirSync(dir);
   return dir;
 }
 
-// 探测 pg_dump.exe 路径
+// 探测 pg_dump.exe 路径：pgDumpPath（PG 页手动指定）→ pgBinPath 同级 → 内置 → Program Files
 function findPgDump() {
+  const custom = String(store.get('pgDumpPath') || '').trim();
+  if (custom && fs.existsSync(custom)) return custom;
   if (store.get('pgBinPath')) {
     const p = path.join(store.get('pgBinPath'), 'pg_dump.exe');
     if (fs.existsSync(p)) return p;
@@ -69,14 +114,18 @@ function run(cmd, args, envExtra = {}) {
  */
 async function createBackup() {
   const pgDump = findPgDump();
-  if (!pgDump) throw new Error('找不到 pg_dump.exe，请在系统设置里指定 PostgreSQL bin 目录');
+  if (!pgDump) throw new Error('找不到 pg_dump.exe，请在「PostgreSQL」页指定 pg_dump 工具路径');
+
+  // PG 必须在跑才能导出；服务整体停止时自动拉起 PG（每步事件已接入渲染端提示）
+  await ensurePgRunning();
 
   const file = path.join(backupDir(), `gitea-backup-${timestamp()}.tar.gz`);
   const output = fs.createWriteStream(file);
   const archive = archiver('tar', { gzip: true });
   archive.pipe(output);
 
-  // 1) 数据库 dump
+  // 1) 数据库 dump（数据量越大耗时越久，让用户知道没有卡死）
+  emitStep('正在导出数据库…');
   const sqlFile = path.join(os.tmpdir(), `gitea-db-${Date.now()}.sql`);
   await run(pgDump, [
     '-h', store.get('pgHost'),
@@ -106,6 +155,7 @@ async function createBackup() {
   };
   archive.append(JSON.stringify(manifest, null, 2), { name: 'MANIFEST.json' });
 
+  emitStep('正在打包归档…');
   await archive.finalize();
   await new Promise(r => output.on('close', r));
   fs.removeSync(sqlFile);
@@ -115,6 +165,7 @@ async function createBackup() {
   // 异地副本：复制一份到 NAS 另一个目录（失败不影响主备份成功）
   let nasCopy = null;
   if (store.get('backupCopyEnabled')) {
+    emitStep('正在复制 NAS 异地副本…');
     try {
       nasCopy = copyToNas(file);
     } catch (e) {
@@ -175,12 +226,17 @@ async function restoreBackup(backupFile) {
   if (!psql) throw new Error('找不到 psql.exe');
   if (!fs.existsSync(backupFile)) throw new Error('备份文件不存在');
 
+  // PG 必须在跑才能重建数据库；服务整体停止时自动拉起（失败则不动 Gitea，原样返回）
+  await ensurePgRunning();
+
   // 停止 gitea（恢复期间不能有连接）
+  emitStep('正在停止 Gitea 服务…');
   gitea.stop();
 
   // 先把当前数据库存一份 pre-backup（防止新备份也半坏）
   // 即使失败也要继续走恢复（用户已经主动确认要恢复了），仅返回路径供用户手动查找
   let preRecoveryBackup = null;
+  emitStep('正在保存恢复前快照（当前数据先存一份）…');
   try {
     const r = await createBackup();
     preRecoveryBackup = r.file;
@@ -194,9 +250,11 @@ async function restoreBackup(backupFile) {
 
   try {
     // 解压（Windows 10 1803+ 自带 bsdtar）
+    emitStep('正在解压备份文件…');
     await run('tar', ['-xzf', backupFile, '-C', tmpDir]);
 
     // 重建数据库
+    emitStep('正在重建并导入数据库（数据量越大耗时越久）…');
     const pgHost = store.get('pgHost');
     const pgPort = String(store.get('pgPort'));
     const pgUser = store.get('pgUser');
@@ -210,6 +268,7 @@ async function restoreBackup(backupFile) {
       '-f', path.join(tmpDir, 'gitea-db.sql')]);
 
     // 恢复 app.ini
+    emitStep('正在恢复配置文件…');
     const iniInBackup = path.join(tmpDir, 'app.ini');
     if (fs.existsSync(iniInBackup)) {
       fs.copySync(iniInBackup, path.join(gitea.getDataDir(), 'app.ini'), { overwrite: true });
@@ -302,4 +361,4 @@ function totalFreed(items, removedNames) {
   return items.filter(i => removedNames.includes(i.name)).reduce((s, i) => s + i.size, 0);
 }
 
-module.exports = { createBackup, listBackups, restoreBackup, deleteBackup, backupDir, verifyBackup, cleanupBackups };
+module.exports = { createBackup, listBackups, restoreBackup, deleteBackup, backupDir, verifyBackup, cleanupBackups, onEvent };

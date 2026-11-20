@@ -273,3 +273,106 @@ test('readConfig 文件不存在时返回 buildDefaults', () => {
   assert.deepStrictEqual(r.server, r.server);
   assert.strictEqual(r.server.HTTP_PORT, 3000);
 });
+
+// ============================================================
+// v1.2.8：fill-only 合并（applyIniFill）+ 顶层键（app 节）支持
+// ============================================================
+
+test('applyIniFill 只补缺失键，不覆盖已有值', () => {
+  const existing = `[service]
+DISABLE_REGISTRATION = false
+
+[log]
+LEVEL = Debug
+`;
+  const merged = giteaConfig.applyIniFill(existing, {
+    service: { DISABLE_REGISTRATION: true, ENABLE_CACHE_AVATAR: true },
+    log: { LEVEL: 'Info', MODE: 'file' },
+    repository: { DEFAULT_BRANCH: 'main' }
+  });
+  assert.match(merged, /^DISABLE_REGISTRATION = false$/m, '已有值不能被 fill 覆盖');
+  assert.match(merged, /^LEVEL = Debug$/m);
+  assert.match(merged, /^ENABLE_CACHE_AVATAR = true$/m, '缺失键应被补上');
+  assert.match(merged, /^MODE = file$/m);
+  assert.match(merged, /^DEFAULT_BRANCH = main$/m);
+  assert.match(merged, /\[repository\]/, '缺失 section 应被追加');
+});
+
+test('applyIni 顶层键（app 节）替换 + 缺失插入到首个 [section] 之前', () => {
+  const existing = `APP_NAME = Old
+RUN_MODE = prod
+
+[server]
+HTTP_PORT = 3000
+`;
+  const merged = giteaConfig.applyIni(existing, { app: { APP_NAME: 'New' } });
+  assert.match(merged, /^APP_NAME = New$/m, '已有顶层键应被替换');
+  assert.match(merged, /^RUN_MODE = prod$/m, '未列出的顶层键保留');
+  const merged2 = giteaConfig.applyIni('[server]\nHTTP_PORT = 3000\n', { app: { APP_NAME: 'X' } });
+  const firstSec = merged2.search(/^\[/m);
+  const idx = merged2.indexOf('APP_NAME = X');
+  assert.ok(idx !== -1 && idx < firstSec, '新增顶层键必须插在第一个 [section] 之前');
+});
+
+test('readConfig 把顶层键读进 app 节', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wgs-app-'));
+  const iniPath = path.join(tmpDir, 'app.ini');
+  fs.writeFileSync(iniPath, 'APP_NAME = SiteName\n\n[server]\nHTTP_PORT = 3000\n', 'utf8');
+  const r = giteaConfig.readConfig(iniPath);
+  assert.strictEqual(r.app.APP_NAME, 'SiteName');
+  // 顶层无 APP_NAME → schema default
+  fs.writeFileSync(iniPath, '[server]\nHTTP_PORT = 3000\n', 'utf8');
+  assert.strictEqual(giteaConfig.readConfig(iniPath).app.APP_NAME, 'WinGitServer');
+  fs.removeSync(tmpDir);
+});
+
+test('writeConfig 写入 app 节 → 落到 ini 顶层，readConfig 能读回', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wgs-app2-'));
+  const iniPath = path.join(tmpDir, 'app.ini');
+  giteaConfig.writeConfig(iniPath, { app: { APP_NAME: 'RoundTrip' } });
+  const txt = fs.readFileSync(iniPath, 'utf8');
+  assert.match(txt, /^APP_NAME = RoundTrip$/m);
+  assert.strictEqual(giteaConfig.readConfig(iniPath).app.APP_NAME, 'RoundTrip');
+  fs.removeSync(tmpDir);
+});
+
+test('store 驱动键双向联动：可编辑且在 STORE_KEY_SYNC 反向同步映射里', () => {
+  // v1.2.8 二轮起这些键不再 readOnly：配置页编辑会反向同步进 store
+  for (const k of ['DOMAIN', 'HTTP_PORT', 'SSH_DOMAIN', 'SSH_PORT', 'SSH_LISTEN_PORT', 'START_SSH_SERVER']) {
+    assert.ok(!giteaConfig.SCHEMA.server[k].readOnly, `server.${k} 应可编辑`);
+    assert.ok(giteaConfig.STORE_KEY_SYNC[`server.${k}`], `server.${k} 应在 STORE_KEY_SYNC 映射里`);
+  }
+  assert.equal(giteaConfig.STORE_KEY_SYNC['app.APP_NAME'], 'appName');
+  assert.equal(giteaConfig.STORE_KEY_SYNC['server.DOMAIN'], 'domain');
+  assert.equal(giteaConfig.STORE_KEY_SYNC['server.SSH_DOMAIN'], 'domain');
+  assert.equal(giteaConfig.STORE_KEY_SYNC['lfs.PATH'], 'lfsPath');
+  assert.equal(giteaConfig.STORE_KEY_SYNC['repository.ROOT'], 'repoRoot');
+  // security 两项可编辑（配置页受保护交互）
+  assert.ok(!giteaConfig.SCHEMA.security.INSTALL_LOCK.readOnly, 'INSTALL_LOCK 应可编辑');
+  assert.ok(!giteaConfig.SCHEMA.security.SECRET_KEY.readOnly, 'SECRET_KEY 应可编辑');
+  // LFS 键归位到 [lfs] 节（Gitea 实际读取位置）
+  assert.ok(giteaConfig.SCHEMA.lfs.START_SERVER, 'LFS_START_SERVER 应迁到 [lfs].START_SERVER');
+  assert.ok(!giteaConfig.SCHEMA.server.LFS_START_SERVER, '[server] 下不应再有 LFS_START_SERVER');
+});
+
+test('extractStoreSync：抽出 store 补丁 + SSH 端口一致性 / 端口范围校验', () => {
+  const ok = giteaConfig.extractStoreSync({
+    app: { APP_NAME: 'Site' },
+    server: { DOMAIN: '10.0.0.1', SSH_DOMAIN: '10.0.0.1', HTTP_PORT: 3100, SSH_PORT: 2323, SSH_LISTEN_PORT: 2323, START_SSH_SERVER: false },
+    lfs: { PATH: 'Z:/lfs' },
+    repository: { ROOT: 'Z:/repos' },
+    service: { DISABLE_REGISTRATION: false }
+  });
+  assert.deepStrictEqual(ok.patch, {
+    appName: 'Site', domain: '10.0.0.1', giteaPort: 3100,
+    sshPort: 2323, startSshServer: false, lfsPath: 'Z:/lfs', repoRoot: 'Z:/repos'
+  });
+  assert.equal(ok.errors.length, 0);
+
+  const mismatch = giteaConfig.extractStoreSync({ server: { SSH_PORT: 2222, SSH_LISTEN_PORT: 2323 } });
+  assert.equal(mismatch.errors.length, 1, 'SSH 两端口不一致应报错');
+
+  const badPort = giteaConfig.extractStoreSync({ server: { HTTP_PORT: 0 } });
+  assert.equal(badPort.errors.length, 1, '端口 0 应报错');
+  assert.equal(Object.keys(badPort.patch).length, 0, '非法端口不应进 patch');
+});

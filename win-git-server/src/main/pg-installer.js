@@ -276,11 +276,13 @@ async function useLocalZip(srcPath) {
 // 自动 initdb + 启动 + 创建 gitea 用户 + 创建 gitea 数据库
 // 让"装完即用"：用户点启动 Gitea 时如果 PG 没起来，调用 ensureRunning() 自动拉起
 function getDataDir() {
-  // 优先用 store.pgBinPath 同级 data；否则放 userData/wingit-pgdata
   const store = require('./store');
-  const custom = store.get('pgBinPath');
-  if (custom) return path.join(path.dirname(custom), 'data');
-  // 放 %APPDATA%\WinGitServer\pgdata
+  // 显式配置（系统设置 → 数据目录，变更走 dataDir:change 迁移，要求 PG 已停止）
+  const custom = String(store.get('pgDataDir') || '').trim();
+  if (custom) return custom;
+  // 其次用 store.pgBinPath 同级 data；默认放 %APPDATA%\WinGitServer\pgdata
+  const binOverride = store.get('pgBinPath');
+  if (binOverride) return path.join(path.dirname(binOverride), 'data');
   const appData = process.env.APPDATA || process.env.USERPROFILE || os.tmpdir();
   return path.join(appData, 'WinGitServer', 'pgdata');
 }
@@ -517,10 +519,12 @@ module.exports = {
   useLocalZip,
   getStatus,
   getPgDir,
+  getDataDir,
   getPgExePath,
   getInstalledVersion,
   initDataAndStart,
   stopPgServer,
   detectInstalledVersion,
+  isPortOpen,
   onEvent
 };

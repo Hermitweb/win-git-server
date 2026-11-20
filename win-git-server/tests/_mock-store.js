@@ -6,6 +6,9 @@ const schema = {
   pgHost: {}, pgPort: {}, pgUser: {}, pgPassword: {}, pgDatabase: {},
   pgBinPath: {}, pgInitialized: {}, pgSuperPassword: {}, bootstrapAt: {},
   repoRoot: {}, lfsPath: {}, attachmentPath: {}, avatarPath: {},
+  appName: {}, backupDir: {}, autoBackupCron: {}, pgDumpPath: {},
+  giteaWorkPath: {}, pgDataDir: {},
+  githubPullMirrorInterval: {}, githubPushMirrorInterval: {},
   githubToken: {}, githubUser: {}, adminUser: {}, adminPassword: {},
   githubOauthClientId: {}, githubOauthClientSecret: {}, githubAuthMode: {},
   githubAppId: {}, githubAppClientId: {}, githubAppClientSecret: {},
@@ -18,7 +21,8 @@ const schema = {
   giteaApiToken: {}, installed: {}, installedAt: {},
   giteaInstalledVersion: {}, pgInstalledVersion: {},
   firewallRule: {}, firewallOk: {}, firewallError: {},
-  autoStartOnLaunch: {}, autoOpenBrowser: {}, openedBrowserOnce: {}
+  autoStartOnLaunch: {}, autoOpenBrowser: {}, openedBrowserOnce: {},
+  firstRunDoneDismissed: {}
 };
 module.exports = {
   get: (k) => data[k],

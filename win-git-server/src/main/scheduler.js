@@ -55,6 +55,25 @@ function matchesCron(expr, date = new Date()) {
          dow.has(date.getDay());
 }
 
+/** 校验 5 段 cron（自定义备份计划用）：合法返回 null，非法返回人话错误 */
+function validateCron(expr) {
+  const parts = String(expr || '').trim().split(/\s+/);
+  if (parts.length !== 5) return '需为 5 段表达式（分 时 日 月 周），例如 0 3 * * *';
+  const fields = [
+    ['分钟', 0, 59], ['小时', 0, 23], ['日', 1, 31], ['月', 1, 12], ['星期', 0, 6]
+  ];
+  for (let i = 0; i < 5; i++) {
+    const [name, min, max] = fields[i];
+    try {
+      const set = parseField(parts[i], min, max);
+      if (!set || set.size === 0) return `${name}字段「${parts[i]}」不匹配任何值`;
+    } catch (e) {
+      return `${name}字段「${parts[i]}」无效`;
+    }
+  }
+  return null;
+}
+
 // ============================================================
 // 任务调度引擎
 // ============================================================
@@ -207,6 +226,7 @@ function status() {
 module.exports = {
   PRESETS,
   matchesCron,
+  validateCron,
   parseField,
   runOnce,
   start,

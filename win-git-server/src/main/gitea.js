@@ -27,18 +27,28 @@ function getGiteaBin() {
 }
 
 function getDataDir() {
-  const dir = path.join(
+  // 可配置（系统设置 → 数据目录，含 app.ini / logs / custom / data）；
+  // 变更必须走 dataDir:change 迁移（Gitea 停止后搬目录），空 = 默认 WinGitServer 家目录
+  const custom = String(store.get('giteaWorkPath') || '').trim();
+  const dir = custom || path.join(
     process.env.APPDATA || process.env.USERPROFILE,
     'WinGitServer'
   );
-  fs.ensureDirSync(dir);
+  try { fs.ensureDirSync(dir); } catch (e) { /* NAS 掉线等：返回路径让上层报可读的错误 */ }
   return dir;
 }
 
 /**
- * 生成 app.ini 到数据目录
- * 由 store + gitea-config 用户配置驱动，用户无需手改
- * 已存在的 app.ini 中用户手动添加的键会被保留（merge 模式）
+ * 生成 / 合并 app.ini 到数据目录。
+ * 键分两层（配置页编辑与启动模板不再互相覆盖）：
+ *   - forced：store 驱动的键（域名/端口/DB/存储路径/APP_NAME），每次启动从 store 重写——
+ *     系统设置 / 存储设置页是这些值的唯一事实来源；
+ *   - fill：默认值键，仅当 ini 中不存在时写入（applyIniFill）——
+ *     用户在「Gitea 配置」页改过的值（注册开关、日志级别、LFS 上限等）永久生效。
+ * PROTOCOL / ROOT_URL 特例：读现值——自定义过（反代地址 / https）就保留，
+ *   仍是自动拼接模式（http(s)://host:port/）就跟随域名+端口重算（IP 变化自动更新）。
+ * INSTALL_LOCK 不在这里写：首启由 bootstrap.ensureInstallLock 写入 [security]，
+ *   之后尊重 ini 现值（配置页可以受控切换）。
  */
 function writeAppIni() {
   const dataDir = getDataDir();
@@ -46,84 +56,66 @@ function writeAppIni() {
   const s = store.store;
   // domain 首启由 bootstrap 探测填入；兜底 127.0.0.1（仅本机可访问）
   const domain = String(s.domain || '').trim() || '127.0.0.1';
-  // 找到 shell 就写死路径，Gitea 跑 git hooks 时不再报 SCRIPT_TYPE 告警
+  // 找到 shell 就写死路径，Gitea 跑 git hooks 时不再报 SCRIPT_TYPE 告警（Gitea 从顶层键读 SCRIPT_TYPE）
   const shell = detectShell();
-  const scriptType = shell ? `\nSCRIPT_TYPE = ${shell}` : '';
 
-  // 内部固定配置（来自主 store）
-  const baseContent = `APP_NAME = WinGitServer
-RUN_MODE = prod${scriptType}
+  const iniExists = fs.existsSync(iniPath);
+  const existing = iniExists ? fs.readFileSync(iniPath, 'utf8') : '';
+  const prevServer = iniExists ? (giteaConfig.parseIni(existing).server || {}) : {};
 
-[server]
-PROTOCOL = http
-DOMAIN = ${domain}
-ROOT_URL = http://${domain}:${s.giteaPort}/
-HTTP_PORT = ${s.giteaPort}
-SSH_DOMAIN = ${domain}
-SSH_PORT = ${s.sshPort}
-SSH_LISTEN_PORT = ${s.sshPort}
-START_SSH_SERVER = ${s.startSshServer ? 'true' : 'false'}
+  // PROTOCOL / ROOT_URL：https 或自定义 ROOT_URL 都来自 ini 现值（配置页可改）
+  const proto = String(prevServer.PROTOCOL || '').trim().toLowerCase() === 'https' ? 'https' : 'http';
+  const autoRoot = `${proto}://${domain}:${s.giteaPort}/`;
+  const prevRoot = String(prevServer.ROOT_URL || '').trim();
+  const rootUrl = (prevRoot && !/^https?:\/\/[^/]+:\d+\/$/.test(prevRoot)) ? prevRoot : autoRoot;
 
-[database]
-DB_TYPE = postgres
-HOST = ${s.pgHost}:${s.pgPort}
-NAME = ${s.pgDatabase}
-USER = ${s.pgUser}
-PASSWD = ${s.pgPassword}
-SSL_MODE = disable
+  // 每次启动强制同步（store 是唯一事实来源）
+  const forced = {
+    app: {
+      APP_NAME: String(s.appName || '').trim() || 'WinGitServer',
+      RUN_MODE: 'prod'
+    },
+    server: {
+      PROTOCOL: proto,
+      DOMAIN: domain,
+      ROOT_URL: rootUrl,
+      HTTP_PORT: s.giteaPort,
+      SSH_DOMAIN: domain,
+      SSH_PORT: s.sshPort,
+      SSH_LISTEN_PORT: s.sshPort,
+      START_SSH_SERVER: s.startSshServer ? 'true' : 'false'
+    },
+    database: {
+      DB_TYPE: 'postgres',
+      HOST: `${s.pgHost}:${s.pgPort}`,
+      NAME: s.pgDatabase,
+      USER: s.pgUser,
+      PASSWD: s.pgPassword,
+      SSL_MODE: 'disable'
+    },
+    repository: { ROOT: String(s.repoRoot || '').replace(/\\/g, '/') },
+    lfs: { PATH: String(s.lfsPath || '').replace(/\\/g, '/') },
+    attachment: { PATH: String(s.attachmentPath || '').replace(/\\/g, '/') },
+    picture: { AVATAR_UPLOAD_PATH: String(s.avatarPath || '').replace(/\\/g, '/') },
+    log: { ROOT_PATH: path.join(dataDir, 'logs').replace(/\\/g, '/') }
+  };
 
-[repository]
-ROOT = ${s.repoRoot.replace(/\\/g, '/')}
-DEFAULT_BRANCH = main
+  // 仅当键不存在时写默认值（用户配置过的键一律不动）
+  const fill = {
+    app: shell ? { SCRIPT_TYPE: shell } : {},
+    repository: { DEFAULT_BRANCH: 'main' },
+    lfs: { START_SERVER: 'true' },
+    attachment: { ENABLED: 'true' },
+    picture: { DISABLE_GRAVATAR: 'true' },
+    service: { DISABLE_REGISTRATION: 'true', ENABLE_CACHE_AVATAR: 'true' },
+    'cron.mirror_sync': { SCHEDULE: '@every 10m', ENABLED: 'true' },
+    // 写文件而不是只打 console：进程常驻后台，日志必须落盘才能随时查看
+    log: { MODE: 'file', LEVEL: 'Info' }
+  };
 
-[lfs]
-START_SERVER = true
-PATH = ${s.lfsPath.replace(/\\/g, '/')}
-
-[attachment]
-ENABLED = true
-PATH = ${s.attachmentPath.replace(/\\/g, '/')}
-
-[picture]
-AVATAR_UPLOAD_PATH = ${s.avatarPath.replace(/\\/g, '/')}
-DISABLE_GRAVATAR = true
-
-[service]
-DISABLE_REGISTRATION = true
-ENABLE_CACHE_AVATAR = true
-
-[security]
-; 必须放在 [security] 段里（放文件顶部不生效），Gitea 才会跳过 Web 安装向导
-INSTALL_LOCK = true
-
-[cron.mirror_sync]
-SCHEDULE = @every 10m
-ENABLED = true
-
-[log]
-; 写文件而不是只打 console：进程常驻后台，日志必须落盘才能随时查看
-MODE = file
-LEVEL = Info
-ROOT_PATH = ${path.join(dataDir, 'logs').replace(/\\/g, '/')}
-`;
-  // 第一次写入：直接模板。已有文件：把 baseContent 合并到现有 ini（现有值优先，保持向后兼容）。
-  if (!fs.existsSync(iniPath)) {
-    fs.writeFileSync(iniPath, baseContent, 'utf8');
-  } else {
-    // merge 模式：baseContent 的 section key 合并到现有 ini（顶层 key 如 APP_NAME 不再次合并，避免误伤）
-    const existing = fs.readFileSync(iniPath, 'utf8');
-    const parsed = giteaConfig.parseIni(baseContent);
-    const overrides = {};
-    for (const sec of parsed.__sections || []) {
-      overrides[sec.name] = parsed[sec.name];
-    }
-    let merged = giteaConfig.applyIni(existing, overrides);
-    // 一次性迁移：老版本写的是 MODE = console（日志不落盘，界面没法管理），
-    // 改成 file；其余键一律不动
-    merged = merged.replace(/(\[log\]\s*\n(?:[^\n]+\n)*?)MODE\s*=\s*console\s*\n/m,
-      (m) => m.replace('MODE = console', 'MODE = file'));
-    fs.writeFileSync(iniPath, merged);
-  }
+  const merged = giteaConfig.applyIni(existing, forced);
+  const final = giteaConfig.applyIniFill(merged, fill);
+  fs.writeFileSync(iniPath, final, 'utf8');
   return iniPath;
 }
 

@@ -100,3 +100,16 @@ test('PRESETS 5 个预定义', () => {
   assert.strictEqual(scheduler.PRESETS.weekly, '0 3 * * 0');
   assert.strictEqual(scheduler.PRESETS.monthly, '0 3 1 * *');
 });
+
+test('validateCron：合法表达式返回 null，非法返回人话错误（自定义备份计划门禁）', () => {
+  assert.strictEqual(scheduler.validateCron('0 3 * * *'), null);
+  assert.strictEqual(scheduler.validateCron('*/5 * * * 1-5'), null);
+  assert.strictEqual(scheduler.validateCron('0 3,8-20/2 1,15 * *'), null);
+  assert.ok(scheduler.validateCron('0 3 * *'), '4 段应报错');
+  assert.ok(scheduler.validateCron('0 3 * * * *'), '6 段应报错');
+  assert.ok(scheduler.validateCron('abc * * * *'), '非数字分钟应报错');
+  assert.ok(scheduler.validateCron('99 * * * *'), '分钟越界应报错');
+  assert.ok(scheduler.validateCron('* 25 * * *'), '小时越界应报错');
+  assert.ok(scheduler.validateCron(''), '空串应报错');
+  assert.ok(scheduler.validateCron(null), 'null 应报错');
+});

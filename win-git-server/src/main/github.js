@@ -416,16 +416,17 @@ function giteaFail(r) {
 
 /**
  * 从 GitHub 拉取镜像到内网（私有仓库也支持：migrate 带 auth_token）。
- * @param {{ cloneUrl?: string, name?: string, isPrivate?: boolean }} [p]
+ * @param {{ cloneUrl?: string, name?: string, isPrivate?: boolean, interval?: string }} [p]
  */
 async function mirrorPull(p = {}) {
-  const { cloneUrl = '', name = '', isPrivate = true } = p || {};
+  const { cloneUrl = '', name = '', isPrivate = true, interval = '' } = p || {};
   if (!cloneUrl) return { ok: false, error: '缺少仓库地址' };
   const body = {
     clone_addr: cloneUrl,
     repo_name: name || undefined,
     mirror: true,
-    mirror_interval: '10m',
+    // 默认间隔可在「GitHub 镜像」页配置（githubPullMirrorInterval），调用方也可显式传入
+    mirror_interval: String(interval || store.get('githubPullMirrorInterval') || '10m'),
     private: !!isPrivate
   };
   const rt = await resolveToken();
@@ -439,10 +440,11 @@ async function mirrorPull(p = {}) {
 /**
  * 推送到 GitHub：确保内网有同名私有仓库 → 挂一条推送镜像。
  * GitHub 目标仓库不存在时 Gitea 推送会失败——先在这里把它建出来（需要 repo 权限）。
- * @param {{ fullName?: string }} [p] GitHub 仓库全名 owner/repo
+ * @param {{ fullName?: string, interval?: string }} [p] GitHub 仓库全名 owner/repo
  */
 async function mirrorPush(p = {}) {
-  const fullName = String((p && p.fullName) || '').trim();
+  const { fullName: fnRaw = '', interval = '' } = p || {};
+  const fullName = String(fnRaw).trim();
   const rt = await resolveToken();
   if (!rt.ok) return { ok: false, error: rt.error };
   const token = rt.token;
@@ -487,7 +489,7 @@ async function mirrorPush(p = {}) {
   // 3. 挂推送镜像（凭据嵌在地址里，Gitea 推送时用它认证 GitHub）
   const remote = `https://x-access-token:${token}@github.com/${fullName}.git`;
   const mr = await giteaReq('POST', `/api/v1/repos/${owner}/${localName}/push_mirrors`, {
-    interval: '8h',
+    interval: String(interval || store.get('githubPushMirrorInterval') || '8h'),
     remote_address: remote,
     sync_on_commit: true,
     push_update: true

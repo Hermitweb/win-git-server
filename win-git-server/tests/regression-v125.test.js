@@ -144,11 +144,20 @@ test('回归：INSTALL_LOCK 必须写在 [security] 段（写文件顶部不生�
   fs.rmSync(dir2, { recursive: true, force: true });
 });
 
-test('回归：writeAppIni 模板自带 [security] INSTALL_LOCK', () => {
+test('回归：INSTALL_LOCK 由 bootstrap 首启写入，writeAppIni 模板不再强制覆盖', () => {
+  // v1.2.8 起 INSTALL_LOCK 在「Gitea 配置」页可编辑：writeAppIni 不再强制写 true
+  // （否则用户改 false 会在下次启动被悄悄改回，还会和 ensureInstallLock 产生重复键）。
+  // 首启锁定的职责整体移到 bootstrap.ensureInstallLock（写入与幂等由上一条测试覆盖）。
   const src = read('gitea.js');
   assert.ok(
-    /\[security\][\s\S]{0,200}INSTALL_LOCK\s*=\s*true/.test(src),
-    'gitea.writeAppIni 模板必须在 [security] 段写 INSTALL_LOCK'
+    !/INSTALL_LOCK\s*[:=]/.test(src),
+    'writeAppIni 不应再写 INSTALL_LOCK（尊重 ini 现值，首启由 bootstrap.ensureInstallLock 写入）'
+  );
+  const bs = read('bootstrap.js');
+  assert.ok(/function ensureInstallLock/.test(bs), '缺 bootstrap.ensureInstallLock（首启 INSTALL_LOCK 写入）');
+  assert.ok(
+    /ensureInstallLock\(iniPath\)/.test(bs),
+    'prepareBackend 必须在启动链路里调用 ensureInstallLock(iniPath)'
   );
 });
 
@@ -177,16 +186,18 @@ test('回归：真实 Token 用 CLI generate-access-token 生成', () => {
 // 6. SSH 端口一致
 // ============================================================
 test('回归：SSH_LISTEN_PORT 必须等于 SSH_PORT', () => {
+  // v1.2.8 起 app.ini 由 forced 对象构造（不再是模板字符串），两个键都取自 store 的 sshPort
   const src = read('gitea.js');
-  const listen = src.match(/SSH_LISTEN_PORT\s*=\s*\$\{([^}]+)\}/);
-  const advert = src.match(/^SSH_PORT\s*=\s*\$\{([^}]+)\}/m);
-  assert.ok(listen, 'app.ini 模板里没有 SSH_LISTEN_PORT');
-  assert.ok(advert, 'app.ini 模板里没有 SSH_PORT');
+  const listen = src.match(/SSH_LISTEN_PORT:\s*([^,\n]+),?/);
+  const advert = src.match(/SSH_PORT:\s*([^,\n]+),?/);
+  assert.ok(listen, 'writeAppIni 的 forced 配置里没有 SSH_LISTEN_PORT');
+  assert.ok(advert, 'writeAppIni 的 forced 配置里没有 SSH_PORT');
   assert.strictEqual(
-    listen[1], advert[1],
+    listen[1].trim(), advert[1].trim(),
     `SSH 监听端口(${listen[1]}) 与广播端口(${advert[1]}) 必须一致，否则 SSH 克隆连不上`
   );
-  assert.ok(!/SSH_LISTEN_PORT\s*=\s*22\b/.test(src), 'SSH_LISTEN_PORT 不能写死 22（多半被 OpenSSH 占用）');
+  assert.ok(listen[1].includes('sshPort'), 'SSH_LISTEN_PORT 必须取自 store 的 sshPort');
+  assert.ok(!/SSH_LISTEN_PORT:\s*22\b/.test(src), 'SSH_LISTEN_PORT 不能写死 22（多半被 OpenSSH 占用）');
 });
 
 // ============================================================

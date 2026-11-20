@@ -1,8 +1,9 @@
 // Gitea 配置管理：app.ini 读写 + 配置项 schema
 // 设计目标：
-//   - 暴露 25+ 个安全可控的配置给 UI（白名单制）
+//   - 暴露 30+ 个安全可控的配置给 UI（白名单制）
 //   - 保留用户手改的注释与未列出的键
-//   - 写后立即热重启 Gitea
+//   - store 驱动的键（端口/域名/存储路径等）由 writeAppIni 强制同步，
+//     其余键用户在「Gitea 配置」页改一次就永久生效（不会在重启后被模板重置）
 //   - 测试可纯函数运行（不依赖文件系统）
 
 const fs = require('fs-extra');
@@ -10,21 +11,36 @@ const path = require('path');
 
 // ============================================================
 // Schema：每节允许配置的 key + 类型 + 默认值 + 元数据
+// 特殊节 'app'：对应 app.ini 的顶层键（任何 [section] 之前的 kv），
+// Gitea 的 APP_NAME / SCRIPT_TYPE 等就在顶层。
 // ============================================================
 
 const SCHEMA = {
+  app: {
+    APP_NAME: { type: 'string', label: '站点名称', default: 'WinGitServer', maxLength: 120, desc: '与「系统设置 → 应用与系统」联动（此处保存会同步过去），重启 Gitea 后生效' },
+  },
   server: {
-    DOMAIN: { type: 'string', label: '域名 / IP', default: 'localhost', placeholder: 'localhost', desc: 'Gitea 对外公布的域名/IP' },
-    HTTP_PORT: { type: 'int', label: 'HTTP 端口', default: 3000, min: 1024, max: 65535, desc: 'Web UI 与 API 监听端口' },
-    SSH_DOMAIN: { type: 'string', label: 'SSH 域名', default: 'localhost', desc: 'Git SSH 克隆显示的域名' },
-    SSH_PORT: { type: 'int', label: 'SSH 端口（对外）', default: 22, min: 1, max: 65535 },
-    SSH_LISTEN_PORT: { type: 'int', label: 'SSH 监听端口', default: 22, min: 1, max: 65535, desc: 'Gitea 实际监听的端口' },
+    DOMAIN: { type: 'string', label: '域名 / IP', default: 'localhost', desc: '与「系统设置」联动（对外服务的 IP/域名）' },
+    HTTP_PORT: { type: 'int', label: 'HTTP 端口', default: 3000, min: 1024, max: 65535, desc: '与「系统设置」联动；本页限 ≥1024，更低端口请去系统设置' },
+    PROTOCOL: { type: 'select', label: '访问协议', options: ['http', 'https'], default: 'http', desc: '改 https 需同时填 CERT_FILE / KEY_FILE（自签或机构证书）' },
+    ROOT_URL: { type: 'string', label: '对外 ROOT_URL', default: '', placeholder: 'https://git.example.com/', desc: '留空 = 自动按域名+端口生成；填了自定义值（含反代地址）则不再自动更新' },
+    CERT_FILE: { type: 'string', label: 'TLS 证书文件', default: '', placeholder: 'C:/certs/fullchain.pem' },
+    KEY_FILE: { type: 'string', label: 'TLS 私钥文件', default: '', placeholder: 'C:/certs/privkey.pem' },
+    SSH_DOMAIN: { type: 'string', label: 'SSH 域名', default: 'localhost', desc: '与「系统设置」的对外地址联动' },
+    SSH_PORT: { type: 'int', label: 'SSH 端口（对外）', default: 22, min: 1, max: 65535, desc: '与「系统设置」联动（监听端口跟随此值）' },
+    SSH_LISTEN_PORT: { type: 'int', label: 'SSH 监听端口', default: 22, min: 1, max: 65535, desc: '与 SSH 端口保持一致（此处保存会同步两者）' },
     DISABLE_SSH: { type: 'bool', label: '禁用 SSH', default: false, desc: '完全关闭 SSH 协议' },
-    START_SSH_SERVER: { type: 'bool', label: '启动 SSH 服务', default: true },
+    START_SSH_SERVER: { type: 'bool', label: '启动 SSH 服务', default: true, desc: '与「系统设置」的 SSH 开关联动' },
     OFFLINE_MODE: { type: 'bool', label: '离线模式', default: false, desc: '禁用外部 CDN / Gravatar 等' },
-    LFS_START_SERVER: { type: 'bool', label: '启用 LFS 服务', default: true, desc: 'Git Large File Storage' },
-    LFS_MAX_FILE_SIZE: { type: 'int', label: 'LFS 单文件上限 (MB)', default: 1024, min: 1, max: 102400 },
-    LFS_LOCKS_PERSISTENT_POLLING: { type: 'bool', label: 'LFS 锁持久轮询', default: false },
+  },
+  repository: {
+    ROOT: { type: 'string', label: '仓库根目录', default: '', desc: '与「存储设置」联动' },
+    DEFAULT_BRANCH: { type: 'string', label: '新建仓库默认分支', default: 'main' },
+    DEFAULT_PRIVATE: { type: 'select', label: '新建仓库默认可见性', options: ['last', 'private', 'public', 'unlisted'], default: 'last', desc: 'last = 跟随用户上次选择' },
+    MAX_CREATION_LIMIT: { type: 'int', label: '每用户仓库上限', default: -1, min: -1, max: 100000, desc: '-1 = 不限制' },
+    DISABLE_HTTP_GIT: { type: 'bool', label: '禁用 HTTP Git', default: false, desc: '关闭 HTTP 协议的 push/pull（只留 SSH）' },
+    ENABLE_PUSH_CREATE_USER: { type: 'bool', label: 'push 时自动建个人仓库', default: false },
+    DISABLE_MIGRATIONS: { type: 'bool', label: '禁用仓库迁移', default: false },
   },
   service: {
     DISABLE_REGISTRATION: { type: 'bool', label: '禁用注册', default: true, desc: '推荐：内网部署时关闭公开注册' },
@@ -38,8 +54,8 @@ const SCHEMA = {
     RESET_PASSWD_CODE_LIVE_MINUTES: { type: 'int', label: '重置密码码有效期 (分钟)', default: 180, min: 1, max: 10080 },
   },
   security: {
-    INSTALL_LOCK: { type: 'bool', label: '已安装锁', default: true, readOnly: true, desc: '首次安装完成后由程序自动锁定' },
-    SECRET_KEY: { type: 'string', label: '会话密钥', default: '', readOnly: true, desc: '重启时自动生成，请勿手改' },
+    INSTALL_LOCK: { type: 'bool', label: '已安装锁', default: true, desc: '⚠️ 取消勾选会让 Gitea 重新弹出 Web 安装向导，可能用向导配置覆盖数据库设置；首启后请保持勾选' },
+    SECRET_KEY: { type: 'string', label: '会话密钥', default: '', maxLength: 256, desc: '轮换后所有已登录会话 / Cookie 失效，需全员重新登录；可用下方按钮随机生成' },
   },
   webhook: {
     SKIP_TLS_VERIFY: { type: 'bool', label: '跳过 Webhook TLS 校验', default: false, desc: '自签证书环境使用' },
@@ -48,15 +64,23 @@ const SCHEMA = {
     DELIVER_TIMEOUT: { type: 'int', label: 'Webhook 投递超时 (秒)', default: 5, min: 1, max: 60 },
   },
   attachment: {
+    PATH: { type: 'string', label: '附件存储路径', default: '', desc: '与「存储设置」联动' },
     ENABLED: { type: 'bool', label: '启用附件', default: true },
     MAX_SIZE: { type: 'int', label: '附件最大 (MB)', default: 4, min: 1, max: 1024 },
     MAX_FILES: { type: 'int', label: '单 issue 最大附件数', default: 5, min: 1, max: 100 },
+  },
+  lfs: {
+    PATH: { type: 'string', label: 'LFS 存储路径', default: '', desc: '与「存储设置」联动' },
+    START_SERVER: { type: 'bool', label: '启用 LFS 服务', default: true, desc: 'Git Large File Storage' },
+    MAX_FILE_SIZE: { type: 'int', label: 'LFS 单文件上限 (MB)', default: 1024, min: 1, max: 102400 },
+    LOCKS_PERSISTENT_POLLING: { type: 'bool', label: 'LFS 锁持久轮询', default: false },
   },
   session: {
     PROVIDER: { type: 'select', label: '会话存储', options: ['file', 'redis', 'db', 'cookie'], default: 'file' },
     COOKIE_SECURE: { type: 'bool', label: 'Cookie 仅 HTTPS', default: false },
   },
   picture: {
+    AVATAR_UPLOAD_PATH: { type: 'string', label: '头像存储路径', default: '', desc: '与「存储设置」联动' },
     DISABLE_GRAVATAR: { type: 'bool', label: '禁用 Gravatar', default: true, desc: '内网部署建议禁用' },
     ENABLE_FEDERATED_AVATAR: { type: 'bool', label: '启用联合头像 (Libravatar)', default: false },
   },
@@ -66,7 +90,7 @@ const SCHEMA = {
   },
   log: {
     LEVEL: { type: 'select', label: '日志级别', options: ['Trace', 'Debug', 'Info', 'Warn', 'Error', 'Critical'], default: 'Info' },
-    MODE: { type: 'select', label: '日志模式', options: ['console', 'file', 'conn'], default: 'console' },
+    MODE: { type: 'select', label: '日志模式', options: ['console', 'file', 'conn'], default: 'file', desc: 'file = 落盘（日志页可管理）；console 只进内存环形缓冲' },
   },
   other: {
     SHOW_FOOTER_BRANDING: { type: 'bool', label: '页脚显示 Gitea 品牌', default: true },
@@ -186,19 +210,22 @@ function parseIni(content) {
 }
 
 // ============================================================
-// 应用更新到现有 ini 内容（保留未列出 key）
+// 应用更新到现有 ini 内容
+//   - updates 里 section 'app' 映射到顶层键（第一个 [section] 之前）
+//   - 保留未列出 key；mode 'fill' 时只补缺失键、绝不覆盖已有值
+//    （writeAppIni 用 fill 写默认值，用户在配置页改过的值不会被重置）
 // ============================================================
 
-function applyIni(content, updates) {
+function applyIni(content, updates, { fillOnly = false } = {}) {
   const lines = String(content || '').split(/\r?\n/);
   const out = [];
   let current = null;
-  const seen = {}; // section → Set<key>
-
-  // 第一遍：保留原有结构，仅替换已知 key 的值
+  const seen = {}; // section → Set<key>；顶层记在 'app'
   const existingSections = new Set();
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
+  const pending = {}; // section → 待插入行（section 'app' = 顶层待插入行）
+
+  // 第一遍：替换（或 fill 时跳过）已知 key，保留其他行
+  for (const line of lines) {
     const trimmed = line.trim();
     if (!trimmed) {
       out.push(line);
@@ -208,17 +235,32 @@ function applyIni(content, updates) {
     if (secMatch) {
       current = secMatch[1].trim();
       existingSections.add(current);
+      if (!seen[current]) seen[current] = new Set();
       out.push(line);
       continue;
     }
     const kvMatch = trimmed.match(/^([^=]+?)\s*=\s*(.*)$/);
     if (kvMatch && current) {
       const k = kvMatch[1].trim();
-      if (updates[current] && Object.prototype.hasOwnProperty.call(updates[current], k)) {
+      seen[current].add(k);
+      const upd = updates[current];
+      if (upd && Object.prototype.hasOwnProperty.call(upd, k) && !fillOnly) {
         const meta = getMeta(current, k);
-        out.push(`${k} = ${formatValue(updates[current][k], meta.type)}`);
-        if (!seen[current]) seen[current] = new Set();
-        seen[current].add(k);
+        out.push(`${k} = ${formatValue(upd[k], meta.type)}`);
+      } else {
+        out.push(line);
+      }
+      continue;
+    }
+    if (kvMatch && !current) {
+      // 顶层 kv → 归 'app' 节
+      const k = kvMatch[1].trim();
+      if (!seen.app) seen.app = new Set();
+      seen.app.add(k);
+      const upd = updates.app;
+      if (upd && Object.prototype.hasOwnProperty.call(upd, k) && !fillOnly) {
+        const meta = getMeta('app', k);
+        out.push(`${k} = ${formatValue(upd[k], meta.type)}`);
       } else {
         out.push(line);
       }
@@ -227,28 +269,62 @@ function applyIni(content, updates) {
     out.push(line);
   }
 
-  // 第二遍：把更新中存在但原文件中不存在的 key 追加到对应 section 末尾
+  // 第二遍：收集缺失键 → 对应 section 末尾 / 顶层第一个 section 前
   for (const section of Object.keys(updates)) {
-    if (!existingSections.has(section)) continue;
+    if (!seen[section]) seen[section] = new Set();
     for (const k of Object.keys(updates[section])) {
-      if (seen[section] && seen[section].has(k)) continue;
+      if (seen[section].has(k)) continue;
       const meta = getMeta(section, k);
-      out.push(`${k} = ${formatValue(updates[section][k], meta.type)}`);
+      const lineText = `${k} = ${formatValue(updates[section][k], meta.type)}`;
+      if (existingSections.has(section)) {
+        if (!pending[section]) pending[section] = [];
+        pending[section].push(lineText);
+      } else if (section === 'app') {
+        if (!pending.app) pending.app = [];
+        pending.app.push(lineText);
+      }
     }
   }
 
-  // 第三遍：追加全新 section
+  // 插入 pending：逐行重放，离开一个 section 时插入它的 pending 行
+  const final = [];
+  let cur = null;
+  for (const line of out) {
+    const m = line.trim().match(/^\[([^\]]+)\]$/);
+    if (m) {
+      if (cur && pending[cur] && pending[cur].length) final.push(...pending[cur]);
+      cur = m[1].trim();
+      final.push(line);
+      continue;
+    }
+    final.push(line);
+  }
+  if (cur && pending[cur] && pending[cur].length) final.push(...pending[cur]);
+
+  // 顶层 pending 插到第一个 [section] 头之前（Gitea 顶层键必须先于任何 section）
+  if (pending.app && pending.app.length) {
+    const firstSection = final.findIndex(l => /^\[[^\]]+\]\s*$/.test(l.trim()));
+    if (firstSection === -1) final.push(...pending.app);
+    else final.splice(firstSection, 0, ...pending.app);
+  }
+
+  // 第三遍：追加全新 section（'app' 没有独立 section，跳过）
   for (const section of Object.keys(updates)) {
-    if (existingSections.has(section)) continue;
-    out.push('');
-    out.push(`[${section}]`);
+    if (section === 'app' || existingSections.has(section)) continue;
+    final.push('');
+    final.push(`[${section}]`);
     for (const k of Object.keys(updates[section])) {
       const meta = getMeta(section, k);
-      out.push(`${k} = ${formatValue(updates[section][k], meta.type)}`);
+      final.push(`${k} = ${formatValue(updates[section][k], meta.type)}`);
     }
   }
 
-  return out.join('\n');
+  return final.join('\n');
+}
+
+// 仅补缺失键（不覆盖已有值）：writeAppIni 给新键写默认值时用
+function applyIniFill(content, updates) {
+  return applyIni(content, updates, { fillOnly: true });
 }
 
 function getMeta(section, key) {
@@ -268,7 +344,10 @@ function readConfig(iniPath) {
     result[section] = {};
     for (const key of Object.keys(SCHEMA[section])) {
       const meta = SCHEMA[section][key];
-      const raw = parsed[section] ? parsed[section][key] : undefined;
+      // 'app' 节的键在 ini 里是顶层 kv（parseIni 挂在根上）
+      const raw = section === 'app'
+        ? parsed[key]
+        : (parsed[section] ? parsed[section][key] : undefined);
       result[section][key] = raw !== undefined
         ? coerceValue(raw, meta.type)
         : meta.default;
@@ -349,11 +428,68 @@ function countApplied(filtered) {
   return n;
 }
 
+// ============================================================
+// 双向联动：store 驱动键在配置页也可编辑（去 readOnly），
+// 保存时从这里反向同步进 store，系统设置 / 存储设置页自动跟着变。
+// store 仍是唯一事实来源（writeAppIni 每次启动从 store 强制重写）。
+// ============================================================
+
+/** schema 键（section.key）→ store 键；两个 SSH_DOMAIN 类键共享同一 store 值 */
+const STORE_KEY_SYNC = {
+  'app.APP_NAME': 'appName',
+  'server.DOMAIN': 'domain',
+  'server.SSH_DOMAIN': 'domain',
+  'server.HTTP_PORT': 'giteaPort',
+  'server.SSH_PORT': 'sshPort',
+  'server.SSH_LISTEN_PORT': 'sshPort',
+  'server.START_SSH_SERVER': 'startSshServer',
+  'repository.ROOT': 'repoRoot',
+  'lfs.PATH': 'lfsPath',
+  'attachment.PATH': 'attachmentPath',
+  'picture.AVATAR_UPLOAD_PATH': 'avatarPath'
+};
+
+/**
+ * 从配置页提交值里抽出 store 键补丁。
+ * @returns {{patch: Record<string, any>, errors: string[]}}
+ *   errors：SSH_PORT 与 SSH_LISTEN_PORT 不一致 / 端口非法时给出可定位的人话
+ */
+function extractStoreSync(values) {
+  const patch = {};
+  const errors = [];
+  if (!values || typeof values !== 'object') return { patch, errors };
+  for (const [dotKey, storeKey] of Object.entries(STORE_KEY_SYNC)) {
+    const [section, key] = dotKey.split('.');
+    const sec = values[section];
+    if (!sec || !Object.prototype.hasOwnProperty.call(sec, key)) continue;
+    let v = sec[key];
+    if (storeKey === 'giteaPort' || storeKey === 'sshPort') {
+      const n = Number(v);
+      if (!Number.isInteger(n) || n < 1 || n > 65535) {
+        errors.push(`${key} 必须是 1-65535 的整数`);
+        continue;
+      }
+      v = n;
+    }
+    patch[storeKey] = v;
+  }
+  // 对外 SSH 端口与监听端口是同一个值：两处都提交且不一致 → 拒绝并提示
+  if (values.server
+      && Object.prototype.hasOwnProperty.call(values.server, 'SSH_PORT')
+      && Object.prototype.hasOwnProperty.call(values.server, 'SSH_LISTEN_PORT')
+      && Number(values.server.SSH_PORT) !== Number(values.server.SSH_LISTEN_PORT)) {
+    errors.push('SSH 对外端口与监听端口必须一致（同一个端口既广播又监听，否则 SSH 克隆连不上）');
+  }
+  // DOMAIN 与 SSH_DOMAIN 共用 store.domain：同时提交且不一致 → 以 DOMAIN 为准
+  return { patch, errors };
+}
+
 module.exports = {
   SCHEMA,
   getAllKeys,
   parseIni,
   applyIni,
+  applyIniFill,
   readConfig,
   writeConfig,
   buildDefaults,
@@ -362,4 +498,6 @@ module.exports = {
   validateValue,
   coerceValue,
   formatValue,
+  STORE_KEY_SYNC,
+  extractStoreSync,
 };

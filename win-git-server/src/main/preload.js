@@ -89,6 +89,7 @@ const api = {
   giteaConfigRead:    () => invoke('gitea:config:read'),
   giteaConfigWrite:   (values, restart) => invoke('gitea:config:write', { values, restart }),
   giteaRestart:       () => invoke('gitea:restart'),
+  regenToken:         () => invoke('gitea:regenToken'),
 
   // ===== Gitea 二进制安装增强 =====
   giteaInstallUpgrade:    (v) => invoke('gitea:install:upgrade', v),
@@ -103,6 +104,16 @@ const api = {
   pgInstallInitStart: () => invoke('pg:install:initAndStart'),
   pgStop:             () => invoke('pg:stop'),
   pgInstallUseLocal:  (p) => invoke('pg:install:useLocal', p),
+  pgPickDump:         () => invoke('pg:pickDump'),
+  pgCredentials:      () => invoke('pg:credentials'),
+
+  // ===== 数据目录（Gitea 工作目录 / PG 数据目录） =====
+  pathsEffective:   () => invoke('paths:effective'),
+  dataDirChange:    (p) => invoke('dataDir:change', p),
+
+  // ===== 开机自启 =====
+  loginItemGet: (p) => invoke('app:loginItem:get'),
+  loginItemSet: (open) => invoke('app:loginItem:set', open),
   onPgInstallEvent:   (cb) => {
     const h = (_e, payload) => cb(payload);
     ipcRenderer.on('pg:install:event', h);
@@ -189,7 +200,13 @@ const api = {
   backupDelete:  (p) => invoke('backup:delete', p),
   backupVerify:  (p) => invoke('backup:verify', p),
   backupCleanup: (p) => invoke('backup:cleanup', p),
+  backupOpenDir: () => invoke('backup:openDir'),
   schedulerRunNow: () => invoke('scheduler:runNow'),
+  onBackupEvent: (cb) => {
+    const h = (_e, payload) => cb(payload);
+    ipcRenderer.on('backup:event', h);
+    return () => ipcRenderer.removeListener('backup:event', h);
+  },
 
   // ===== 密码策略 =====
   validatePassword: (pwd) => invoke('password:validate', pwd),

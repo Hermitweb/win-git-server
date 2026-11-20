@@ -41,6 +41,25 @@ const schema = {
   attachmentPath: { type: 'string', default: path.join(DEFAULT_DATA_DIR, 'attachments') },
   avatarPath:     { type: 'string', default: path.join(DEFAULT_DATA_DIR, 'avatars') },
 
+  // Gitea 站点名称（app.ini 顶层 APP_NAME，Gitea Web 页标题）；空 = 用默认
+  appName:        { type: 'string', default: 'WinGitServer' },
+  // 备份目录；空 = 沿用旧默认 ~/AppData/Roaming/WinGitServer/backups
+  backupDir:      { type: 'string', default: '' },
+  // 自定义备份 cron（5 段表达式）；非空时优先于 autoBackupPreset（scheduler.resolveExpr）
+  autoBackupCron: { type: 'string', default: '' },
+  // pg_dump.exe 绝对路径覆盖；空 = 按 pgBinPath → 内置 → Program Files 顺序探测
+  pgDumpPath:     { type: 'string', default: '' },
+
+  // Gitea 工作目录（app.ini / logs / custom / data 的家）；空 = 默认 AppData\WinGitServer
+  // 变更走 dataDir:change 迁移（要求 Gitea 已停止），不支持直接改配置
+  giteaWorkPath:  { type: 'string', default: '' },
+  // PG 便携版数据目录（initdb 的 -D 目标）；空 = 默认 AppData\WinGitServer\pgdata
+  pgDataDir:      { type: 'string', default: '' },
+
+  // 新建镜像的默认同步间隔（GitHub 镜像页可改，创建拉取/推送镜像时生效）
+  githubPullMirrorInterval:  { type: 'string', default: '10m' },
+  githubPushMirrorInterval:  { type: 'string', default: '8h' },
+
   // GitHub 镜像
   githubToken:    { type: 'string', default: '' },
   githubUser:     { type: 'string', default: '' },
@@ -102,7 +121,9 @@ const schema = {
   // 首启行为
   autoStartOnLaunch:  { type: 'boolean', default: true },
   autoOpenBrowser:    { type: 'boolean', default: true },
-  openedBrowserOnce:  { type: 'boolean', default: false }
+  openedBrowserOnce:  { type: 'boolean', default: false },
+  // 首启完成卡点过「不再显示」：之后启动不再弹出（凭据随时在「系统设置 → 开箱即用凭据」查看）
+  firstRunDoneDismissed: { type: 'boolean', default: false }
 };
 
 const raw = new Store({ schema, name: 'wingitserver-config' });

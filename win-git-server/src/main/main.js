@@ -62,6 +62,9 @@ let isQuitting = false;  // 区分"关窗到托盘"和"真正退出"
 // ============== Gitea API 白名单 ==============
 // 防止渲染端被注入后调任意 Gitea API。方法 + 路径双约束。
 const METHOD_WHITELIST = {
+  PUT: [
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/topics$/    // 整体替换仓库 topics（编辑仓库面板）
+  ],
   GET: [
     /^\/api\/v1\/repos\/search/,
     /^\/api\/v1\/repos\/[^/]+\/[^/]+$/,             // get repo
@@ -82,6 +85,7 @@ const METHOD_WHITELIST = {
     /^\/api\/v1\/pulls(\?.*)?$/,
     // 组织与权限
     /^\/api\/v1\/orgs(\?.*)?$/,
+    /^\/api\/v1\/orgs\/[^/]+$/,                    // 组织详情（编辑面板预填）
     /^\/api\/v1\/orgs\/[^/]+\/members(\?.*)?$/,
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/collaborators(\?.*)?$/,
     // 分支保护规则（branches tab 显示保护状态用，带 limit 查询串）
@@ -113,14 +117,21 @@ const METHOD_WHITELIST = {
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/mirror-sync$/,        // 拉取镜像手动同步
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/push_mirrors-sync$/,  // 推送镜像手动同步（全部）
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/branches$/,           // 新建分支
-    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/hooks$/               // 新增仓库 Webhook
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/hooks$/,              // 新增仓库 Webhook
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/pulls$/,              // 新建 PR
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/pulls\/\d+\/merge$/,  // 合并 PR
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/hooks\/\d+\/test$/    // 测试仓库 Webhook
   ],
   PATCH: [
-    /^\/api\/v1\/repos\/[^/]+\/[^/]+$/,             // 更新仓库（改名/描述/可见性/归档/默认分支）—— Gitea 1.22 用 PATCH，PUT 是 405
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+$/,             // 更新仓库（改名/描述/可见性/归档/默认分支/镜像间隔）—— Gitea 1.22 用 PATCH，PUT 是 405
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/issues\/\d+$/, // 关闭/重开 Issue
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/pulls\/\d+$/,  // 关闭 PR
-    /^\/api\/v1\/admin\/users\/[^/]+$/,              // 改角色/锁定（is_admin / login_disabled）
-    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/branch_protections\/[^/]+$/ // 改分支保护规则
+    /^\/api\/v1\/admin\/users\/[^/]+$/,              // 改角色/锁定/邮箱/全名（AdminEditUser）
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/branch_protections\/[^/]+$/, // 改分支保护规则
+    /^\/api\/v1\/orgs\/[^/]+$/,                      // 编辑组织（描述/可见性）
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/push_mirrors\/[^/]+$/,      // 编辑推送镜像（间隔/地址）
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/hooks\/\d+$/,               // 编辑仓库 Webhook（URL/事件/启停）
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/issues\/comments\/\d+$/     // 编辑 Issue 评论
   ],
   DELETE: [
     /^\/api\/v1\/repos\/[^/]+\/[^/]+$/,             // 删除仓库（body 可带 auto_mirror/remove_mirror）
@@ -131,7 +142,8 @@ const METHOD_WHITELIST = {
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/branch_protections\/[^/]+$/, // 删除分支保护规则
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/branches\/[^/]+$/,           // 删除分支
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/push_mirrors\/[^/]+$/,       // 删除推送镜像
-    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/hooks\/\d+$/                 // 删除仓库 Webhook
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/hooks\/\d+$/,                // 删除仓库 Webhook
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/issues\/comments\/\d+$/      // 删除 Issue 评论
   ]
 };
 function isAllowed(method, p) {
@@ -181,11 +193,19 @@ async function startService({ auto = false } = {}) {
   }
 
   const firstTime = !store.get('installed');
+  const portBefore = Number(store.get('giteaPort')) || 3000;
   const r = await gitea.start();
   if (!r.ok) {
     // 非首启路径也要给渲染层一个终态，否则首启卡片会永远停在最后一个进度事件
     if (!firstTime) emitBootstrap('error', { msg: r.msg || r.error || '启动失败' });
     return { ok: false, error: r.msg || r.error || '启动失败', steps: r.steps, firstTime };
+  }
+
+  // 端口占用自动改端口（bootstrap.ensureGiteaPortFree）不能静默发生：
+  // 克隆地址、防火墙规则都跟着端口走，用户必须知道端口变了
+  const portAfter = Number(store.get('giteaPort')) || 3000;
+  if (portAfter !== portBefore) {
+    toast(`HTTP 端口 ${portBefore} 被其他程序占用，已自动改用 ${portAfter}（配置已保存）——请把新的克隆地址发给同事`, false);
   }
 
   // 用真实 Token 配置 API（bootstrap 已生成）
@@ -623,6 +643,14 @@ giteaInstaller.onEvent(({ event, payload }) => {
   }
 });
 
+// 备份/恢复进度广播：恢复是长操作，渲染端在 svcHint 实时显示每一步
+// （独立通道，不走 bootstrap:event——progress 事件会把首启卡片重新显示出来）
+backup.onEvent((msg) => {
+  if (win && !win.isDestroyed()) {
+    win.webContents.send('backup:event', { msg });
+  }
+});
+
 // ============== PostgreSQL 便携版安装 ==============
 ipcMain.handle('pg:install:status',  () => pgInstaller.getStatus());
 ipcMain.handle('pg:install:openDir', () => {
@@ -644,6 +672,125 @@ ipcMain.handle('pg:install:pickFile', async () => {
   if (r.canceled || !r.filePaths?.length) return { ok: false, canceled: true };
   return pgInstaller.useLocalZip(r.filePaths[0]);
 });
+
+// 选择 pg_dump.exe（备份/恢复工具路径，PG 页「选择」按钮用）
+ipcMain.handle('pg:pickDump', async () => {
+  const r = await dialog.showOpenDialog(win, {
+    title: '选择 pg_dump.exe',
+    filters: [{ name: 'pg_dump', extensions: ['exe'] }, { name: '所有文件', extensions: ['*'] }],
+    properties: ['openFile']
+  });
+  if (r.canceled || !r.filePaths?.length) return { ok: false, canceled: true };
+  return { ok: true, path: r.filePaths[0] };
+});
+
+// ============== 数据目录（Gitea 工作目录 / PG 数据目录）==============
+// 默认都落 AppData；可改到其他盘 / NAS。变更必须走迁移流程：
+//   Gitea 工作目录 → 要求 Gitea 已停止，搬 app.ini / custom / logs / data / .ssh
+//   PG 数据目录   → 要求 PG 已停止，整个 pgdata 目录搬过去
+// （wingitserver-config.json / 默认备份目录仍留在 AppData，它们是 Electron 自己的家）
+
+function defaultGiteaHome() {
+  return path.join(process.env.APPDATA || process.env.USERPROFILE || 'C:\\', 'WinGitServer');
+}
+function isInsideDir(parent, child) {
+  const rel = path.relative(path.resolve(parent), path.resolve(child));
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+ipcMain.handle('paths:effective', () => ({
+  ok: true,
+  giteaWorkPath: gitea.getDataDir(),
+  pgDataDir: pgInstaller.getDataDir(),
+  defaultGiteaWorkPath: defaultGiteaHome(),
+  defaultPgDataDir: path.join(defaultGiteaHome(), 'pgdata'),
+  giteaRunning: gitea.isRunning()
+}));
+
+/** 目录迁移的公共校验：绝对路径、不等于源、互不嵌套 */
+function validateDirMove(target, source, label) {
+  if (!path.isAbsolute(target)) return `${label}必须是绝对路径`;
+  if (path.resolve(target) === path.resolve(source)) return `${label}与当前目录相同`;
+  if (isInsideDir(source, target)) return `${label}不能在当前目录内部`;
+  if (isInsideDir(target, source)) return `${label}不能包含当前目录`;
+  return null;
+}
+
+/** 把 src 的子项搬到 dest（存在才搬；目标已存在同名则报错，绝不覆盖数据） */
+function moveInto(srcDir, destDir, names, results) {
+  fs.ensureDirSync(destDir);
+  for (const name of names) {
+    const src = path.join(srcDir, name);
+    const dest = path.join(destDir, name);
+    if (!fs.existsSync(src)) continue;
+    if (fs.existsSync(dest)) {
+      results.errors.push(`目标已存在同名 ${name}，为防覆盖已跳过（请手动处理）`);
+      continue;
+    }
+    try {
+      fs.moveSync(src, dest);
+      results.moved.push(name);
+    } catch (e) {
+      results.errors.push(`搬移 ${name} 失败：${e.message}`);
+    }
+  }
+}
+
+safeHandle('dataDir:change', async (_e, p = {}) => {
+  const results = { moved: [], skipped: [], errors: [] };
+  const gw = String(p.giteaWorkPath || '').trim();
+  const pd = String(p.pgDataDir || '').trim();
+
+  // 1) Gitea 工作目录
+  if (gw) {
+    const oldDir = gitea.getDataDir();   // store 变更前的当前值
+    const err = validateDirMove(gw, oldDir, 'Gitea 工作目录');
+    if (err) return { ok: false, error: err };
+    if (gitea.isRunning()) return { ok: false, error: '请先停止 Gitea 服务再迁移工作目录' };
+    moveInto(oldDir, gw, ['app.ini', 'app.ini.bak', 'custom', 'data', 'logs', '.ssh'], results);
+    store.set('giteaWorkPath', gw);
+    results.skipped.push('wingitserver-config.json / backups 留在 AppData（应用自己的家）');
+  }
+
+  // 2) PG 数据目录
+  if (pd) {
+    const oldDir = pgInstaller.getDataDir();
+    const err = validateDirMove(pd, oldDir, 'PG 数据目录');
+    if (err) return { ok: false, error: err };
+    const st = await pgInstaller.isPortOpen(store.get('pgHost') || '127.0.0.1', Number(store.get('pgPort')) || 5432, 600);
+    if (st) return { ok: false, error: '请先停止 PostgreSQL 再迁移数据目录' };
+    if (fs.existsSync(oldDir)) {
+      // 整目录搬移（pgdata 顶层就是数据，不做子项挑选）
+      try {
+        fs.moveSync(oldDir, pd);
+        results.moved.push('pgdata');
+      } catch (e) {
+        results.errors.push(`搬移 pgdata 失败：${e.message}`);
+      }
+    } else {
+      results.skipped.push('旧 PG 数据目录不存在（尚未初始化），直接采用新目录');
+    }
+    store.set('pgDataDir', pd);
+  }
+
+  if (!gw && !pd) return { ok: false, error: '没有要变更的目录' };
+  results.ok = results.errors.length === 0;
+  return results;
+});
+
+// ============== 开机自启（托盘有开关，设置页也给一份）==============
+ipcMain.handle('app:loginItem:get', () => ({ ok: true, openAtLogin: app.getLoginItemSettings().openAtLogin }));
+safeHandle('app:loginItem:set', (_e, open) => {
+  app.setLoginItemSettings({ openAtLogin: !!open, args: ['--hidden'] });
+  return { ok: true, openAtLogin: app.getLoginItemSettings().openAtLogin };
+});
+
+// ============== PG 超级用户口令展示（psql 手工运维用）==============
+ipcMain.handle('pg:credentials', () => ({
+  ok: true,
+  pgUser: store.get('pgUser'),
+  pgSuperPassword: store.get('pgSuperPassword') || ''
+}));
 pgInstaller.onEvent(({ event, payload }) => {
   if (win && !win.isDestroyed()) {
     win.webContents.send('pg:install:event', { event, payload });
@@ -924,8 +1071,9 @@ ipcMain.handle('app:about', async () => {
     variant,
     osVersion: osInfo,
     installedAt: store.get('installedAt') || store.get('bootstrapAt') || '',
-    dataDir: path.join(process.env.APPDATA || process.env.USERPROFILE || '', 'WinGitServer'),
-    backupDir: path.join(process.env.APPDATA || process.env.USERPROFILE || '', 'WinGitServer', 'backups'),
+    // 数据目录 / 备份目录都可能被用户迁走，显示运行时生效值而不是写死的 AppData
+    dataDir: gitea.getDataDir(),
+    backupDir: backup.backupDir(),
     programDir: process.execPath ? path.dirname(process.execPath) : resDir
   };
 });
@@ -949,16 +1097,41 @@ safeHandle('gitea:config:read', () => {
 });
 
 safeHandle('gitea:config:write', async (_e, { values, restart: doRestart }) => {
+  // 双向联动：store 驱动键（域名/端口/存储路径/站点名）在配置页也可编辑，
+  // 保存时反向同步进 store（系统设置 / 存储设置页下次加载自动跟随）。
+  // 校验必须先于任何写盘 —— 端口/SSH 一致性不过就不落盘。
+  const sync = giteaConfig.extractStoreSync(values);
+  if (sync.errors.length) {
+    return { ok: false, error: sync.errors.join('；'), validationErrors: sync.errors };
+  }
+
   const iniPath = getGiteaIniPath();
   const result = giteaConfig.writeConfig(iniPath, values);
+  const syncedKeys = Object.keys(sync.patch);
+  for (const [k, v] of Object.entries(sync.patch)) store.set(k, v);
+
+  // store 是唯一事实来源：同步后重写 app.ini 的强制键，保证 ini 与 store 一致
   let restartOk = null;
   if (doRestart && gitea.isRunning()) {
     restartOk = await gitea.restart();
+  } else {
+    try { gitea.writeAppIni(); } catch (e) { /* Gitea 未装时写盘失败不影响保存结果 */ }
   }
-  return { ok: true, ...result, restart: restartOk };
+  return { ok: true, ...result, synced: syncedKeys, restart: restartOk };
 });
 
 safeHandle('gitea:restart', () => gitea.restart());
+
+// 重新生成 Gitea API Token（凭据卡「重新生成」按钮）：走 CLI generate-access-token，
+// 新 token 落 store 后面板所有 API 调用立即换用（无需重启 Gitea）
+safeHandle('gitea:regenToken', async () => {
+  const r = await bootstrap.ensureApiToken(true);
+  if (r.ok) {
+    api.configure(`http://127.0.0.1:${store.get('giteaPort')}`, store.get('giteaApiToken'));
+    return { ok: true, login: r.user || store.get('adminUser') };
+  }
+  return { ok: false, error: r.error || '生成失败' };
+});
 
 // ============== 系统信息（Windows 版本 / 性能 / 调度） ==============
 ipcMain.handle('system:winInfo',  () => winver.describe());
@@ -981,10 +1154,13 @@ safeHandle('storage:drives', async () => {
   return { ok: true, drives, paths };
 });
 safeHandle('storage:openDir', async (_e, key) => {
-  // 只允许开这四个已知的存储路径，不接受任意路径
-  const allowed = ['repoRoot', 'lfsPath', 'attachmentPath', 'avatarPath'];
+  // 只允许开这些已知路径，不接受任意路径；数据目录键取运行时生效值（可能已迁到 NAS）
+  const allowed = ['repoRoot', 'lfsPath', 'attachmentPath', 'avatarPath', 'giteaWorkPath', 'pgDataDir'];
   if (!allowed.includes(key)) return { ok: false, error: '未知路径' };
-  const p = String(store.get(key) || '').trim();
+  let p;
+  if (key === 'giteaWorkPath') p = gitea.getDataDir();
+  else if (key === 'pgDataDir') p = pgInstaller.getDataDir();
+  else p = String(store.get(key) || '').trim();
   if (!p || /^\\\\/i.test(p)) {
     // UNC 网络路径 / 空：直接打开资源管理器定位
     await shell.openExternal(p || 'explorer:');
@@ -1039,6 +1215,11 @@ safeHandle('config:set', (_e, patch) => {
       if (p === null) return { ok: false, error: `${label}必须是 1-65535 的整数` };
       patch[k] = p;
     }
+    // 自定义备份 cron 主进程侧校验：非法表达式会静默「永不触发」，必须挡下
+    if ('autoBackupCron' in patch && String(patch.autoBackupCron || '').trim()) {
+      const cronErr = scheduler.validateCron(patch.autoBackupCron);
+      if (cronErr) return { ok: false, error: `自定义备份 cron 无效：${cronErr}` };
+    }
   }
   Object.entries(patch).forEach(([k, v]) => store.set(k, v));
   if (gitea.isRunning()) gitea.writeAppIni();
@@ -1090,6 +1271,12 @@ safeHandle('backup:restore', (_e, filePath) => backup.restoreBackup(filePath));
 safeHandle('backup:delete', (_e, filePath) => backup.deleteBackup(filePath));
 safeHandle('backup:verify',  (_e, filePath) => backup.verifyBackup(filePath));
 safeHandle('backup:cleanup',  (_e, opts) => backup.cleanupBackups(opts || {}));
+safeHandle('backup:openDir', async () => {
+  const dir = backup.backupDir();
+  try { fs.ensureDirSync(dir); } catch {}
+  await shell.openPath(dir);
+  return { ok: true, dir };
+});
 
 // 定时
 safeHandle('scheduler:runNow', () => scheduler.runOnce());
@@ -1191,8 +1378,17 @@ app.whenReady().then(() => {
  */
 async function autoStartService() {
   try {
-    // 二进制都没有的变体（lite）直接交给界面提示下载，别在后台刷错误
-    if (!giteaInstaller.isInstalled()) return;
+    // 二进制都没有的变体（lite）：后台不刷错误；但首启卡片可能已经显示，
+    // 必须给终态 + 可点击的出路，否则卡片永远停在「正在自动初始化…」
+    if (!giteaInstaller.isInstalled()) {
+      if (!store.get('installed')) {
+        emitBootstrap('error', {
+          msg: 'Gitea 组件未安装',
+          needInstall: true
+        });
+      }
+      return;
+    }
 
     if (store.get('installed')) {
       const r = await gitea.start();
@@ -1208,7 +1404,11 @@ async function autoStartService() {
       return;
     }
     // 首次运行：跑完整开箱即用流程
-    if (store.get('autoStartOnLaunch') === false) return;
+    if (store.get('autoStartOnLaunch') === false) {
+      // 用户关掉了自动初始化：同样要给终态收掉卡片（渲染端会出现「服务未运行」横幅，一键启动即可）
+      emitBootstrap('done', { msg: '自动初始化已关闭，可点「启动服务」手动开始', silent: true });
+      return;
+    }
 
     emitBootstrap('progress', { msg: '首次运行：正在自动完成初始化…' });
     const r = await startService({ auto: true });
