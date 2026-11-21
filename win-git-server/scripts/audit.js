@@ -481,9 +481,8 @@ test('AUDIT: 设计 token 完整（dark + light 两套 CSS 变量）', () => {
   const css = fs.readFileSync(path.join(RENDERER_DIR, 'app.css'), 'utf8');
   assert.ok(css.includes(':root[data-theme="dark"]'), '缺少深色主题');
   assert.ok(css.includes(':root[data-theme="light"]'), '缺少浅色主题');
-  // 单一强调色
-  assert.ok(/--primary:\s*#5e6ad2/.test(css), '深色主色应为 #5e6ad2');
-  assert.ok(/--primary:\s*#0064E0/.test(css), '浅色主色应为 #0064E0');
+  // 单一强调色：玻璃拟态设计规范的科技蓝（深浅主题同源，见 docs/设计风格规范）
+  assert.ok(/--primary:\s*#2F54EB/.test(css), '主色应为玻璃拟态规范的科技蓝 #2F54EB');
   // 字体
   assert.ok(css.includes('Noto Sans SC'), '缺少 Noto Sans SC');
   assert.ok(css.includes('JetBrains Mono') || css.includes('Cascadia Code'), '缺少 mono 字体');

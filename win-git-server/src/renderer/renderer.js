@@ -329,12 +329,18 @@ function fmtSize(bytes) {
 function applyTheme(theme) {
   currentTheme = theme;
   document.documentElement.dataset.theme = theme;
-  $('themeToggle').innerHTML = theme === 'dark' ? '<span class="icon i-sun"></span>️' : '<span class="icon i-moon"></span>';
+  $('themeToggle').innerHTML = theme === 'dark' ? '<span class="icon i-sun"></span>' : '<span class="icon i-moon"></span>';
+}
+
+/** theme:get 返回 themeSource（dark/light/system）：system 档按 shouldUseDark 解析。
+    浅色是玻璃拟态规范的主档位，仅系统明确深色时才回深色。 */
+function themeFromPayload(r) {
+  if (r?.theme === 'dark' || r?.theme === 'light') return r.theme;
+  return r?.shouldUseDark ? 'dark' : 'light';
 }
 
 async function initTheme() {
-  const r = await window.api.themeGet();
-  if (r?.theme) applyTheme(r.theme === 'light' ? 'light' : 'dark');
+  applyTheme(themeFromPayload(await window.api.themeGet()));
 }
 
 $('themeToggle').onclick = async () => {
@@ -393,7 +399,8 @@ async function loadAppSettingsFields() {
   if (login) login.value = li?.ok ? (li.openAtLogin ? 'true' : 'false') : 'false';
   const t = await window.api.themeGet();
   const sel = $('cfgTheme');
-  if (sel) sel.value = t?.theme === 'light' ? 'light' : 'dark';
+  // 下拉框显示原始 themeSource（dark/light/system），system 档不再被误显示为 dark
+  if (sel) sel.value = t?.theme === 'dark' || t?.theme === 'light' ? t.theme : 'system';
 }
 
 // ============== 数据目录（Gitea 工作目录 / PG 数据目录） ==============
@@ -1184,11 +1191,13 @@ function renderBackupStat() {
   if (!config.autoBackupEnabled) {
     el.textContent = '未开启';
     el.title = '在「备份恢复」页开启自动备份';
+    bumpStat(el);
     return;
   }
   if (!config.lastAutoBackupAt) {
     el.textContent = '等待首次备份';
     el.title = '自动备份已开启，尚未到计划时间';
+    bumpStat(el);
     return;
   }
   const d = new Date(config.lastAutoBackupAt);
@@ -1196,6 +1205,7 @@ function renderBackupStat() {
   el.textContent = fmtDate(d);
   el.title = `${ok ? '成功' : '失败'} · ${d.toLocaleString()}（计划：${config.autoBackupPreset === 'daily' ? '每天' : config.autoBackupPreset === 'weekly' ? '每周' : config.autoBackupPreset}）`;
   if (!ok) el.innerHTML = '<span class="pill err">失败</span>';
+  bumpStat(el);
 }
 
 function fmtDate(d) {
@@ -1358,6 +1368,20 @@ function dismissIpChange() {
   $('ipChangeCard').style.display = 'none';
 }
 
+/** 统计数值微动效（玻璃拟态规范 §6）：渲染内容变化时触发一次跳动。
+    纯装饰级动画，遮挡窗口冻结在中间帧无害——区别于 .page/.toast 的
+    「首帧不可见」禁动画场景。 */
+const statPrev = new WeakMap();
+function bumpStat(el) {
+  if (!el) return;
+  const cur = el.innerHTML;
+  if (statPrev.get(el) === cur) return;
+  statPrev.set(el, cur);
+  el.classList.remove('num-bump');
+  void el.offsetWidth;   // 强制重排，连续更新也能重播
+  el.classList.add('num-bump');
+}
+
 /**
  * 指标卡：仓库数 / 用户数 / 最近推送。
  * 服务未启动时 Gitea API 调用会失败——保持「-」占位，不报错刷屏。
@@ -1366,7 +1390,7 @@ async function loadDashboardStats() {
   const reposR = await window.api.call('GET', '/api/v1/repos/search?limit=50');
   const repos = reposR?.ok ? (reposR.data?.data || []) : [];
   const statRepos = $('statRepos');
-  if (statRepos) statRepos.textContent = reposR?.ok ? repos.length : '-';
+  if (statRepos) { statRepos.textContent = reposR?.ok ? repos.length : '-'; bumpStat(statRepos); }
 
   const statLastPush = $('statLastPush');
   if (statLastPush) {
@@ -1381,13 +1405,14 @@ async function loadDashboardStats() {
       statLastPush.textContent = reposR?.ok ? '暂无推送' : '-';
       statLastPush.title = '';
     }
+    bumpStat(statLastPush);
   }
 
   const usersR = await window.api.call('GET', '/api/v1/admin/users');
   const statUsers = $('statUsers');
   // Gitea 真实 API 返回数组；旧桩返回 {data:[...]}，两种都认
   const userList = Array.isArray(usersR?.data) ? usersR.data : usersR?.data?.data;
-  if (statUsers) statUsers.textContent = usersR?.ok && userList ? userList.length : '-';
+  if (statUsers) { statUsers.textContent = usersR?.ok && userList ? userList.length : '-'; bumpStat(statUsers); }
 
   renderBackupStat();
 }
@@ -1639,7 +1664,7 @@ async function loadRepos() {
   repoCache = r?.ok ? (r.data?.data || []) : [];
   renderRepoTable();
   const statRepos = $('statRepos');
-  if (statRepos) statRepos.textContent = r?.ok ? repoCache.length : '-';
+  if (statRepos) { statRepos.textContent = r?.ok ? repoCache.length : '-'; bumpStat(statRepos); }
 }
 
 function renderRepoTable() {
@@ -2912,6 +2937,7 @@ async function loadUsers() {
   userCache = r.data;
   tbody.innerHTML = r.data.map(x => renderUserRow(x)).join('');
   $('statUsers').textContent = r.data.length;
+  bumpStat($('statUsers'));
   for (const x of r.data.slice(0, 50)) { // 大团队时前 50 个拉统计，超出显示 "—"
     try {
       const [repos, acts] = await Promise.all([

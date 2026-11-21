@@ -303,17 +303,20 @@ function showSplash() {
   splashWin = new BrowserWindow({
     width: 480, height: 300, frame: false, transparent: false, resizable: false,
     alwaysOnTop: true, skipTaskbar: true, show: false,
-    backgroundColor: '#010102',   // = 深色主题的 --canvas，要和 splash.html 对齐
+    // 画布底色跟随系统深浅（浅色 = 玻璃拟态规范画布 #E9F1FC / 深色 = --canvas #0A1122），
+    // 与 splash.html 的 data-theme 对齐，避免启动闪色
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0A1122' : '#E9F1FC',
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true }
   });
   splashWin.loadFile(path.join(__dirname, '..', 'renderer', 'splash.html'));
-  // splash 窗口是 sandbox 且没有 preload，版本号只能由主进程注入
+  // splash 窗口是 sandbox 且没有 preload，版本号 / 主题只能由主进程注入
   // （以前这里写死 v1.0.4，从没更新过；注意 main.js 在 src/main/ 下，必须 ../.. 才到项目根）
   splashWin.webContents.on('dom-ready', () => {
     try {
       const pkg = require('../../package.json');
       const label = `v${pkg.version} · 正在启动…`;
       splashWin.webContents.executeJavaScript(
+        `document.documentElement.dataset.theme = ${JSON.stringify(nativeTheme.shouldUseDarkColors ? 'dark' : 'light')};` +
         `document.getElementById('splashVer').textContent = ${JSON.stringify(label)};`
       );
     } catch (e) { /* 版本号取不到就算了，不影响启动 */ }
@@ -337,7 +340,7 @@ function createWindow() {
     width: 1280, height: 820, minWidth: 1024, minHeight: 720,
     title: 'WinGitServer',
     show: false,                        // 先隐藏，等 ready-to-show
-    backgroundColor: '#0e1116',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0A1122' : '#E9F1FC',
     autoHideMenuBar: true,
     frame: false,                       // ★ 无边框（用自绘标题栏）
     titleBarStyle: 'hidden',
