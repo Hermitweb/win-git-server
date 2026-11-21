@@ -314,11 +314,19 @@ async function handleManifestCallback(req, res) {
     const manifest = {
       name: `WinGitServer-${hostTag}-${crypto.randomBytes(2).toString('hex')}`,
       url: 'https://github.com/Hermitweb/win-git-server',
-      hook_active: false,
+      // manifest 键名有严格白名单：
+      //   - webhook 必须给 hook_attributes.url（不给报「Hook url cannot be blank」），
+      //     本应用不用 webhook，但地址必填 → 指向项目主页并 active: false 停用
+      //   - hook_active 顶层键会被拒收（「is not a permitted key」）
+      //   - default_events 的事件名必须与 default_permissions 匹配（pull_request
+      //     事件对应 pull_requests 权限），本应用不用 webhook → 不声明任何事件
+      hook_attributes: {
+        url: 'https://github.com/Hermitweb/win-git-server',
+        active: false
+      },
       redirect_url: `http://127.0.0.1:${CALLBACK_PORT}${APP_MANIFEST_PATH}`,
       public: true,
-      default_permissions: { metadata: 'read', contents: 'write', administration: 'write' },
-      default_events: ['push', 'pull_request', 'release']
+      default_permissions: { metadata: 'read', contents: 'write', administration: 'write' }
     };
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(manifestFormPage(manifest));
