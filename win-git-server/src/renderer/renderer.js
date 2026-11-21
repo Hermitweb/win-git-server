@@ -3311,6 +3311,7 @@ async function ghOfficialLogin() {
   const btn = document.getElementById('ghOfficialLoginBtn');
   if (btn) btn.disabled = true;
   ghLoginCancelShow();
+  // ① 设备码优先（内置 Client ID；GitHub 侧需开启 Device Flow 开关）
   const r = await window.api.githubDeviceStart();
   if (btn) btn.disabled = false;
   if (r && r.ok) {
@@ -3320,19 +3321,13 @@ async function ghOfficialLogin() {
     ghLoginStatus('已打开 GitHub 设备码授权页，输入设备码并确认授权后自动回来完成登录。');
     return;
   }
-  if (r && r.needClientId) {
-    ghLoginStatus('');
-    await ghManifestStart();   // 无任何 Client ID → manifest 兜底
-    return;
-  }
-  const msg = (r && r.error) || '未知错误';
+  // ② 设备码不可用（GitHub 侧未开启 Device Flow 或网络问题）→ 自动落到 manifest
+  //    一键创建（GitHub 官方授权的零配置路径，预填表单点一下即完成）
+  const msg = (r && r.error) || '';
   if (/Device Flow/i.test(msg)) {
-    // 最常见失败：OAuth App 未勾选 Enable Device Flow → 状态行给出精确路径
-    ghLoginStatus('GitHub 提示需开启设备码授权：github.com → Settings → Developer settings → OAuth Apps → WinGitServer → 勾选「Enable Device Flow」→ Update，然后回来重试本按钮（一次设置永久生效）。也可改用下方 Token 登录。');
-  } else {
-    ghLoginStatus('');
-    toast('官方授权发起失败：' + msg, false);
+    toast('设备码登录需在 GitHub 应用设置开启 Device Flow；本次已自动改用「创建 GitHub App」流程完成授权', true);
   }
+  await ghManifestStart();
 }
 
 // ---- GitHub App Manifest 一键创建（设备码不可用时的兜底官方授权） ----
