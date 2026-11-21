@@ -3292,8 +3292,6 @@ function ghLoginCancelShow() {
 function ghLoginFlowDone(statusText) {
   const c = document.getElementById('ghLoginCancelBtn');
   if (c) c.style.display = 'none';
-  const box = document.getElementById('ghDeviceCodeBox');
-  if (box && statusText) box.style.display = 'none';
   ghLoginStatus(statusText);
 }
 
@@ -3305,55 +3303,21 @@ async function ghLoginCancel() {
   ghLoginFlowDone('已取消。');
 }
 
-/** 主路径登录（智能路由）：
- *  ① OAuth App 凭据齐全（client_id + secret 已配置）→ 官方授权码流程
- *     （github.com/login/oauth/authorize 授权页 → 确认 → 自动回环回调登录，
- *      无需 Device Flow 开关；对应 GitHub 侧回调地址见下方提示）；
- *  ② 仅 Client ID（内置默认）→ 官方设备码授权（github.com/login/device）；
- *  ③ 都没有 → GitHub App manifest 一键创建。 */
+/** 主路径登录：GitHub App manifest 一键创建 —— 浏览器打开官方授权页（表单预填），
+ *  点「Create GitHub App」后凭据自动回传、安装检测、登录完成。
+ *  零配置、零 OAuth App（不依赖任何 OAuth App 的 Client ID / Secret）。 */
 async function ghOfficialLogin() {
-  const hasWebFlowCred = !!(config && String(config.githubOauthClientId || '').trim() &&
-    String(config.githubOauthClientSecret || '').trim());
-  if (hasWebFlowCred) {
-    const btn = document.getElementById('ghOfficialLoginBtn');
-    if (btn) btn.disabled = true;
-    ghLoginCancelShow();
-    const r = await window.api.githubOauthStart();
-    if (btn) btn.disabled = false;
-    if (r && r.ok) {
-      ghLoginStatus('已打开 GitHub 官方授权页，点「Authorize」确认后自动回到这里完成登录。');
-      return;
-    }
-    ghLoginStatus('');
-    toast('官方授权发起失败：' + ((r && r.error) || '未知错误') + '，改用设备码流程', false);
-    // 授权码流程失败（如 GitHub 侧未登记回调地址）→ 自动落到设备码流程
-  }
-  const r = await ghDeviceStart();
-  if (r && r.needClientId) await ghManifestStart();
-}
-
-// ---- 设备码流（官方授权主路径：点按钮 → 浏览器输码 → 完成） ----
-
-async function ghDeviceStart() {
   const btn = document.getElementById('ghOfficialLoginBtn');
   if (btn) btn.disabled = true;
   ghLoginCancelShow();
-  const r = await window.api.githubDeviceStart();
+  const r = await window.api.githubAppManifestStart();
   if (btn) btn.disabled = false;
   if (r && r.ok) {
-    document.getElementById('ghDeviceCodeBox').style.display = '';
-    $('ghDeviceUserCode').textContent = r.userCode || '';
-    $('ghDeviceUri').textContent = r.verificationUri || 'https://github.com/login/device';
-    ghLoginStatus('已打开 GitHub 授权页，输入设备码即可；授权完成后这里自动变绿。');
-  } else if (r && r.needClientId) {
-    // 兜底：内置 Client ID 被清空且未配置 → 走 manifest 一键创建
-    ghLoginStatus('');
-    await ghManifestStart();
+    ghLoginStatus('已打开浏览器：表单已预填，在 GitHub 页面点一下「Create GitHub App」，其余（凭据回传/私钥保存/安装检测）全自动。');
   } else {
     ghLoginStatus('');
     toast('官方授权发起失败：' + ((r && r.error) || '未知错误'), false);
   }
-  return r;
 }
 
 // ---- GitHub App Manifest 一键创建（内置 Client ID 被清空时的兜底官方授权） ----
@@ -3411,28 +3375,8 @@ async function ghWebhookSave() {
 
 // GitHub 事件（OAuth/设备码/Manifest 授权进度 / Webhook 收包）→ 实时刷 UI
 window.api.onGithubEvent?.(({ event, payload }) => {
-  // --- 回调式 OAuth（高级路径） ---
-  if (event === 'waiting') {
-    ghLoginStatus('已打开浏览器等待授权…');
-    ghLoginCancelShow();
-  } else if (event === 'success') {
-    ghLoginFlowDone('');
-    toast(`GitHub 授权登录成功：@${(payload.user && payload.user.login) || ''}`, true);
-    loadGithub();
-  } else if (event === 'device:waiting') {
-    document.getElementById('ghDeviceCodeBox').style.display = '';
-    $('ghDeviceUserCode').textContent = payload.userCode || '';
-    $('ghDeviceUri').textContent = payload.verificationUri || 'https://github.com/login/device';
-    ghLoginCancelShow();
-    ghLoginStatus('等待你在浏览器里输码授权…完成后自动回到这里。');
-  } else if (event === 'device:success') {
-    ghLoginFlowDone('');
-    toast(`GitHub 授权登录成功：@${(payload.user && payload.user.login) || ''}`, true);
-    loadGithub();
-  } else if (event === 'device:timeout' || event === 'device:error' || event === 'device:cancelled') {
-    ghLoginFlowDone(event === 'device:cancelled' ? '已取消。' : '');
-    if (event !== 'device:cancelled') toast(payload.msg || '设备码授权未完成', false);
-  } else if (event === 'manifest:waiting') {
+  // --- 授权进度（设备码/回调流程已移除，仅 manifest 创建流程） ---
+  if (event === 'manifest:waiting') {
     document.getElementById('ghLoginCancelBtn').style.display = '';
   } else if (event === 'manifest:created') {
     ghLoginStatus(`GitHub App「${payload.slug || ''}」已创建，凭据（含私钥）已自动加密保存。`);
