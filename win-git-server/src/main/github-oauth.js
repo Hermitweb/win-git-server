@@ -24,6 +24,8 @@ const SCOPES = 'repo delete_repo';          // 与 PAT 推荐权限一致
 const WAIT_TIMEOUT_MS = 5 * 60 * 1000;      // 5 分钟没等到授权就自毁
 const MANIFEST_TIMEOUT_MS = 30 * 60 * 1000; // 创建 App 的表单用户可能看很久
 const TIMEOUT_MS = 15000;
+const CONVERSION_TIMEOUT_MS = 45000;   // 凭据转换：慢网络下 15s 不够——超时后 GitHub 侧
+                                       // 可能已消耗一次性 code，重试只会 404，必须让响应落地
 
 // 项目内置 OAuth App 的 Client ID（Device Flow 只需要 client_id，不需要 Secret，
 // client_id 是公开标识符）。留空 = 用户填一次（存 githubOauthClientId，同样免 Secret）。
@@ -394,7 +396,7 @@ async function convertManifest(code) {
       res = await _fetch(`https://api.github.com/app-manifests/${encodeURIComponent(code)}/conversion`, {
         method: 'POST',
         headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'WinGitServer' },
-        signal: AbortSignal.timeout(TIMEOUT_MS)
+        signal: AbortSignal.timeout(CONVERSION_TIMEOUT_MS)
       });
       break;   // 请求发出且收到响应（无论业务成败）→ 不再重试
     } catch (e) {

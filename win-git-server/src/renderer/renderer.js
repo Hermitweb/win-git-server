@@ -3400,6 +3400,7 @@ window.api.onGithubEvent?.(({ event, payload }) => {
   } else if (event === 'manifest:timeout' || event === 'manifest:error' || event === 'manifest:cancelled') {
     ghLoginFlowDone(event === 'manifest:cancelled' ? '已取消。' : '');
     if (event !== 'manifest:cancelled') toast(payload.msg || '创建流程未完成', false);
+    if (event === 'manifest:error') ghLoginStatus('授权流程未完成：' + (payload.msg || '') + '——请重新点「开始官方授权」重试（会生成全新流程）。也可改用下方 Token 登录。');
   } else if (event === 'error' || event === 'timeout' || event === 'cancelled') {
     ghLoginFlowDone(event === 'cancelled' ? '已取消。' : '');
     if (event !== 'cancelled') toast(payload.msg || '授权未完成', false);
