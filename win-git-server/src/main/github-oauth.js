@@ -70,11 +70,7 @@ async function start() {
   state = crypto.randomBytes(16).toString('hex');
   server = http.createServer((req, res) => { handleCallback(req, res).catch(() => { try { res.writeHead(500); res.end(); } catch { /* 已响应 */ } }); });
 
-  await new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(CALLBACK_PORT, '127.0.0.1', resolve);
-  });
-  server.on('error', () => { /* listen 之后的错误兜底，避免崩主进程 */ });
+  await listenWithRetry(server, CALLBACK_PORT, '127.0.0.1');
 
   timer = setTimeout(() => { teardown(); emit('timeout', { msg: '等待授权超时（5 分钟），请重试' }); }, WAIT_TIMEOUT_MS);
 
@@ -163,6 +159,26 @@ function teardown() {
   if (timer) { clearTimeout(timer); timer = null; }
   if (server) { try { server.close(); } catch { /* 已经挂了 */ } server = null; }
   state = null;
+}
+
+/** 监听 3874，EADDRINUSE 时重试：teardown 的 close() 是异步的，端口释放有延迟
+ *  （互斥自动让位后立刻 listen 会撞上旧 socket 未释放 → EADDRINUSE 竞态）。 */
+async function listenWithRetry(srv, port, host, attempts = 4) {
+  for (let i = 0; i < attempts; i++) {
+    try {
+      await new Promise((resolve, reject) => {
+        srv.once('error', reject);
+        srv.listen(port, host, resolve);
+      });
+      srv.on('error', () => { /* listen 之后的错误兜底，避免崩主进程 */ });
+      return true;
+    } catch (e) {
+      srv.removeAllListeners('error');
+      if (i === attempts - 1) throw e;
+      await new Promise(r => setTimeout(r, 400));
+    }
+  }
+  return false;
 }
 
 // ============== 设备码流（Device Flow）：零 Secret、零回调地址的第三方登录 ==============
@@ -288,11 +304,7 @@ async function startAppManifest() {
   if (manifestTimer) return { ok: false, error: '已有一轮创建流程进行中' };
 
   server = http.createServer((req, res) => { handleManifestCallback(req, res).catch(() => { try { res.writeHead(500); res.end(); } catch { /* 已响应 */ } }); });
-  await new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(CALLBACK_PORT, '127.0.0.1', resolve);
-  });
-  server.on('error', () => { /* listen 后错误兜底 */ });
+  await listenWithRetry(server, CALLBACK_PORT, '127.0.0.1');
   manifestTimer = setTimeout(() => { teardown(); resetManifest(); emit('manifest:error', { msg: '等待创建超时（30 分钟），请重试' }); }, MANIFEST_TIMEOUT_MS);
 
   // 打开本地自动提交页（external 浏览器打不开 POST 表单，所以由本地页代为提交）
