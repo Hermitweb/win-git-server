@@ -3358,6 +3358,26 @@ async function ghDeviceStart() {
     if (st) st.textContent = '';
     toast('设备码授权发起失败：' + ((r && r.error) || '未知错误'), false);
   }
+  return r;
+}
+
+/** 主路径登录（智能路由）：应用内置/已配置 OAuth App Client ID → 官方设备码授权
+ *  （github.com/login/device，输入 9 位码即完成，无需 Secret）；
+ *  未配置 → GitHub App manifest 一键创建（官方授权页，同样零配置）。 */
+async function ghOfficialLogin() {
+  const r = await ghDeviceStart();
+  if (r && r.needClientId) {
+    await ghManifestStart();
+    return;
+  }
+  if (r && r.ok) {
+    // 设备码要展示给用户输入——展开折叠的高级区并滚动到位
+    const details = document.querySelector('#ghLoggedOut details');
+    if (details) details.open = true;
+    ghAuthTab('oauth');
+    const box = document.getElementById('ghDeviceCodeBox');
+    if (box) box.scrollIntoView({ block: 'center' });
+  }
 }
 
 /** 打开预填好的 OAuth App 注册页（name/url 走 query 预填；Device Flow 无需回调地址） */

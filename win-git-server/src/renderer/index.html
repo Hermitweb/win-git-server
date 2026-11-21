@@ -456,7 +456,7 @@
         <div id="ghLoggedOut">
           <p class="gh-hint" style="margin:0 0 12px">点下方按钮 → 浏览器打开 GitHub 官方授权页（表单已预填）→ 点一下「Create GitHub App」→ 凭据自动回传、登录完成。无需注册 OAuth App、无需粘贴 Token。</p>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-            <button class="btn btn-primary" id="ghManifestStartBtn" onclick="ghManifestStart()"><span class="icon i-github"></span> 使用 GitHub 官方授权登录</button>
+            <button class="btn btn-primary" id="ghOfficialLoginBtn" onclick="ghOfficialLogin()"><span class="icon i-github"></span> 使用 GitHub 官方授权登录</button>
             <button class="btn btn-default" id="ghManifestCancelBtn" onclick="ghManifestCancel()" style="display:none">取消</button>
           </div>
           <p class="gh-hint" id="ghManifestStatus"></p>

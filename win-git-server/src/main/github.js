@@ -22,7 +22,7 @@ const API = 'https://api.github.com';
 const TIMEOUT_MS = 15000;
 
 // 测试注入点：tests/github.test.js 用假 fetch 替换，离线跑全流程
-let _fetch = require('node-fetch');
+let _fetch = require('./proxy-fetch');
 function _setFetch(f) { _fetch = f; }
 
 function ghHeaders(token) {

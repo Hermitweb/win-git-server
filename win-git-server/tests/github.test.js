@@ -433,12 +433,17 @@ test('oauth: exchange 成功拿到 access_token；error_description 透出', asy
 
 // ============ 零准备登录：设备码流 + Manifest 一键创建 ============
 
-test('oauth device flow: 缺 Client ID 返回 needClientId（不发起网络请求）', async () => {
+test('oauth device flow: 缺 Client ID 返回 needClientId（不发起网络请求；烘焙 ID 一并清空）', async () => {
   store.set('githubOauthClientId', '');
-  const r = await githubOauth.startDeviceFlow();
-  assert.equal(r.ok, false);
-  assert.equal(r.needClientId, true);
-  assert.equal(githubOauth.deviceActive(), false);
+  githubOauth._setBakedClientId('');   // 默认烘焙 ID 已内置（v1.2.8 起），测试需临时清空
+  try {
+    const r = await githubOauth.startDeviceFlow();
+    assert.equal(r.ok, false);
+    assert.equal(r.needClientId, true);
+    assert.equal(githubOauth.deviceActive(), false);
+  } finally {
+    githubOauth._setBakedClientId(null);   // 恢复内置默认
+  }
 });
 
 test('oauth device flow: 发起 → pending → token 自动登录落盘', async () => {

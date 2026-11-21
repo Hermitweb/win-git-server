@@ -27,10 +27,10 @@ const TIMEOUT_MS = 15000;
 
 // 项目内置 OAuth App 的 Client ID（Device Flow 只需要 client_id，不需要 Secret，
 // client_id 是公开标识符）。留空 = 用户填一次（存 githubOauthClientId，同样免 Secret）。
-const BAKED_CLIENT_ID = '';
+const BAKED_CLIENT_ID = 'Ov23liVg0bvdUPadanuH';
 
 // 测试注入点：假 fetch + 假浏览器打开
-let _fetch = require('node-fetch');
+let _fetch = require('./proxy-fetch');
 let _openBrowser = (url) => {
   try {
     // 延迟 require：测试环境 electron 是空 stub
@@ -39,6 +39,7 @@ let _openBrowser = (url) => {
 };
 function _setFetch(f) { _fetch = f; }
 function _setOpenBrowser(f) { _openBrowser = f; }
+function _setBakedClientId(v) { BAKED_CLIENT_ID_OVERRIDE = v; }   // 测试注入点
 
 // 事件：waiting / success / error / timeout / cancelled —— main.js 桥接到渲染端
 let listeners = [];
@@ -172,8 +173,9 @@ let device = null;   // { deviceCode, clientId, intervalMs, expiresAt, timer }
 
 function deviceActive() { return !!device; }
 
+let BAKED_CLIENT_ID_OVERRIDE = null;   // 测试注入点：临时改烘焙 ID（null = 用默认）
 function deviceClientId() {
-  return BAKED_CLIENT_ID || String(store.get('githubOauthClientId') || '').trim();
+  return (BAKED_CLIENT_ID_OVERRIDE ?? BAKED_CLIENT_ID) || String(store.get('githubOauthClientId') || '').trim();
 }
 
 /** 发起设备码授权：拿 user_code + 打开 verification_uri，随后自动轮询 */
@@ -415,7 +417,7 @@ function resetManifest() {
 }
 
 module.exports = {
-  start, cancel, isActive, redirectUri, onEvent, exchange, _setFetch, _setOpenBrowser,
+  start, cancel, isActive, redirectUri, onEvent, exchange, _setFetch, _setOpenBrowser, _setBakedClientId,
   startDeviceFlow, cancelDeviceFlow, deviceActive, deviceClientId, deviceTick,
   startAppManifest, cancelAppManifest, convertManifest, BAKED_CLIENT_ID
 };
