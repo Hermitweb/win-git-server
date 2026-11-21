@@ -146,5 +146,72 @@ export const api = {
       remote_address: address,
       interval: "8h",
       push: true
+    }),
+
+  // ---- 管理员：用户 ----
+  createUser: (body: { username: string; email: string; password: string; must_change_password?: boolean; full_name?: string }) =>
+    giteaFetch("POST", "/api/v1/admin/users", body),
+  patchUser: (username: string, body: { email?: string; full_name?: string; password?: string }) =>
+    giteaFetch("PATCH", `/api/v1/admin/users/${username}`, body),
+  deleteUser: (username: string) =>
+    giteaFetch("DELETE", `/api/v1/admin/users/${username}`),
+
+  // ---- 仓库设置 ----
+  patchRepo: (owner: string, repo: string, body: { name?: string; description?: string; private?: boolean; archived?: boolean; website?: string }) =>
+    giteaFetch("PATCH", `/api/v1/repos/${owner}/${repo}`, body),
+  deleteBranch: (owner: string, repo: string, branch: string) =>
+    giteaFetch("DELETE", `/api/v1/repos/${owner}/${repo}/branches/${encodeURIComponent(branch)}`),
+  removeCollaborator: (owner: string, repo: string, username: string) =>
+    giteaFetch("DELETE", `/api/v1/repos/${owner}/${repo}/collaborators/${username}`),
+
+  // ---- Issue / PR 生命周期 ----
+  patchIssue: (owner: string, repo: string, index: number, body: { state?: string; title?: string; body?: string }) =>
+    giteaFetch("PATCH", `/api/v1/repos/${owner}/${repo}/issues/${index}`, body),
+  patchPull: (owner: string, repo: string, index: number, body: { state?: string; title?: string; body?: string }) =>
+    giteaFetch("PATCH", `/api/v1/repos/${owner}/${repo}/pulls/${index}`, body),
+
+  // ---- 组织 ----
+  listOrgs: () => giteaFetch("GET", "/api/v1/orgs?limit=50"),
+  createOrg: (body: { username: string; description?: string; visibility?: string }) =>
+    giteaFetch("POST", "/api/v1/orgs", body),
+  patchOrg: (org: string, body: { description?: string; visibility?: string }) =>
+    giteaFetch("PATCH", `/api/v1/orgs/${org}`, body),
+  deleteOrg: (org: string) => giteaFetch("DELETE", `/api/v1/orgs/${org}`),
+  addOrgMember: async (org: string, username: string, role = "write") => {
+    const teams: any[] = await giteaFetch("GET", `/api/v1/orgs/${org}/teams`);
+    let team = teams.find((t) => t.permission === role || t.name === role);
+    if (!team) {
+      team = await giteaFetch("POST", `/api/v1/orgs/${org}/teams`, {
+        name: role,
+        permission: role,
+        units: ["repo.code", "repo.issues", "repo.pulls", "repo.releases", "repo.wiki"]
+      });
+    }
+    await giteaFetch("PUT", `/api/v1/teams/${team.id}/members/${username}`);
+    return { org, username, role, teamId: team.id, teamName: team.name };
+  },
+  removeOrgMember: async (org: string, username: string) => {
+    const teams: any[] = await giteaFetch("GET", `/api/v1/orgs/${org}/teams`);
+    const removedFrom: string[] = [];
+    for (const t of teams) {
+      try {
+        await giteaFetch("DELETE", `/api/v1/teams/${t.id}/members/${username}`);
+        removedFrom.push(t.name);
+      } catch { /* 不在该团队，跳过 */ }
+    }
+    return { org, username, removedFrom };
+  },
+
+  // ---- Pull 镜像（Gitea 迁移 API，可带 GitHub Token 建私有镜像） ----
+  createPullMirror: (owner: string, body: { clone_addr: string; repo_name: string; auth_token?: string; auth_username?: string; auth_password?: string; private?: boolean; mirror_interval?: string }) =>
+    giteaFetch("POST", `/api/v1/repos/${owner}/migrate`, {
+      clone_addr: body.clone_addr,
+      repo_name: body.repo_name,
+      mirror: true,
+      mirror_interval: body.mirror_interval || "8h",
+      auth_token: body.auth_token,
+      auth_username: body.auth_username,
+      auth_password: body.auth_password,
+      private: body.private ?? true
     })
 };

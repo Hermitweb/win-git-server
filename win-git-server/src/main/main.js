@@ -1,5 +1,6 @@
 const { app, BrowserWindow, ipcMain, safeStorage, Menu, shell, dialog, nativeTheme, Tray } = require('electron');
 const path = require('path');
+const http = require('http');
 const fs = require('fs-extra');
 const store = require('./store');
 const secret = require('./secret-store');
@@ -177,6 +178,73 @@ async function runSetupInit() {
 
 // ============== 统一的启动服务流程 ==============
 // 手动点「启动服务」和首启自动引导走同一条路径，避免两套逻辑各修各的
+// ============== 本机控制 API（仅回环 + Bearer Token，给内置 MCP 的本机特权工具用） ==============
+// 只暴露：状态 / 服务启停 / 备份创建与校验 / 存储路径只读。
+// 恢复 / 删除 / 配置写入等破坏性操作刻意不开放——那些必须留人在面板里做。
+const CONTROL_PORT = 3875;
+async function handleControl(req, res) {
+  const token = store.get('giteaApiToken') || '';
+  const auth = String(req.headers.authorization || '');
+  if (!token || auth !== `Bearer ${token}`) {
+    res.writeHead(401, { 'Content-Type': 'application/json' });
+    res.end('{"ok":false,"error":"unauthorized"}');
+    return;
+  }
+  const url = new URL(req.url, `http://127.0.0.1:${CONTROL_PORT}`);
+  const json = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
+  const body = await new Promise((resolve) => {
+    let b = '';
+    req.on('data', (c) => { b += c; });
+    req.on('end', () => { try { resolve(b ? JSON.parse(b) : {}); } catch { resolve({}); } });
+  });
+  switch (`${req.method} ${url.pathname}`) {
+    case 'GET /status': {
+      const pgRunning = await pgInstaller.isPortOpen(store.get('pgHost') || '127.0.0.1', store.get('pgPort') || 5432, 500);
+      json(200, { ok: true, gitea: gitea.isRunning(), pgRunning, port: store.get('giteaPort') || 3000 });
+      return;
+    }
+    case 'POST /service/start':
+      json(200, await startService({ auto: false }));
+      return;
+    case 'POST /service/stop': {
+      const g = await gitea.stopAll();
+      const pg = await pgInstaller.stopPgServer();
+      json(200, { ok: true, gitea: g, pg });
+      return;
+    }
+    case 'POST /service/restart': {
+      await gitea.stopAll();
+      await pgInstaller.stopPgServer();
+      json(200, await startService({ auto: false }));
+      return;
+    }
+    case 'GET /backups':
+      json(200, { ok: true, items: backup.listBackups(), dir: backup.backupDir() });
+      return;
+    case 'POST /backups/create':
+      json(200, await backup.createBackup());
+      return;
+    case 'POST /backups/verify': {
+      const f = String(body.file || '');
+      if (!f.startsWith(backup.backupDir())) return json(400, { ok: false, error: 'file 必须是备份目录内的文件名' });
+      json(200, await backup.verifyBackup(f));
+      return;
+    }
+    case 'GET /storage/paths':
+      json(200, { ok: true, paths: storageInfo.pathsInfo() });
+      return;
+    default:
+      json(404, { ok: false, error: 'not found' });
+  }
+}
+function startControlApi() {
+  const server = http.createServer((req, res) => {
+    handleControl(req, res).catch(() => { try { res.writeHead(500); res.end('{"ok":false,"error":"internal"}'); } catch { /* 已响应 */ } });
+  });
+  server.on('error', (e) => console.error('[control-api] 启动失败：' + e.message));
+  server.listen(CONTROL_PORT, '127.0.0.1', () => console.log(`[control-api] listening on http://127.0.0.1:${CONTROL_PORT}`));
+}
+
 async function startService({ auto = false } = {}) {
   // 新一轮初始化：通知渲染端清空上一次的步骤清单
   emitBootstrap('start', { msg: '开始初始化' });
@@ -303,20 +371,17 @@ function showSplash() {
   splashWin = new BrowserWindow({
     width: 480, height: 300, frame: false, transparent: false, resizable: false,
     alwaysOnTop: true, skipTaskbar: true, show: false,
-    // 画布底色跟随系统深浅（浅色 = 玻璃拟态规范画布 #E9F1FC / 深色 = --canvas #0A1122），
-    // 与 splash.html 的 data-theme 对齐，避免启动闪色
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0A1122' : '#E9F1FC',
+    backgroundColor: '#010102',   // = 深色主题的 --canvas，要和 splash.html 对齐
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true }
   });
   splashWin.loadFile(path.join(__dirname, '..', 'renderer', 'splash.html'));
-  // splash 窗口是 sandbox 且没有 preload，版本号 / 主题只能由主进程注入
+  // splash 窗口是 sandbox 且没有 preload，版本号只能由主进程注入
   // （以前这里写死 v1.0.4，从没更新过；注意 main.js 在 src/main/ 下，必须 ../.. 才到项目根）
   splashWin.webContents.on('dom-ready', () => {
     try {
       const pkg = require('../../package.json');
       const label = `v${pkg.version} · 正在启动…`;
       splashWin.webContents.executeJavaScript(
-        `document.documentElement.dataset.theme = ${JSON.stringify(nativeTheme.shouldUseDarkColors ? 'dark' : 'light')};` +
         `document.getElementById('splashVer').textContent = ${JSON.stringify(label)};`
       );
     } catch (e) { /* 版本号取不到就算了，不影响启动 */ }
@@ -665,6 +730,7 @@ ipcMain.handle('pg:install:openDir', () => {
 safeHandle('pg:install:download', (_e, opts) => pgInstaller.download(opts || {}));
 safeHandle('pg:install:useLocal', (_e, srcPath) => pgInstaller.useLocalZip(srcPath));
 safeHandle('pg:install:initAndStart', () => pgInstaller.initDataAndStart());
+safeHandle('pg:upgrade', (_e, version) => pgInstaller.upgradeTo(version));
 safeHandle('pg:stop', () => pgInstaller.stopPgServer());
 ipcMain.handle('pg:install:pickFile', async () => {
   const r = await dialog.showOpenDialog(win, {
@@ -682,6 +748,16 @@ ipcMain.handle('pg:pickDump', async () => {
     title: '选择 pg_dump.exe',
     filters: [{ name: 'pg_dump', extensions: ['exe'] }, { name: '所有文件', extensions: ['*'] }],
     properties: ['openFile']
+  });
+  if (r.canceled || !r.filePaths?.length) return { ok: false, canceled: true };
+  return { ok: true, path: r.filePaths[0] };
+});
+
+// 通用目录选择（数据目录 / 存储路径 / 备份目录等路径输入框的「选择…」按钮用）
+ipcMain.handle('dialog:pickDir', async (_e, title) => {
+  const r = await dialog.showOpenDialog(win, {
+    title: typeof title === 'string' && title ? title : '选择目录',
+    properties: ['openDirectory', 'createDirectory']
   });
   if (r.canceled || !r.filePaths?.length) return { ok: false, canceled: true };
   return { ok: true, path: r.filePaths[0] };
@@ -1158,11 +1234,12 @@ safeHandle('storage:drives', async () => {
 });
 safeHandle('storage:openDir', async (_e, key) => {
   // 只允许开这些已知路径，不接受任意路径；数据目录键取运行时生效值（可能已迁到 NAS）
-  const allowed = ['repoRoot', 'lfsPath', 'attachmentPath', 'avatarPath', 'giteaWorkPath', 'pgDataDir'];
+  const allowed = ['repoRoot', 'lfsPath', 'attachmentPath', 'avatarPath', 'giteaWorkPath', 'pgDataDir', 'programDir'];
   if (!allowed.includes(key)) return { ok: false, error: '未知路径' };
   let p;
   if (key === 'giteaWorkPath') p = gitea.getDataDir();
   else if (key === 'pgDataDir') p = pgInstaller.getDataDir();
+  else if (key === 'programDir') p = process.execPath ? path.dirname(process.execPath) : '';
   else p = String(store.get(key) || '').trim();
   if (!p || /^\\\\/i.test(p)) {
     // UNC 网络路径 / 空：直接打开资源管理器定位
@@ -1355,6 +1432,7 @@ app.whenReady().then(() => {
   }
 
   createTray();           // 托盘（先建，关窗时可继续操作）
+  startControlApi();      // 本机控制 API（回环 + Token，供内置 MCP 特权工具）
   showSplash();            // splash
   createWindow();           // 主窗口
 

@@ -13,6 +13,7 @@ const path = require('path');
 const https = require('https');
 const os = require('os');
 const crypto = require('crypto');
+const storageInfo = require('./storage-info');
 const { URL } = require('url');
 
 const DEFAULT_VERSION = '16.4';     // PostgreSQL 16 长期支持版（生产最广）
@@ -99,22 +100,24 @@ async function detectInstalledVersion() {
   });
 }
 
+// pgDir 占用：pgsql/ 几千个文件，同步全量递归会把主进程事件循环卡住数秒
+// （PG 页一进就调 getStatus → 界面假死）。改为「60s 缓存 + 异步限量刷新」：
+// getStatus 保持同步签名，立即返回上次已知值，过期后台触发一次限量统计。
+let pgDirSizeCache = { at: 0, size: 0, refreshing: false };
+function refreshPgDirSize() {
+  if (pgDirSizeCache.refreshing) return;
+  pgDirSizeCache.refreshing = true;
+  storageInfo.dirSize(getPgDir(), { maxFiles: 20000, timeoutMs: 8000 })
+    .then(r => { pgDirSizeCache = { at: Date.now(), size: r.bytes || 0, refreshing: false }; })
+    .catch(() => { pgDirSizeCache.refreshing = false; });
+}
+
 function getStatus() {
   let dirSize = 0;
   try {
     if (isInstalled()) {
-      // 递归计算 pgsql/ 目录大小
-      function dirSizeOf(p) {
-        let total = 0;
-        const items = fs.readdirSync(p, { withFileTypes: true });
-        for (const it of items) {
-          const full = path.join(p, it.name);
-          if (it.isDirectory()) total += dirSizeOf(full);
-          else total += fs.statSync(full).size;
-        }
-        return total;
-      }
-      dirSize = dirSizeOf(getPgDir());
+      if (Date.now() - pgDirSizeCache.at > 60000) refreshPgDirSize();
+      dirSize = pgDirSizeCache.size;
     }
   } catch (e) { /* 忽略 */ }
   return {
@@ -132,12 +135,12 @@ function getStatus() {
   };
 }
 
-async function download({ version = DEFAULT_VERSION, onProgress = null, mirrorIndex = 0 } = {}) {
+async function download({ version = DEFAULT_VERSION, force = false, onProgress = null, mirrorIndex = 0 } = {}) {
   fs.mkdirSync(getPgDir(), { recursive: true });
   const partialPath = getPartialPath();
   const zipPath = getZipPath();
 
-  if (isInstalled() && mirrorIndex === 0) {
+  if (isInstalled() && !force && mirrorIndex === 0) {
     return { ok: true, path: getPgExePath(), skipped: true };
   }
 
@@ -501,6 +504,53 @@ async function initDataAndStart() {
   return { ok: true, msg: 'PG 已自启并初始化', port, host, user: dbUser, db: dbName };
 }
 
+/**
+ * 升级到指定版本（跨大版本安全流程，全程自动）：
+ *   ① 当前数据自动备份（pg_dump tar.gz，进备份目录）——失败即中止，不改动任何文件
+ *   ② 停 PG → ③ 旧数据目录改名保留 pgdata.bak-*（同盘 rename，瞬间完成）
+ *   → ④ 下载并替换二进制（force 绕过「已安装即跳过」；extractZip 自带旧目录清理）
+ *   → ⑤ initdb 全新数据目录并启动（自动建 gitea 库与业务账号）
+ *   完成后用户到「备份恢复」页恢复最新 dump（跨大版本必须恢复，否则是空库）。
+ */
+async function upgradeTo(version, onProgress = null) {
+  if (!KNOWN_VERSIONS.includes(version)) return { ok: false, error: '不支持的版本：' + version };
+  const backup = require('./backup');   // 惰性引入：backup.js 反向依赖本模块，避免循环 require
+  // ① 升级前强制自动备份（未运行会自动拉起 PG）
+  let dump;
+  try { dump = await backup.createBackup(); }
+  catch (e) { return { ok: false, error: '升级前自动备份失败（已中止，未改动任何文件）：' + (e.message || e) }; }
+  // ② 停 PG
+  try { await stopPgServer(); } catch {}
+  // ③ 旧数据目录改名保留
+  const dataDir = getDataDir();
+  const dataBak = dataDir + '.bak-' + version;
+  let dataMoved = false;
+  try {
+    if (fs.existsSync(dataDir)) { fs.renameSync(dataDir, dataBak); dataMoved = true; }
+  } catch (e) {
+    return { ok: false, error: '旧数据目录改名失败（可能被占用，请确认 PG 已停止）：' + (e.message || e) };
+  }
+  // ④ 下载 + 替换二进制
+  const dl = await download({ version, force: true, onProgress });
+  if (!dl.ok) {
+    if (dataMoved && fs.existsSync(dataBak)) { try { fs.renameSync(dataBak, dataDir); } catch {} } // 回滚
+    return { ok: false, error: '新版本下载/解压失败（已回滚）：' + (dl.error || '未知错误') };
+  }
+  // ⑤ 全新数据目录初始化 + 启动 + 建 gitea 库
+  const init = await initDataAndStart();
+  if (!init.ok) {
+    return { ok: false, error: '新版本初始化启动失败：' + (init.error || '未知错误'), dumpFile: dump.file, dataBak };
+  }
+  emit('done', { version });
+  return {
+    ok: true,
+    version,
+    dumpFile: dump.file,
+    dataBak,
+    hint: `已升级到 ${version}。旧数据保留在 ${dataBak}；升级前备份：${dump.file} —— 请到「备份恢复」页恢复数据（选最新一份）`
+  };
+}
+
 function stopPgServer() {
   return new Promise((resolve) => {
     if (!dataDirExists()) return resolve({ ok: true, msg: 'PG data 不存在，跳过' });
@@ -516,6 +566,7 @@ module.exports = {
   MIRRORS,
   isInstalled,
   download,
+  upgradeTo,
   useLocalZip,
   getStatus,
   getPgDir,

@@ -102,9 +102,11 @@ const api = {
   pgInstallDownload:  (opts) => invoke('pg:install:download', opts),
   pgInstallPick:      () => invoke('pg:install:pickFile'),
   pgInstallInitStart: () => invoke('pg:install:initAndStart'),
+  pgUpgrade:          (version) => invoke('pg:upgrade', version),
   pgStop:             () => invoke('pg:stop'),
   pgInstallUseLocal:  (p) => invoke('pg:install:useLocal', p),
   pgPickDump:         () => invoke('pg:pickDump'),
+  pickDir:            (title) => invoke('dialog:pickDir', title),
   pgCredentials:      () => invoke('pg:credentials'),
 
   // ===== 数据目录（Gitea 工作目录 / PG 数据目录） =====

@@ -37,17 +37,25 @@ const WRITABLE_EXT = new Set(['.json', '.json5', '.toml', '.yaml', '.yml']);
 
 function buildConfig() {
   const roots = mcpServersRoot();
+  const giteaMod = require('./gitea');
   const env = {
     GITEA_URL: `http://127.0.0.1:${store.get('giteaPort')}`,
     GITEA_TOKEN: store.get('giteaApiToken'),
-    TAVILY_API_KEY: store.get('tavilyKey') || ''
+    TAVILY_API_KEY: store.get('tavilyKey') || '',
+    WGS_CONTROL_URL: 'http://127.0.0.1:3875',
+    WGS_CONTROL_TOKEN: store.get('giteaApiToken'),
+    WGS_DATA_DIR: giteaMod.getDataDir()
   };
   return {
     mcpServers: {
       gitea: {
         command: nodeBin(),
         args: [roots.gitea],
-        env: { ...RUN_AS_NODE, GITEA_URL: env.GITEA_URL, GITEA_TOKEN: env.GITEA_TOKEN }
+        env: {
+          ...RUN_AS_NODE, GITEA_URL: env.GITEA_URL, GITEA_TOKEN: env.GITEA_TOKEN,
+          WGS_CONTROL_URL: env.WGS_CONTROL_URL, WGS_CONTROL_TOKEN: env.WGS_CONTROL_TOKEN,
+          WGS_DATA_DIR: env.WGS_DATA_DIR
+        }
       },
       toolbox: {
         command: nodeBin(),

@@ -371,6 +371,9 @@ function gotoPage(p) {
   document.querySelectorAll('.page').forEach(e => e.classList.toggle('active', e.id === 'page-' + p));
   const navEl = document.querySelector(`.nav-item[data-page="${p}"]`);
   if (navEl) $('pageTitle').textContent = navEl.textContent.trim();
+  // 切页复位滚动：内容区沿用上一页的滚动偏移，会让新页从中间内容开始
+  const contentEl = document.querySelector('.content');
+  if (contentEl) contentEl.scrollTop = 0;
   if (p === 'dashboard') loadDashboard();
   if (p === 'repos') loadRepos();
   if (p === 'issues') { loadGlobalIssues(); loadGlobalPulls(); }
@@ -420,6 +423,19 @@ async function loadDataDirs() {
     msg.textContent = isDefault
       ? '当前均为默认 AppData 目录' + (r.giteaRunning ? '；迁移前请先停止服务' : '')
       : '已迁移：改动需服务停止后才能再次迁移';
+  }
+}
+
+/** 路径输入框「选择…」：系统目录选择框，选中后回填输入框（触发 oninput 联动，
+ *  如存储页的 NAS 兼容性检查）；保存仍走各自的保存按钮 */
+async function pickDataDir(inputId, title) {
+  const r = await window.api.pickDir(title);
+  if (r && r.ok && r.path) {
+    const el = $(inputId);
+    if (!el) return;
+    el.value = r.path;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    toast('路径已填入，点对应保存按钮生效', true);
   }
 }
 
@@ -1033,6 +1049,9 @@ let svcBannerDismissed = false;
 // 启动失败等「需要留在原地被看见」的提示：refreshStatus 刷新空闲摘要时优先展示它，
 // 直到用户再次尝试启停才清除（否则 finally 的收场刷新会立刻盖掉失败指引）
 let svcHintSticky = '';
+// 最近一次已知服务运行态（refreshStatus 维护）：仓库列表等空态文案按它分支，
+// 避免「服务未启动的话 一键启动」在服务已运行时仍然显示
+let svcRunningNow = false;
 function setSvcHint(t) { const el = $('svcHint'); if (el) el.textContent = t || ''; }
 
 /** 按钮加载态：不能用 textContent——会把 SVG 图标 span 一并冲掉；转圈图标表示进行中 */
@@ -1102,12 +1121,6 @@ function gotoGiteaInstallAndDownload() {
   giteaInstallStart();
 }
 
-// 「服务未运行」横幅的一键启动：先收起横幅再走通用启动链路（复用顶部按钮的全部反馈与引导）
-async function bannerStartService() {
-  const b = $('svcDownBanner');
-  if (b) b.style.display = 'none';
-  await runServiceStart();
-}
 function dismissSvcBanner() {
   svcBannerDismissed = true;
   const b = $('svcDownBanner');
@@ -1141,6 +1154,8 @@ async function refreshStatus() {
   const s = await window.api.serviceStatus();
   if (!s) return;
   const gOk = !!(s.gitea && s.gitea.running);
+  const wasRunning = svcRunningNow;
+  svcRunningNow = gOk;
   const pOk = !!(s.pg && s.pg.ok);
   $('dot').className = 'dot ' + (gOk ? 'on' : 'off');
   $('statusText').textContent = gOk ? (pOk ? '运行中' : '运行中（PG 异常）') : '已停止';
@@ -1149,6 +1164,11 @@ async function refreshStatus() {
   if (btnStart && !btnStart.disabled) btnStart.style.display = gOk ? 'none' : '';
   if (btnStop && !btnStop.disabled) btnStop.style.display = gOk ? '' : 'none';
   if (!svcBusy) setSvcHint(gOk ? `运行中 · 端口 ${s.gitea.port}` : (svcHintSticky || '服务未运行'));
+  // 运行态翻转时重取依赖它的列表：空态文案（「服务未启动的话 一键启动」）与数据同步收敛
+  if (wasRunning !== gOk) {
+    if (document.getElementById('page-repos')?.classList.contains('active')) loadRepos();
+    if (document.getElementById('page-dashboard')?.classList.contains('active')) loadRecentRepos();
+  }
   // 「服务未运行」横幅：停机 + 空闲 + 未被关闭时显示（启动中自动隐藏，避免和过程提示打架）
   const banner = $('svcDownBanner');
   if (banner) banner.style.display = (!gOk && !svcBusy && !svcBannerDismissed) ? '' : 'none';
@@ -1423,9 +1443,8 @@ async function loadRecentRepos() {
   if (!tbody) return;
   const r = await window.api.call('GET', '/api/v1/repos/search?limit=50');
   if (!r?.ok) {
-    // 空状态给出路：服务没起时不用翻找入口，当场一键拉起
-    tbody.innerHTML = `<tr><td colspan="4" class="empty">服务未启动，启动后显示仓库　` +
-      `<button class="btn btn-primary btn-sm" onclick="bannerStartService()"><span class="icon i-play"></span> 一键启动服务</button></td></tr>`;
+    // 服务没起：只做说明（启动入口统一收敛到页头「启动服务」，不在空态里重复放按钮）
+    tbody.innerHTML = `<tr><td colspan="4" class="empty">服务未启动，启动后显示仓库</td></tr>`;
     return;
   }
   const repos = (r.data?.data || [])
@@ -1675,8 +1694,7 @@ function renderRepoTable() {
   if (!list.length) {
     tbody.innerHTML = q
       ? '<tr><td colspan="5" class="empty">没有匹配的仓库</td></tr>'
-      : `<tr><td colspan="5" class="empty">暂无仓库——直接在上方填个名字点「创建」即可；服务未启动的话　` +
-        `<button class="btn btn-primary btn-sm" onclick="bannerStartService()"><span class="icon i-play"></span> 一键启动</button></td></tr>`;
+      : '<tr><td colspan="5" class="empty">暂无仓库——直接在上方填个名字点「创建」即可</td></tr>';
     return;
   }
   tbody.innerHTML = list.map(x => `
@@ -3344,7 +3362,9 @@ async function ghDeviceStart() {
 
 /** 打开预填好的 OAuth App 注册页（name/url 走 query 预填；Device Flow 无需回调地址） */
 function ghOpenOauthRegister() {
-  const url = 'https://github.com/settings/developers/new-oauth-app' +
+  // GitHub 的 OAuth 应用创建页已迁移：settings/developers/new-oauth-app 已 404，
+  // 现地址为 settings/applications/new（支持 name/url 查询参数预填）
+  const url = 'https://github.com/settings/applications/new' +
     '?name=' + encodeURIComponent('WinGitServer') +
     '&url=' + encodeURIComponent('https://github.com/Hermitweb/win-git-server');
   window.api.githubOpen(url).then(r => {
@@ -4519,9 +4539,19 @@ async function giteaInstallPick() {
 
 // ============== PostgreSQL 安装 ==============
 let pgInstallListenerRegistered = false;
+let pgCurVersion = '';
 async function pgInstallInit() {
   const s = await window.api.pgInstallStatus();
   if (!s) return;
+  pgCurVersion = s.installedVersion || '';
+  // 升级版本下拉：列出已知版本，当前版本带标记
+  const upSel = $('pgUpgradeVersion');
+  if (upSel) {
+    upSel.innerHTML = (s.knownVersions || []).map(v =>
+      `<option value="${ghEsc(v)}"${v === pgCurVersion ? ' selected' : ''}>${ghEsc(v)}${v === pgCurVersion ? '（当前）' : ''}</option>`).join('');
+  }
+  const upBtn = $('pgUpgradeBtn');
+  if (upBtn) upBtn.style.display = s.installed ? '' : 'none';
   $('pgInstallPath').textContent = 'PG 数据目录：' + s.pgDir;
   if (s.installed) {
     $('pgInstallHint').innerHTML = '<span class="icon i-check"></span> 已就绪';
@@ -4577,6 +4607,39 @@ async function pgInstallInit() {
           break;
       }
     });
+  }
+}
+
+/** PG 升级：自动备份 → 停服 → 换二进制 → 新 initdb → 提示到备份页恢复 */
+async function pgUpgradeStart() {
+  const sel = $('pgUpgradeVersion');
+  const version = sel ? sel.value : '';
+  if (!version) { toast('没有可选版本', false); return; }
+  if (version === pgCurVersion) { toast(`当前已是 ${version}，无需升级`); return; }
+  const okGo = await askConfirm({
+    title: `升级 PostgreSQL 到 ${version}`,
+    desc: `升级将自动执行：\n① 备份当前数据（pg_dump tar.gz，存入备份目录）\n② 停止 PG 服务\n③ 替换二进制并初始化全新数据目录\n\n旧数据目录保留为 pgdata.bak-${version}；升级完成后请到「备份恢复」页恢复最新备份（跨大版本必须恢复，否则是空库）。\n\n确定开始升级？（下载约 180-200 MB，过程中请勿关闭应用）`
+  });
+  if (!okGo) return;
+  const btn = $('pgUpgradeBtn');
+  btn.disabled = true;
+  btn.innerHTML = '升级中…';
+  $('pgInstallProgress').style.display = 'block';
+  $('pgInstallBar').style.width = '0%';
+  try {
+    const r = await window.api.pgUpgrade(version);
+    if (r?.ok) {
+      toast('升级完成。' + (r.hint || ''), true);
+      $('pgInstallStatus').textContent = '升级完成，请到「备份恢复」页恢复数据';
+    } else {
+      toast('升级失败：' + (r?.error || '未知错误'), false);
+    }
+  } catch (e) {
+    toast('升级异常：' + e.message, false);
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = '<span class="icon i-download"></span> 升级并迁移数据';
+    refreshPgCfg();
   }
 }
 
@@ -4826,14 +4889,48 @@ async function checkAllVersions() {
   const items = [];
   if (r.gitea.latest) {
     const tag = r.gitea.hasUpdate ? '<span class="pill warn">有新版本</span>' : '<span class="pill ok">已是最新</span>';
-    items.push(`<tr><td>Gitea</td><td>当前 ${r.gitea.current || '未安装'}</td><td>最新 ${r.gitea.latest}</td><td>${tag}</td></tr>`);
+    const act = r.gitea.hasUpdate ? '<button class="btn btn-primary btn-sm" onclick="jumpToUpgrade(\'gitea\')">去升级</button>' : '<span style="font-size:12px;color:var(--text-mute)">—</span>';
+    items.push(`<tr><td>Gitea</td><td>当前 ${r.gitea.current || '未安装'}</td><td>最新 ${r.gitea.latest}</td><td>${tag}</td><td>${act}</td></tr>`);
   }
   if (r.postgres.latest) {
     const tag = r.postgres.hasUpdate ? '<span class="pill warn">有新版本</span>' : '<span class="pill ok">已是最新</span>';
-    items.push(`<tr><td>PostgreSQL</td><td>当前 ${r.postgres.current || '未安装'}</td><td>最新 ${r.postgres.latest}</td><td>${tag}</td></tr>`);
+    const act = r.postgres.hasUpdate ? '<button class="btn btn-primary btn-sm" onclick="jumpToUpgrade(\'pg\')">去升级</button>' : '<span style="font-size:12px;color:var(--text-mute)">—</span>';
+    items.push(`<tr><td>PostgreSQL</td><td>当前 ${r.postgres.current || '未安装'}</td><td>最新 ${r.postgres.latest}</td><td>${tag}</td><td>${act}</td></tr>`);
   }
-  out.innerHTML = items.join('') || '<tr><td colspan="4">暂未获取到版本信息</td></tr>';
+  out.innerHTML = items.join('') || '<tr><td colspan="5">暂未获取到版本信息</td></tr>';
   return r;
+}
+
+/** 版本检测「去升级」：跳到对应组件的二进制管理卡并滚动定位（升级动作在各自卡片内执行） */
+function jumpToUpgrade(which) {
+  if (which === 'gitea') {
+    gotoPage('giteaCfg');
+    setTimeout(() => { const el = document.getElementById('giteaInstallCard'); if (el) el.scrollIntoView({ block: 'center' }); }, 350);
+  } else {
+    gotoPage('pgCfg');
+    setTimeout(() => { const el = document.getElementById('pgInstallCard'); if (el) el.scrollIntoView({ block: 'center' }); }, 350);
+  }
+}
+
+/** About 卡「更改 / 打开」：目录设置分散在各页，从这里一键跳转定位 */
+function jumpToDataDirs() {
+  setSettingsTab('service');
+  setTimeout(() => {
+    const card = document.getElementById('dataDirsCard');
+    if (card) card.scrollIntoView({ block: 'center' });
+    const input = document.getElementById('cfgGiteaWorkPath');
+    if (input) input.focus();
+  }, 350);
+}
+
+function jumpToBackupDir() {
+  gotoPage('backup');
+  setTimeout(() => { const el = document.getElementById('backupDirCard'); if (el) el.scrollIntoView({ block: 'center' }); }, 350);
+}
+
+async function openProgramDir() {
+  const r = await window.api.storageOpenDir('programDir');
+  if (r && !r.ok) toast('打开失败：' + (r.error || '未知错误'), false);
 }
 
 // ============== About 卡片 ==============

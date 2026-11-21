@@ -327,6 +327,309 @@ server.tool(
   }
 );
 
+// ============ 管理员：用户 ============
+server.tool(
+  "create_user",
+  "创建一个 Gitea 用户（需管理员 Token）。",
+  {
+    username: z.string().describe("用户名，字母开头，可含数字与横线"),
+    email: z.string().describe("邮箱，用于通知"),
+    password: z.string().describe("初始密码，至少 8 位且含字母和数字"),
+    full_name: z.string().optional().describe("显示名（可留空）"),
+    must_change_password: z.boolean().default(false).describe("首次登录是否强制改密")
+  },
+  async ({ username, email, password, full_name, must_change_password }) => {
+    try { return OK(await api.createUser({ username, email, password, full_name, must_change_password })); }
+    catch (e) { return ERR(e); }
+  }
+);
+
+server.tool(
+  "update_user",
+  "修改用户资料或重置密码（需管理员 Token；字段都可选，只改提供的字段）。",
+  {
+    username: z.string().describe("目标用户名"),
+    email: z.string().optional(),
+    full_name: z.string().optional(),
+    password: z.string().optional().describe("新密码（留空 = 不改）")
+  },
+  async ({ username, email, full_name, password }) => {
+    const body: Record<string, string> = {};
+    if (email) body.email = email;
+    if (full_name) body.full_name = full_name;
+    if (password) body.password = password;
+    if (!Object.keys(body).length) return ERR(new Error("没有提供任何要修改的字段"));
+    try { return OK(await api.patchUser(username, body)); }
+    catch (e) { return ERR(e); }
+  }
+);
+
+server.tool(
+  "delete_user",
+  "删除一个 Gitea 用户（危险操作，不可恢复；需管理员 Token）。",
+  { username: z.string().describe("要删除的用户名") },
+  async ({ username }) => {
+    try { return OK(await api.deleteUser(username)); }
+    catch (e) { return ERR(e); }
+  }
+);
+
+// ============ 仓库设置 ============
+server.tool(
+  "update_repository",
+  "修改仓库设置：改名 / 描述 / 公开私有 / 归档（只读）。",
+  {
+    owner: z.string(), repo: z.string(),
+    new_name: z.string().optional().describe("新仓库名（留空 = 不改名）"),
+    description: z.string().optional(),
+    private: z.boolean().optional(),
+    archived: z.boolean().optional().describe("归档后禁止推送，随时可取消归档")
+  },
+  async ({ owner, repo, new_name, description, private: priv, archived }) => {
+    const body: Record<string, unknown> = {};
+    if (new_name) body.name = new_name;
+    if (description !== undefined) body.description = description;
+    if (priv !== undefined) body.private = priv;
+    if (archived !== undefined) body.archived = archived;
+    if (!Object.keys(body).length) return ERR(new Error("没有提供任何要修改的字段"));
+    try { return OK(await api.patchRepo(owner, repo, body)); }
+    catch (e) { return ERR(e); }
+  }
+);
+
+server.tool(
+  "delete_branch",
+  "删除仓库的一个分支（危险操作；默认分支通常不允许删）。",
+  { owner: z.string(), repo: z.string(), branch: z.string().describe("要删除的分支名") },
+  async ({ owner, repo, branch }) => {
+    try { return OK(await api.deleteBranch(owner, repo, branch)); }
+    catch (e) { return ERR(e); }
+  }
+);
+
+server.tool(
+  "remove_collaborator",
+  "移除仓库的一个协作者。",
+  { owner: z.string(), repo: z.string(), username: z.string() },
+  async ({ owner, repo, username }) => {
+    try { return OK(await api.removeCollaborator(owner, repo, username)); }
+    catch (e) { return ERR(e); }
+  }
+);
+
+// ============ Issue / PR 生命周期 ============
+server.tool(
+  "edit_issue",
+  "编辑 Issue：关闭 / 重开 / 改标题 / 改正文（state 传 closed 或 open）。",
+  {
+    owner: z.string(), repo: z.string(), index: z.number().describe("Issue 编号"),
+    state: z.enum(["open", "closed"]).optional(),
+    title: z.string().optional(),
+    body: z.string().optional()
+  },
+  async ({ owner, repo, index, state, title, body }) => {
+    const patch: Record<string, unknown> = {};
+    if (state) patch.state = state;
+    if (title) patch.title = title;
+    if (body !== undefined) patch.body = body;
+    if (!Object.keys(patch).length) return ERR(new Error("没有提供任何要修改的字段"));
+    try { return OK(await api.patchIssue(owner, repo, index, patch)); }
+    catch (e) { return ERR(e); }
+  }
+);
+
+server.tool(
+  "edit_pull_request",
+  "编辑 PR：关闭 / 重开 / 改标题 / 改正文（state 传 closed 或 open）。",
+  {
+    owner: z.string(), repo: z.string(), index: z.number().describe("PR 编号"),
+    state: z.enum(["open", "closed"]).optional(),
+    title: z.string().optional(),
+    body: z.string().optional()
+  },
+  async ({ owner, repo, index, state, title, body }) => {
+    const patch: Record<string, unknown> = {};
+    if (state) patch.state = state;
+    if (title) patch.title = title;
+    if (body !== undefined) patch.body = body;
+    if (!Object.keys(patch).length) return ERR(new Error("没有提供任何要修改的字段"));
+    try { return OK(await api.patchPull(owner, repo, index, patch)); }
+    catch (e) { return ERR(e); }
+  }
+);
+
+// ============ 组织 ============
+server.tool(
+  "create_organization",
+  "创建一个组织。",
+  {
+    username: z.string().describe("组织名（即 Gitea 的 org username），字母/数字/-_"),
+    description: z.string().optional(),
+    visibility: z.enum(["public", "limited", "private"]).default("private").describe("可见性：public 全公开 / limited 登录可见 / private 仅成员")
+  },
+  async ({ username, description, visibility }) => {
+    try { return OK(await api.createOrg({ username, description, visibility })); }
+    catch (e) { return ERR(e); }
+  }
+);
+
+server.tool(
+  "list_organizations",
+  "列出所有组织。",
+  {},
+  async () => {
+    try { return OK(await api.listOrgs()); }
+    catch (e) { return ERR(e); }
+  }
+);
+
+server.tool(
+  "update_organization",
+  "修改组织描述或可见性。",
+  {
+    org: z.string(),
+    description: z.string().optional(),
+    visibility: z.enum(["public", "limited", "private"]).optional()
+  },
+  async ({ org, description, visibility }) => {
+    const body: Record<string, string> = {};
+    if (description !== undefined) body.description = description;
+    if (visibility) body.visibility = visibility;
+    if (!Object.keys(body).length) return ERR(new Error("没有提供任何要修改的字段"));
+    try { return OK(await api.patchOrg(org, body)); }
+    catch (e) { return ERR(e); }
+  }
+);
+
+server.tool(
+  "delete_organization",
+  "删除一个组织（危险操作，组织下所有仓库一并删除，不可恢复）。",
+  { org: z.string().describe("要删除的组织名") },
+  async ({ org }) => {
+    try { return OK(await api.deleteOrg(org)); }
+    catch (e) { return ERR(e); }
+  }
+);
+
+server.tool(
+  "add_org_member",
+  "把用户加入组织并授予角色（read=只读 / write=读写 / admin=管理）。对应权限的团队不存在时会自动创建。",
+  {
+    org: z.string(), username: z.string(),
+    role: z.enum(["read", "write", "admin"]).default("write")
+  },
+  async ({ org, username, role }) => {
+    try { return OK(await api.addOrgMember(org, username, role)); }
+    catch (e) { return ERR(e); }
+  }
+);
+
+server.tool(
+  "remove_org_member",
+  "把用户从组织的所有权限团队中移除。",
+  { org: z.string(), username: z.string() },
+  async ({ org, username }) => {
+    try { return OK(await api.removeOrgMember(org, username)); }
+    catch (e) { return ERR(e); }
+  }
+);
+
+// ============ Pull 镜像（从任意 Git 地址建镜像仓库） ============
+server.tool(
+  "create_pull_mirror",
+  "从外部 Git 地址（如 GitHub 私有仓库）创建一个自动同步的拉取镜像仓库。",
+  {
+    owner: z.string().describe("镜像仓库归属（用户或组织名）"),
+    clone_addr: z.string().describe("源仓库克隆地址，如 https://github.com/you/repo.git"),
+    repo_name: z.string().describe("镜像仓库名"),
+    auth_token: z.string().optional().describe("源仓库访问 Token（私有仓库必填，如 GitHub PAT）"),
+    auth_username: z.string().optional(),
+    auth_password: z.string().optional(),
+    private: z.boolean().default(true).describe("镜像仓库是否私有"),
+    mirror_interval: z.string().default("8h").describe("同步间隔，如 8h / 30m")
+  },
+  async ({ owner, clone_addr, repo_name, auth_token, auth_username, auth_password, private: priv, mirror_interval }) => {
+    try {
+      return OK(await api.createPullMirror(owner, {
+        clone_addr, repo_name, auth_token, auth_username, auth_password,
+        private: priv, mirror_interval
+      }));
+    }
+    catch (e) { return ERR(e); }
+  }
+);
+
+// ============ 本机控制（经 WinGitServer 控制台 API，仅回环 + Token 鉴权） ============
+const CONTROL_URL = process.env.WGS_CONTROL_URL || "";
+const CONTROL_TOKEN = process.env.WGS_CONTROL_TOKEN || "";
+async function control(method: string, p: string, body?: unknown) {
+  const res = await fetch(`${CONTROL_URL}${p}`, {
+    method,
+    headers: { Authorization: `Bearer ${CONTROL_TOKEN}`, "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  if (!res.ok) throw new Error(`control [${res.status}] ${p}: ${await res.text()}`);
+  return res.json();
+}
+function controlReady(): boolean { return !!CONTROL_URL; }
+const CTRL_OFF = ERR(new Error("本机控制 API 未启用（需要 WinGitServer 主程序在运行并注入 WGS_CONTROL_URL）"));
+
+server.tool(
+  "service_status",
+  "查看 Gitea / PostgreSQL 服务运行状态。",
+  {},
+  async () => { try { return controlReady() ? OK(await control("GET", "/status")) : CTRL_OFF; } catch (e) { return ERR(e); } }
+);
+
+server.tool(
+  "service_start",
+  "启动全部服务（Gitea + PostgreSQL）。",
+  {},
+  async () => { try { return controlReady() ? OK(await control("POST", "/service/start")) : CTRL_OFF; } catch (e) { return ERR(e); } }
+);
+
+server.tool(
+  "service_stop",
+  "停止全部服务（危险操作：会断开所有克隆与 Web 访问）。",
+  {},
+  async () => { try { return controlReady() ? OK(await control("POST", "/service/stop")) : CTRL_OFF; } catch (e) { return ERR(e); } }
+);
+
+server.tool(
+  "service_restart",
+  "重启全部服务。",
+  {},
+  async () => { try { return controlReady() ? OK(await control("POST", "/service/restart")) : CTRL_OFF; } catch (e) { return ERR(e); } }
+);
+
+server.tool(
+  "list_backups",
+  "列出备份目录中的全部备份（名称 / 大小 / 时间）。",
+  {},
+  async () => { try { return controlReady() ? OK(await control("GET", "/backups")) : CTRL_OFF; } catch (e) { return ERR(e); } }
+);
+
+server.tool(
+  "create_backup",
+  "立即创建一次备份（pg_dump 数据库 + Gitea 配置；PG 未运行会自动拉起；数据量大时耗时较长）。",
+  {},
+  async () => { try { return controlReady() ? OK(await control("POST", "/backups/create")) : CTRL_OFF; } catch (e) { return ERR(e); } }
+);
+
+server.tool(
+  "verify_backup",
+  "校验一个备份文件的完整性（tar.gz 是否可解、清单是否齐全）。",
+  { file: z.string().describe("备份文件名（list_backups 返回的 name，不含路径）") },
+  async ({ file }) => { try { return controlReady() ? OK(await control("POST", "/backups/verify", { file })) : CTRL_OFF; } catch (e) { return ERR(e); } }
+);
+
+server.tool(
+  "get_storage_paths",
+  "读取当前存储路径配置与体检状态（仓库根 / LFS / 附件 / 头像）。",
+  {},
+  async () => { try { return controlReady() ? OK(await control("GET", "/storage/paths")) : CTRL_OFF; } catch (e) { return ERR(e); } }
+);
+
 // ============ 启动 ============
 const transport = new StdioServerTransport();
 await server.connect(transport);

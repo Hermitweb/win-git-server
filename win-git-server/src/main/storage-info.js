@@ -7,6 +7,7 @@
 
 const path = require('path');
 const fs = require('fs-extra');
+const fsp = require('fs').promises;
 const { spawn } = require('child_process');
 
 const store = require('./store');
@@ -60,13 +61,15 @@ async function dirSize(rootPath, { maxFiles = 100000, timeoutMs = 20000 } = {}) 
     if (Date.now() > deadline || files >= maxFiles) { truncated = true; break; }
     const dir = stack.pop();
     let entries;
-    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+    try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch { continue; }
     for (const e of entries) {
       if (Date.now() > deadline || files >= maxFiles) { truncated = true; break; }
       const full = path.join(dir, e.name);
       if (e.isDirectory()) stack.push(full);
       else if (e.isFile()) {
-        try { bytes += fs.statSync(full).size; } catch { /* 删了/没权限，跳过 */ }
+        // 逐个 await stat：同步 stat 会把主进程事件循环卡住数秒～几十秒，
+        // 期间所有 IPC 排队 → 界面假死。await 让出循环，UI 保持响应。
+        try { bytes += (await fsp.stat(full)).size; } catch { /* 删了/没权限，跳过 */ }
         files++;
       }
     }

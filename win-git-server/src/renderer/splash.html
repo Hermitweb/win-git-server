@@ -1,9 +1,8 @@
 <!DOCTYPE html>
 <!-- data-theme 必须有：主题 token 定义在 :root[data-theme="dark"|"light"] 下，
      没有这个属性 → 所有 var(--canvas)/var(--ink) 未定义 → 文字继承成黑色，
-     在深色背景上完全看不见（闪屏文字一直是隐形的）。
-     默认浅色：玻璃拟态规范以浅色为主（主进程会按 nativeTheme 覆盖 data-theme）。 -->
-<html lang="zh-CN" data-theme="light">
+     在深色背景上完全看不见（闪屏文字一直是隐形的）。 -->
+<html lang="zh-CN" data-theme="dark">
 <head>
 <meta charset="UTF-8">
 <title>WinGitServer</title>
@@ -12,59 +11,33 @@
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body { height: 100%; }
   body {
-    background-color: var(--canvas);
-    background-image: var(--canvas-grad);
+    background: var(--canvas);
     color: var(--ink);
     font-family: var(--font);
     display: flex; flex-direction: column; align-items: center; justify-content: center;
     overflow: hidden;
     user-select: none;
-    position: relative;
-  }
-  /* 光晕装饰（与主界面 bg-decor 同语言） */
-  body::before, body::after {
-    content: '';
-    position: absolute;
-    border-radius: 50%;
-    filter: blur(60px);
-    pointer-events: none;
-  }
-  body::before {
-    width: 260px; height: 260px;
-    left: -70px; top: -80px;
-    background: radial-gradient(circle at 32% 32%, rgba(64, 120, 255, 0.30), transparent 66%);
-  }
-  body::after {
-    width: 240px; height: 240px;
-    right: -60px; bottom: -70px;
-    background: radial-gradient(circle at 60% 40%, rgba(19, 194, 232, 0.20), transparent 66%);
   }
   .logo {
-    width: 92px; height: 92px;
-    border-radius: 24px;
+    width: 88px; height: 88px;
+    border-radius: 20px;
     display: flex; align-items: center; justify-content: center;
-    /* 玻璃卡片：半透明白 + 高光边 + 品牌蓝柔影 */
-    background: linear-gradient(158deg, rgba(255, 255, 255, 0.92) 0%, rgba(238, 241, 253, 0.86) 62%, rgba(223, 230, 251, 0.86) 100%);
-    border: 1px solid rgba(255, 255, 255, 0.9);
-    box-shadow: 0 12px 32px rgba(47, 84, 235, .26), inset 0 1px 0 rgba(255, 255, 255, .95);
+    /* 呼应新品牌图：白色便签卡片 + 蓝色 </> 标记 */
+    background: linear-gradient(158deg, #ffffff 0%, #eef1fd 62%, #dfe6fb 100%);
+    box-shadow: 0 10px 30px rgba(47, 124, 232, .26), inset 0 0 0 1px rgba(255, 255, 255, .75);
     margin-bottom: 24px;
     animation: float 3s ease-in-out infinite;
   }
-  .logo svg { width: 56px; height: 56px; }
+  .logo svg { width: 58px; height: 58px; }
   @keyframes float {
     0%, 100% { transform: translateY(0); }
     50% { transform: translateY(-8px); }
   }
-  .name { font-size: 22px; font-weight: 700; letter-spacing: 1px; color: var(--ink); }
-  .tag { font-size: 12px; color: var(--ink-subtle); margin-top: 6px; letter-spacing: 2px; }
-  .bar {
-    width: 200px; height: 4px;
-    background: rgba(15, 42, 90, 0.10);
-    border-radius: 999px; margin-top: 32px; overflow: hidden;
-  }
+  .name { font-size: 22px; font-weight: 600; letter-spacing: 1px; color: var(--ink); }
+  .tag { font-size: 12px; color: var(--ink-subtle); margin-top: 6px; }
+  .bar { width: 200px; height: 3px; background: var(--hairline); border-radius: 2px; margin-top: 32px; overflow: hidden; }
   .bar::before {
     content: ''; display: block; width: 30%; height: 100%;
-    border-radius: 999px;
     background: linear-gradient(90deg, transparent, var(--primary), transparent);
     animation: slide 1.5s ease-in-out infinite;
   }

@@ -105,8 +105,7 @@
     <!-- 服务未运行横幅：任何页面都能一键恢复（运行中自动隐藏） -->
     <div class="card svc-down-banner" id="svcDownBanner" style="display:none">
       <span class="icon i-power" style="color:var(--warning)"></span>
-      <span style="flex:1;font-size:13px">Gitea 服务未运行，仓库 / 镜像 / Issue 等功能暂不可用。</span>
-      <button class="btn btn-primary btn-sm" onclick="bannerStartService()"><span class="icon i-play"></span> 一键启动服务</button>
+      <span style="flex:1;font-size:13px">Gitea 服务未运行，仓库 / 镜像 / Issue 等功能暂不可用；点页头「启动服务」一键拉起。</span>
       <button class="btn btn-ghost btn-sm" title="本次会话不再提示" onclick="dismissSvcBanner()">×</button>
     </div>
 
@@ -627,11 +626,11 @@
       <div class="card">
         <h2><span class="icon i-storage"></span> 仓库存储路径</h2>
         <p class="gh-hint" style="margin:0 0 12px">支持本机盘符或 <code>\\NAS\共享名\…</code> 网络路径；保存并重启服务后生效。</p>
-        <div class="form-row"><label>仓库根目录</label><input id="cfgRepoRoot" oninput="checkNas()" /></div>
+        <div class="form-row"><label>仓库根目录</label><input id="cfgRepoRoot" oninput="checkNas()" /><button class="btn btn-default btn-sm btn-icon" type="button" onclick="pickDataDir('cfgRepoRoot', '选择仓库根目录')" title="选择文件夹"><span class="icon i-folder"></span></button></div>
         <div id="nasWarn"></div>
-        <div class="form-row" style="margin-top:12px"><label>LFS 路径</label><input id="cfgLfs" /></div>
-        <div class="form-row"><label>附件路径</label><input id="cfgAttach" /></div>
-        <div class="form-row"><label>头像路径</label><input id="cfgAvatar" /></div>
+        <div class="form-row" style="margin-top:12px"><label>LFS 路径</label><input id="cfgLfs" /><button class="btn btn-default btn-sm btn-icon" type="button" onclick="pickDataDir('cfgLfs', '选择 LFS 路径')" title="选择文件夹"><span class="icon i-folder"></span></button></div>
+        <div class="form-row"><label>附件路径</label><input id="cfgAttach" /><button class="btn btn-default btn-sm btn-icon" type="button" onclick="pickDataDir('cfgAttach', '选择附件路径')" title="选择文件夹"><span class="icon i-folder"></span></button></div>
+        <div class="form-row"><label>头像路径</label><input id="cfgAvatar" /><button class="btn btn-default btn-sm btn-icon" type="button" onclick="pickDataDir('cfgAvatar', '选择头像路径')" title="选择文件夹"><span class="icon i-folder"></span></button></div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <button class="btn btn-primary" onclick="saveStorage()">保存</button>
           <button class="btn btn-default" onclick="openStorageDir('repoRoot')"><span class="icon i-external"></span> 打开仓库目录</button>
@@ -694,7 +693,7 @@
           <button class="btn btn-default btn-sm" id="giteaInstallUpgrade" onclick="giteaInstallUpgrade()" disabled><span class="icon i-restart"></span> 升级</button>
           <button class="btn btn-default btn-sm" onclick="giteaInstallRollback()"><span class="icon i-restart"></span> 回滚</button>
           <button class="btn btn-default btn-sm" onclick="giteaInstallOpenDir()"><span class="icon i-folder"></span> 打开目录</button>
-          <button class="btn btn-default btn-sm" onclick="giteaInstallPick()"><span class="icon i-logs"></span> 选择本地 gitea.exe</button>
+          <button class="btn btn-default btn-sm btn-icon" type="button" onclick="giteaInstallPick()" title="选择本地 gitea.exe"><span class="icon i-folder"></span></button>
         </div>
         <p class="install-path" id="giteaInstallPath"></p>
       </div>
@@ -741,13 +740,13 @@
         <div class="form-row"><label>pg_dump 路径</label><input id="cfgPgDumpPath" placeholder="例如 C:\Program Files\PostgreSQL\16\bin\pg_dump.exe" /></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
           <button class="btn btn-primary btn-sm" onclick="savePgDumpPath()">保存</button>
-          <button class="btn btn-default btn-sm" onclick="pgPickDump()">选择文件…</button>
+          <button class="btn btn-default btn-sm btn-icon" type="button" onclick="pgPickDump()" title="选择 pg_dump.exe"><span class="icon i-folder"></span></button>
           <button class="btn btn-default btn-sm" onclick="clearPgDumpPath()">清除（恢复自动探测）</button>
         </div>
       </div>
 
       <!-- PG 安装 / 便携版管理（从系统设置迁入） -->
-      <div class="card" style="margin-top:14px">
+      <div class="card" id="pgInstallCard" style="margin-top:14px">
         <h2><span class="icon i-storage"></span> PostgreSQL 便携版 <span class="hint" id="pgInstallHint">检测中…</span></h2>
         <p style="font-size:13px;color:var(--text-soft);line-height:1.6;margin-bottom:12px" id="pgInstallDesc">
           检测中…
@@ -756,10 +755,15 @@
           <div class="progress" style="margin-bottom:4px"><div class="progress-bar" id="pgInstallBar" style="width:0%"></div></div>
           <div style="font-size:12px;color:var(--text-mute)" id="pgInstallStatus">准备下载…</div>
         </div>
+        <div class="form-row" style="margin-top:10px">
+          <label>升级到版本</label>
+          <select id="pgUpgradeVersion" style="width:140px"></select>
+          <button class="btn btn-primary btn-sm" id="pgUpgradeBtn" onclick="pgUpgradeStart()"><span class="icon i-download"></span> 升级并迁移数据</button>
+        </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button class="btn btn-primary btn-sm" id="pgInstallDownload" onclick="pgInstallStart()"><span class="icon i-download"></span> 一键下载</button>
           <button class="btn btn-default btn-sm" onclick="pgInstallOpenDir()"><span class="icon i-folder"></span> 打开目录</button>
-          <button class="btn btn-default btn-sm" onclick="pgInstallPick()"><span class="icon i-logs"></span> 选择本地 ZIP</button>
+          <button class="btn btn-default btn-sm btn-icon" type="button" onclick="pgInstallPick()" title="选择本地 PostgreSQL ZIP"><span class="icon i-folder"></span></button>
           <button class="btn btn-default btn-sm" id="pgInstallStart" style="display:none" onclick="pgInstallInitStart()"><span class="icon i-play"></span> 启动 PG 服务</button>
         </div>
         <p class="install-path" id="pgInstallPath"></p>
@@ -845,9 +849,9 @@
 
     <!-- 备份恢复 -->
     <div class="page" id="page-backup">
-      <div class="card">
+      <div class="card" id="backupDirCard">
         <h2><span class="icon i-backup"></span> 备份目录</h2>
-        <div class="form-row"><label>备份目录</label><input id="cfgBackupDir" placeholder="留空 = 默认 AppData\WinGitServer\backups" /></div>
+        <div class="form-row"><label>备份目录</label><input id="cfgBackupDir" placeholder="留空 = 默认 AppData\WinGitServer\backups" /><button class="btn btn-default btn-sm btn-icon" type="button" onclick="pickDataDir('cfgBackupDir', '选择备份目录')" title="选择文件夹"><span class="icon i-folder"></span></button></div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:4px">
           <button class="btn btn-primary btn-sm" onclick="saveBackupDir()">保存目录</button>
           <button class="btn btn-default btn-sm" onclick="openBackupDir()"><span class="icon i-folder"></span> 打开目录</button>
@@ -871,8 +875,8 @@
           <tbody id="backupTable"><tr><td colspan="5" class="empty">加载中...</td></tr></tbody></table>
         <div class="gh-toolbar" style="margin-top:14px">
           <span style="font-size:12px;color:var(--text-soft)">按大小 / 份数清理旧备份（最新一份始终保留）：</span>
-          <label style="font-size:12px;color:var(--text-soft);display:flex;align-items:center;gap:4px">保留 <input id="bakKeep" type="number" min="1" value="10" style="width:52px" /> 份</label>
-          <label style="font-size:12px;color:var(--text-soft);display:flex;align-items:center;gap:4px">总大小 ≤ <input id="bakMaxGb" type="number" min="0" step="0.5" value="2" style="width:52px" /> GB</label>
+          <label style="font-size:12px;color:var(--text-soft);display:flex;align-items:center;gap:4px">保留 <input id="bakKeep" type="number" min="1" value="10" style="width:72px" /> 份</label>
+          <label style="font-size:12px;color:var(--text-soft);display:flex;align-items:center;gap:4px">总大小 ≤ <input id="bakMaxGb" type="number" min="0" step="0.5" value="2" style="width:72px" /> GB</label>
           <button class="btn btn-default btn-sm" onclick="cleanupBackups()"><span class="icon i-trash"></span> 清理</button>
           <button class="btn btn-default btn-sm" onclick="verifyAllBackups()">校验全部</button>
         </div>
@@ -1002,22 +1006,23 @@
         <div class="form-row"><label>用户名</label><input id="cfgAdminUser" placeholder="gitadmin（admin 是 Gitea 1.22 保留名）" /></div>
         <div class="form-row"><label>初始密码</label><input id="cfgAdminPwd" type="password" placeholder="留空 = 不修改（当前密码见下方凭据卡）" /><button class="btn btn-ghost btn-sm" type="button" onclick="togglePwdShow('cfgAdminPwd', this)">显示</button></div>
       </div>
-      <div class="card">
+      <div class="card" id="dataDirsCard">
         <h2><span class="icon i-storage"></span> 数据目录 <span class="hint">高级</span></h2>
         <p class="gh-hint" style="margin:0 0 12px">
           Gitea 工作目录与 PG 数据目录默认都在本机 AppData，可改到其他盘或 NAS；迁移要求对应服务已停止。
         </p>
-        <div class="form-row"><label>Gitea 工作目录</label><input id="cfgGiteaWorkPath" placeholder="留空 = 默认 AppData\WinGitServer" /></div>
-        <div class="form-row"><label>PG 数据目录</label><input id="cfgPgDataDir" placeholder="留空 = 默认 AppData\WinGitServer\pgdata" /></div>
+        <div class="form-row"><label>Gitea 工作目录</label><input id="cfgGiteaWorkPath" placeholder="留空 = 默认 AppData\WinGitServer" /><button class="btn btn-default btn-sm btn-icon" type="button" onclick="pickDataDir('cfgGiteaWorkPath', '选择 Gitea 工作目录')" title="选择文件夹"><span class="icon i-folder"></span></button></div>
+        <div class="form-row"><label>PG 数据目录</label><input id="cfgPgDataDir" placeholder="留空 = 默认 AppData\WinGitServer\pgdata" /><button class="btn btn-default btn-sm btn-icon" type="button" onclick="pickDataDir('cfgPgDataDir', '选择 PG 数据目录')" title="选择文件夹"><span class="icon i-folder"></span></button></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-          <button class="btn btn-primary btn-sm" onclick="saveDataDirs()">保存并迁移</button>
+          <button class="btn btn-default btn-sm" onclick="saveDataDirs()">保存并迁移</button>
           <button class="btn btn-default btn-sm" onclick="openDataDirPath('giteaWorkPath')"><span class="icon i-folder"></span> 打开 Gitea 目录</button>
           <button class="btn btn-default btn-sm" onclick="openDataDirPath('pgDataDir')"><span class="icon i-folder"></span> 打开 PG 目录</button>
         </div>
         <p class="gh-hint" id="dataDirMsg" style="margin:8px 0 0"></p>
       </div>
-      <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:4px">
-        <button class="btn btn-primary" onclick="saveSettings()">保存并重启服务</button>
+      <div class="card" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+        <button class="btn btn-primary" onclick="saveSettings()">保存全部设置并重启服务</button>
+        <span style="font-size:12px;color:var(--text-soft)">保存端口 / SSH / 局域网 IP / 管理员账号等修改并重启生效；数据目录请用上方「保存并迁移」。</span>
       </div>
 
       <div class="card" id="bootstrapCard" style="margin-top:14px;display:none">
@@ -1102,8 +1107,8 @@
         <h2><span class="icon i-search"></span> 版本检测</h2>
         <button class="btn btn-primary btn-sm" onclick="checkAllVersions()"><span class="icon i-search"></span> 检查更新</button>
         <table style="font-size:12px;margin-top:12px">
-          <thead><tr><th>组件</th><th>当前版本</th><th>最新版本</th><th>状态</th></tr></thead>
-          <tbody id="versionCheckResult"><tr><td colspan="4">尚未检查</td></tr></tbody>
+          <thead><tr><th>组件</th><th>当前版本</th><th>最新版本</th><th>状态</th><th style="width:110px">操作</th></tr></thead>
+          <tbody id="versionCheckResult"><tr><td colspan="5">尚未检查</td></tr></tbody>
         </table>
       </div>
 
@@ -1152,9 +1157,9 @@
           <summary style="cursor:pointer;font-size:12px;color:var(--text-soft)">目录与运行环境</summary>
           <table style="font-size:12px;margin-top:8px">
             <tbody>
-              <tr><td style="color:var(--text-soft);width:140px">数据目录</td><td><code id="aboutDataDir">-</code></td></tr>
-              <tr><td style="color:var(--text-soft)">备份目录</td><td><code id="aboutBackupDir">-</code></td></tr>
-              <tr><td style="color:var(--text-soft)">程序目录</td><td><code id="aboutProgramDir">-</code></td></tr>
+              <tr><td style="color:var(--text-soft);width:140px">数据目录</td><td><code id="aboutDataDir">-</code> <button class="btn btn-default btn-sm" onclick="jumpToDataDirs()" title="更改 Gitea 工作目录 / PG 数据目录">更改</button></td></tr>
+              <tr><td style="color:var(--text-soft)">备份目录</td><td><code id="aboutBackupDir">-</code> <button class="btn btn-default btn-sm" onclick="jumpToBackupDir()" title="更改备份目录">更改</button></td></tr>
+              <tr><td style="color:var(--text-soft)">程序目录</td><td><code id="aboutProgramDir">-</code> <button class="btn btn-default btn-sm" onclick="openProgramDir()" title="在资源管理器中打开">打开</button></td></tr>
               <tr><td style="color:var(--text-soft)">运行时</td><td id="aboutElectron">-</td></tr>
               <tr><td style="color:var(--text-soft)">平台 / 语言</td><td id="aboutPlatform">-</td></tr>
               <tr><td style="color:var(--text-soft)">本进程</td><td id="aboutUptime">-</td></tr>
