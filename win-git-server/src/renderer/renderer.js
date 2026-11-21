@@ -3385,7 +3385,21 @@ async function ghWebhookSave() {
 
 // GitHub 事件（OAuth/设备码/Manifest 授权进度 / Webhook 收包）→ 实时刷 UI
 window.api.onGithubEvent?.(({ event, payload }) => {
-  // --- 授权进度（设备码/回调流程已移除，仅 manifest 创建流程） ---
+  // --- 设备码授权（官方授权主路径）：成功/失败/取消实时刷新 ---
+  if (event === 'device:waiting') {
+    ghLoginCancelShow();
+  } else if (event === 'device:success') {
+    ghLoginFlowDone(`已连接到 @${(payload.user && payload.user.login) || ''}。官方授权登录完成。`);
+    toast('GitHub 官方授权登录成功', true);
+    loadGithub();
+  } else if (event === 'device:error' || event === 'device:timeout') {
+    ghLoginFlowDone('');
+    toast(payload.msg || '授权未完成', false);
+    ghLoginStatus('授权流程未完成：' + (payload.msg || '') + '——请重新点「开始官方授权」重试，也可改用下方 Token 登录。');
+  } else if (event === 'device:cancelled') {
+    ghLoginFlowDone('已取消。');
+  }
+  // --- 授权进度（manifest 创建流程为兜底） ---
   if (event === 'manifest:waiting') {
     document.getElementById('ghLoginCancelBtn').style.display = '';
   } else if (event === 'manifest:created') {

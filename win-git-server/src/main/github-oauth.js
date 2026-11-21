@@ -29,7 +29,7 @@ const CONVERSION_TIMEOUT_MS = 45000;   // 凭据转换：慢网络下 15s 不够
 
 // 项目内置 OAuth App 的 Client ID（Device Flow 只需要 client_id，不需要 Secret，
 // client_id 是公开标识符）。留空 = 用户填一次（存 githubOauthClientId，同样免 Secret）。
-const BAKED_CLIENT_ID = 'Ov23liVg0bvdUPadanuH';
+const BAKED_CLIENT_ID = 'Ov23liNxk1UqAjuq78EZ';
 
 // 测试注入点：假 fetch + 假浏览器打开
 let _fetch = require('./proxy-fetch');
