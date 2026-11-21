@@ -359,7 +359,12 @@ async function handleManifestCallback(req, res) {
 
   if (!code) { resetManifest(); emit('manifest:error', { msg: 'GitHub 未回传 code' }); return; }
   const conv = await convertManifest(code);
-  if (!conv.ok) { resetManifest(); emit('manifest:error', { msg: `凭据转换失败：${conv.error}` }); return; }
+  if (!conv.ok) {
+    console.error('[manifest] 凭据转换失败：' + (conv.error || '未知'));
+    resetManifest();
+    emit('manifest:error', { msg: `凭据转换失败：${conv.error}` });
+    return;
+  }
 
   store.set('githubAppId', String(conv.app.id));
   store.set('githubAppPrivateKey', conv.app.pem);
@@ -381,15 +386,24 @@ async function handleManifestCallback(req, res) {
 
 /** manifest code → App 凭据（含自动生成的私钥） */
 async function convertManifest(code) {
+  // 网络对 github.com 间歇性重置：转换请求带重试（最多 3 次，间隔 2s），确保凭据回传必达
   let res;
-  try {
-    res = await _fetch(`https://api.github.com/app-manifests/${encodeURIComponent(code)}/conversion`, {
-      method: 'POST',
-      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'WinGitServer' },
-      signal: AbortSignal.timeout(TIMEOUT_MS)
-    });
-  } catch (e) {
-    return { ok: false, error: e.name === 'TimeoutError' ? '请求 GitHub 超时' : `网络错误：${e.message}` };
+  let lastErr = null;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      res = await _fetch(`https://api.github.com/app-manifests/${encodeURIComponent(code)}/conversion`, {
+        method: 'POST',
+        headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'WinGitServer' },
+        signal: AbortSignal.timeout(TIMEOUT_MS)
+      });
+      break;   // 请求发出且收到响应（无论业务成败）→ 不再重试
+    } catch (e) {
+      lastErr = e;
+      if (attempt < 3) await new Promise(r => setTimeout(r, 2000));
+    }
+  }
+  if (!res) {
+    return { ok: false, error: lastErr && lastErr.name === 'TimeoutError' ? '请求 GitHub 超时（已重试 3 次）' : `网络错误：${lastErr ? lastErr.message : '未知'}` };
   }
   let data = null;
   try { data = await res.json(); } catch { return { ok: false, error: `GitHub 返回非 JSON（HTTP ${res.status}）` }; }
