@@ -892,6 +892,37 @@ fieldset legend {
 .gh-desc { font-size: 12px; color: var(--text-soft); font-weight: 400; margin-top: 2px; }
 .gh-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 
+/* ============ GitHub 登录卡：两种方式（官方授权 / Token）的面板排版 ============ */
+.gh-login-panel {
+  background: var(--glass-bg-soft);
+  border: 1px solid var(--hairline-soft);
+  border-radius: var(--radius-inner);
+  padding: 16px 18px;
+}
+.gh-login-panel-primary {
+  border-color: var(--glass-edge);
+  box-shadow: inset 3px 0 0 var(--primary), var(--shadow-soft);
+}
+.gh-login-head { display: flex; gap: 12px; align-items: center; min-width: 0; }
+.gh-login-ic {
+  width: 36px; height: 36px;
+  border-radius: 10px;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: #fff; font-size: 17px; flex-shrink: 0;
+  background: linear-gradient(135deg, #4062F0, #2F54EB);
+  box-shadow: 0 4px 10px rgba(47, 84, 235, 0.22);
+}
+.gh-login-ic-alt { background: linear-gradient(135deg, #8B98B0, #556380); box-shadow: 0 4px 10px rgba(23, 43, 99, 0.16); }
+.gh-login-head-text { min-width: 0; }
+.gh-login-title { font-weight: 600; font-size: 14px; color: var(--text); display: flex; align-items: center; gap: 8px; }
+.gh-login-desc { font-size: 12px; color: var(--text-soft); margin-top: 2px; line-height: 1.5; }
+.gh-device-box {
+  background: var(--primary-soft);
+  border: 1px solid var(--hairline-soft);
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+
 /* GitHub / 仓库详情 tab 切换 */
 .gh-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--hairline-soft); margin-bottom: 12px; flex-wrap: wrap; }
 .gh-tab {

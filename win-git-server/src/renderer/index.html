@@ -452,85 +452,53 @@
       <div class="card" id="ghAccountCard">
         <h2><span class="icon i-github"></span> GitHub 账号</h2>
         <div id="ghExpiredHint" class="gh-hint gh-hint-warn" style="display:none">Token 已过期或失效，请重新登录。</div>
-        <!-- 登录（未登录态整体）：GitHub 官方授权为主路径，其他方式收进折叠区 -->
-        <div id="ghLoggedOut">
-          <p class="gh-hint" style="margin:0 0 12px">点下方按钮 → 浏览器打开 GitHub 官方授权页（表单已预填）→ 点一下「Create GitHub App」→ 凭据自动回传、登录完成。无需注册 OAuth App、无需粘贴 Token。</p>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-            <button class="btn btn-primary" id="ghOfficialLoginBtn" onclick="ghOfficialLogin()"><span class="icon i-github"></span> 使用 GitHub 官方授权登录</button>
-            <button class="btn btn-default" id="ghManifestCancelBtn" onclick="ghManifestCancel()" style="display:none">取消</button>
-          </div>
-          <p class="gh-hint" id="ghManifestStatus"></p>
-          <details style="margin-top:12px">
-            <summary style="cursor:pointer;font-size:13px;color:var(--text-soft)">其他登录方式（PAT Token / 设备码 / 回调授权 / 手动配置 GitHub App）</summary>
-            <div style="display:flex;gap:6px;margin:12px 0 8px;flex-wrap:wrap" id="ghAuthTabs">
-              <button class="btn btn-sm btn-default" id="ghTabPat" onclick="ghAuthTab('pat')">PAT Token</button>
-              <button class="btn btn-sm btn-default" id="ghTabOauth" onclick="ghAuthTab('oauth')">设备码 / 回调授权</button>
-              <button class="btn btn-sm btn-default" id="ghTabApp" onclick="ghAuthTab('app')">手动配置 GitHub App</button>
-            </div>
 
-            <!-- 方式一：PAT -->
-            <div id="ghViewPat">
-              <p class="gh-hint">粘贴 Personal Access Token 登录，可管理 GitHub 仓库、在内外网之间建镜像（私有仓库也支持）。推荐权限：<code>repo</code> + <code>delete_repo</code>（可选）。</p>
-              <div class="form-row"><label>Personal Access Token</label><input id="ghToken" type="password" placeholder="ghp_… 或 github_pat_…" autocomplete="off" /><button class="btn btn-ghost btn-sm" type="button" onclick="togglePwdShow('ghToken', this)">显示</button></div>
-              <div style="display:flex;gap:8px;flex-wrap:wrap">
-                <button class="btn btn-primary" onclick="ghLogin()">登录</button>
-                <button class="btn btn-default" onclick="ghNewTokenPage()"><span class="icon i-external"></span> 去 GitHub 生成 Token（已预选权限）</button>
+        <!-- 登录（未登录态整体）：两种方式 —— 官方授权（推荐） / Token -->
+        <div id="ghLoggedOut">
+
+          <!-- 方式一：GitHub 官方授权（推荐） -->
+          <div class="gh-login-panel gh-login-panel-primary">
+            <div class="gh-login-head">
+              <span class="icon i-github gh-login-ic"></span>
+              <div class="gh-login-head-text">
+                <div class="gh-login-title">GitHub 官方授权登录 <span class="pill ok">推荐</span></div>
+                <div class="gh-login-desc">浏览器打开 GitHub 授权页 → 确认授权 → 自动回来完成登录。零配置，无需粘贴 Token。</div>
               </div>
             </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px">
+              <button class="btn btn-primary" id="ghOfficialLoginBtn" onclick="ghOfficialLogin()"><span class="icon i-play"></span> 开始官方授权</button>
+              <button class="btn btn-default btn-sm" id="ghLoginCancelBtn" onclick="ghLoginCancel()" style="display:none">取消</button>
+            </div>
+            <div id="ghDeviceCodeBox" class="gh-device-box" style="display:none;margin-top:12px">
+              <div style="font-size:12px;color:var(--text-soft);margin-bottom:8px">浏览器已打开 GitHub 授权页，输入下面这串设备码完成授权：</div>
+              <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+                <span style="font-size:24px;letter-spacing:6px;font-weight:700;font-family:var(--font-mono);user-select:all" id="ghDeviceUserCode"></span>
+                <button class="btn btn-default btn-sm" onclick="ghCopyText(document.getElementById('ghDeviceUserCode').textContent)"><span class="icon i-copy"></span> 复制设备码</button>
+                <span style="font-size:12px;color:var(--text-mute)">或打开 <code id="ghDeviceUri" style="user-select:all">https://github.com/login/device</code></span>
+              </div>
+            </div>
+            <p class="gh-hint" id="ghLoginStatus" style="margin:8px 0 0"></p>
+          </div>
 
-        <!-- 方式二：OAuth App（设备码流 —— 浏览器输个码就完事，零 Secret 零回调配置） -->
-        <div id="ghViewOauth" style="display:none">
-          <p class="gh-hint">像第三方登录一样：点按钮 → 浏览器输入设备码 → 授权完成自动回来，拿到长效 token，无需 Secret 与回调地址。</p>
-          <div class="form-row" id="ghDeviceClientRow" style="display:none">
-            <label>OAuth App Client ID（填一次，之后永久免填）</label>
-            <input id="ghDeviceClientId" placeholder="Iv1.… 或 Ov23li…" />
-            <div style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap;align-items:center">
-              <button class="btn btn-default btn-sm" onclick="ghOpenOauthRegister()"><span class="icon i-external"></span> 去 GitHub 注册（表单已预填）</button>
-              <span class="gh-hint">注册页点「Register application」→ 勾选 <b>Enable Device Flow</b> → 复制 Client ID 填到上面</span>
+          <!-- 方式二：Personal Access Token -->
+          <div class="gh-login-panel" style="margin-top:14px">
+            <div class="gh-login-head">
+              <span class="icon i-lock gh-login-ic gh-login-ic-alt"></span>
+              <div class="gh-login-head-text">
+                <div class="gh-login-title">Personal Access Token 登录</div>
+                <div class="gh-login-desc">粘贴 Token（推荐权限 <code>repo</code>），适合没有浏览器授权条件的场景。</div>
+              </div>
+            </div>
+            <div class="form-row" style="margin-top:12px"><label>Token</label><input id="ghToken" type="password" placeholder="ghp_… 或 github_pat_…" autocomplete="off" /><button class="btn btn-ghost btn-sm" type="button" onclick="togglePwdShow('ghToken', this)">显示</button></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="btn btn-primary btn-sm" onclick="ghLogin()">登录</button>
+              <button class="btn btn-default btn-sm" onclick="ghNewTokenPage()"><span class="icon i-external"></span> 去 GitHub 生成 Token（已预选权限）</button>
             </div>
           </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-            <button class="btn btn-primary" id="ghDeviceStartBtn" onclick="ghDeviceStart()"><span class="icon i-external"></span> 使用 GitHub 登录（浏览器授权）</button>
-            <button class="btn btn-default" id="ghDeviceCancelBtn" onclick="ghDeviceCancel()" style="display:none">取消</button>
-          </div>
-          <p class="gh-hint" id="ghDeviceStatus"></p>
-          <details id="ghDeviceCodeBox" style="display:none;margin-top:8px">
-            <summary style="cursor:pointer">手动输入设备码（没有自动打开浏览器时）</summary>
-            <p style="margin:8px 0 4px">打开 <code id="ghDeviceUri" style="user-select:all">https://github.com/login/device</code>，输入下面这串代码：</p>
-            <p style="display:flex;gap:10px;align-items:center"><span style="font-size:22px;letter-spacing:4px;font-weight:700;font-family:monospace;user-select:all" id="ghDeviceUserCode"></span>
-            <button class="btn btn-default btn-sm" onclick="ghCopyText(document.getElementById('ghDeviceUserCode').textContent)">复制设备码</button></p>
-          </details>
-          <details style="margin-top:8px">
-            <summary style="cursor:pointer">高级：回调方式登录（已有 OAuth App 含 Secret 时）</summary>
-            <p class="gh-hint">注册时 callback URL 填 <code id="ghOauthCbText" style="user-select:all">http://127.0.0.1:3874/github/oauth/callback</code>
-            <button class="btn btn-default btn-sm" onclick="ghCopyText(document.getElementById('ghOauthCbText').textContent)">复制</button></p>
-            <div class="form-row"><label>Client ID</label><input id="ghOauthClientId" placeholder="Iv1.… 或 Ov23li…" /></div>
-            <div class="form-row"><label>Client Secret</label><input id="ghOauthClientSecret" type="password" placeholder="注册 OAuth App 时生成的 secret" autocomplete="off" /></div>
-            <button class="btn btn-default" id="ghOauthStartBtn" onclick="ghOauthStart()">回调方式登录</button>
-            <p class="gh-hint" id="ghOauthStatus"></p>
-          </details>
+
         </div>
 
-        <!-- 方式三：手动配置 GitHub App（主路径「官方授权登录」即一键版；此处为已有 App 时手动填凭据） -->
-        <div id="ghViewApp" style="display:none">
-          <p class="gh-hint">细粒度权限、令牌 1 小时自动续期、独立于个人登录态。主路径「使用 GitHub 官方授权登录」就是一键版；此处手动填入已有 App 的凭据。</p>
-          <div class="gh-checks"><label><input type="checkbox" id="ghUseAppMode" onchange="ghSetAppMode(this.checked)" /> 镜像 / 仓库操作改用 GitHub App 令牌（细粒度权限）</label></div>
-          <details style="margin-top:8px">
-            <summary style="cursor:pointer">高级：已有 GitHub App？手动填 App ID + 私钥</summary>
-            <div class="form-row" style="margin-top:8px"><label>App ID（数字）</label><input id="ghAppId" placeholder="例如 123456" /></div>
-            <div class="form-row"><label>私钥（.pem 全文）</label><textarea id="ghAppPrivateKey" rows="5" placeholder="-----BEGIN RSA PRIVATE KEY-----&#10;…&#10;-----END RSA PRIVATE KEY-----" style="font-family:monospace"></textarea></div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-              <button class="btn btn-default" onclick="ghAppVerify()">① 验证并列出可安装位置</button>
-              <button class="btn btn-primary" onclick="ghAppSave()">② 保存并启用</button>
-            </div>
-            <div class="form-row" id="ghAppInstWrap" style="display:none"><label>安装位置（账号 / 组织）</label><select id="ghAppInstallation"></select></div>
-            <p class="gh-hint" id="ghAppStatus"></p>
-          </details>
-        </div>
-          </details>
-        </div>
-
-        <!-- 登录成功后的账号条（三种方式共用） -->
+        <!-- 登录成功后的账号条（两种方式共用） -->
         <div id="ghLoggedIn" style="display:none">
           <div class="gh-account">
             <img id="ghAvatar" class="gh-avatar" alt="" />

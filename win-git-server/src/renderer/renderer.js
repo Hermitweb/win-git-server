@@ -3236,30 +3236,10 @@ function ghCopyText(t) {
   navigator.clipboard.writeText(s).then(() => toast('已复制：' + s, true)).catch(() => toast('复制失败，请手动选择复制', false));
 }
 
-/** 登录方式页签切换（PAT / OAuth App / GitHub App 三选一展示，登录态条共用） */
-function ghAuthTab(mode) {
-  const map = { pat: 'ghViewPat', oauth: 'ghViewOauth', app: 'ghViewApp' };
-  for (const [m, id] of Object.entries(map)) {
-    const el = document.getElementById(id);
-    if (el) el.style.display = m === mode ? '' : 'none';
-  }
-  for (const [m, id] of Object.entries({ pat: 'ghTabPat', oauth: 'ghTabOauth', app: 'ghTabApp' })) {
-    const b = document.getElementById(id);
-    if (b) b.classList.toggle('btn-primary', m === mode);
-  }
-}
+/** 登录方式精简为两种（官方授权 / Token），无页签切换 */
 
 async function ghLoadAccessPanel() {
-  // OAuth / GitHub App 表单预填 + Webhook 卡状态
-  const cfg = await window.api.getConfig();
-  const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
-  set('ghDeviceClientId', cfg.githubOauthClientId);   // 设备码流的 Client ID（填一次常驻）
-  set('ghOauthClientId', cfg.githubOauthClientId);
-  set('ghOauthClientSecret', cfg.githubOauthClientSecret);
-  set('ghAppId', cfg.githubAppId);
-  set('ghAppPrivateKey', cfg.githubAppPrivateKey);
-  const useApp = document.getElementById('ghUseAppMode');
-  if (useApp) useApp.checked = cfg.githubAuthMode === 'app';
+  // Webhook 卡状态（GitHub App / OAuth 凭据由官方授权与登录流程自动管理，无手工表单）
   await ghWebhookRefresh();
 }
 
@@ -3299,169 +3279,78 @@ function ghRenderWebhookEvents(list) {
   }).join('');
 }
 
-async function ghOauthStart() {
-  const btn = document.getElementById('ghOauthStartBtn');
-  const clientId = $('ghOauthClientId').value.trim();
-  const clientSecret = $('ghOauthClientSecret').value.trim();
-  if (!clientId || !clientSecret) return toast('请先填写 Client ID 和 Client Secret', false);
-  if (btn) btn.disabled = true;
-  // 先落凭据（加密由 secret-store 负责），再发起授权
-  const saveRes = await window.api.setConfig({ githubOauthClientId: clientId, githubOauthClientSecret: clientSecret });
-  if (!saveRes || !saveRes.ok) {
-    if (btn) btn.disabled = false;
-    return toast('保存 OAuth 凭据失败：' + ((saveRes && saveRes.error) || '未知错误'), false);
-  }
-  const r = await window.api.githubOauthStart();
-  if (btn) btn.disabled = false;
-  const st = document.getElementById('ghOauthStatus');
-  if (r && r.ok) {
-    document.getElementById('ghOauthCancelBtn').style.display = '';
-    if (st) st.textContent = '已打开浏览器等待授权…完成或超时后会自动回到这里';
-  } else {
-    if (st) st.textContent = '';
-    toast('OAuth 发起失败：' + ((r && r.error) || '未知错误'), false);
-  }
+// ---- GitHub 登录：两种方式（官方授权 / Token），状态行与取消按钮统一 ----
+
+function ghLoginStatus(t) {
+  const st = document.getElementById('ghLoginStatus');
+  if (st) st.textContent = t || '';
+}
+function ghLoginCancelShow() {
+  const c = document.getElementById('ghLoginCancelBtn');
+  if (c) c.style.display = '';
+}
+function ghLoginFlowDone(statusText) {
+  const c = document.getElementById('ghLoginCancelBtn');
+  if (c) c.style.display = 'none';
+  const box = document.getElementById('ghDeviceCodeBox');
+  if (box && statusText) box.style.display = 'none';
+  ghLoginStatus(statusText);
 }
 
-async function ghOauthCancel() {
-  await window.api.githubOauthCancel();
-  document.getElementById('ghOauthCancelBtn').style.display = 'none';
-  const st = document.getElementById('ghOauthStatus');
-  if (st) st.textContent = '已取消。';
+/** 统一取消：设备码 / 回调授权 / manifest 创建三条流程一并取消 */
+async function ghLoginCancel() {
+  try { await window.api.githubDeviceCancel(); } catch { /* 会话不存在 */ }
+  try { await window.api.githubOauthCancel(); } catch { /* 会话不存在 */ }
+  try { await window.api.githubAppManifestCancel(); } catch { /* 会话不存在 */ }
+  ghLoginFlowDone('已取消。');
 }
 
-// ---- 设备码流（第三方登录式：点按钮 → 浏览器输码 → 完成） ----
+/** 主路径登录（智能路由）：内置/已配置 Client ID → 官方设备码授权
+ *  （github.com/login/device，输 9 位码即完成，无需 Secret）；
+ *  未配置 → GitHub App manifest 一键创建（官方授权页，同样零配置）。 */
+async function ghOfficialLogin() {
+  const r = await ghDeviceStart();
+  if (r && r.needClientId) await ghManifestStart();
+}
+
+// ---- 设备码流（官方授权主路径：点按钮 → 浏览器输码 → 完成） ----
 
 async function ghDeviceStart() {
-  const btn = document.getElementById('ghDeviceStartBtn');
-  const cid = $('ghDeviceClientId').value.trim();
-  if (cid) {
-    const s = await window.api.setConfig({ githubOauthClientId: cid });
-    if (!s || !s.ok) return toast('保存 Client ID 失败：' + ((s && s.error) || '未知错误'), false);
-  }
+  const btn = document.getElementById('ghOfficialLoginBtn');
   if (btn) btn.disabled = true;
+  ghLoginCancelShow();
   const r = await window.api.githubDeviceStart();
   if (btn) btn.disabled = false;
-  const st = document.getElementById('ghDeviceStatus');
   if (r && r.ok) {
     document.getElementById('ghDeviceCodeBox').style.display = '';
     $('ghDeviceUserCode').textContent = r.userCode || '';
     $('ghDeviceUri').textContent = r.verificationUri || 'https://github.com/login/device';
-    document.getElementById('ghDeviceCancelBtn').style.display = '';
-    if (st) st.textContent = '已打开 GitHub 授权页，输入设备码即可；授权完成后这里自动变绿。';
+    ghLoginStatus('已打开 GitHub 授权页，输入设备码即可；授权完成后这里自动变绿。');
   } else if (r && r.needClientId) {
-    // 首次使用：展开注册引导（预填注册页 + 三步提示），填完 Client ID 再点一次就通了
-    document.getElementById('ghDeviceClientRow').style.display = '';
-    if (st) st.textContent = '首次使用需要一次性的 Client ID（只需上面三步，之后永久免填）。完成后回到这里再点「使用 GitHub 登录」。';
-    document.getElementById('ghDeviceClientId').focus();
+    // 兜底：内置 Client ID 被清空且未配置 → 走 manifest 一键创建
+    ghLoginStatus('');
+    await ghManifestStart();
   } else {
-    if (st) st.textContent = '';
-    toast('设备码授权发起失败：' + ((r && r.error) || '未知错误'), false);
+    ghLoginStatus('');
+    toast('官方授权发起失败：' + ((r && r.error) || '未知错误'), false);
   }
   return r;
 }
 
-/** 主路径登录（智能路由）：应用内置/已配置 OAuth App Client ID → 官方设备码授权
- *  （github.com/login/device，输入 9 位码即完成，无需 Secret）；
- *  未配置 → GitHub App manifest 一键创建（官方授权页，同样零配置）。 */
-async function ghOfficialLogin() {
-  const r = await ghDeviceStart();
-  if (r && r.needClientId) {
-    await ghManifestStart();
-    return;
-  }
-  if (r && r.ok) {
-    // 设备码要展示给用户输入——展开折叠的高级区并滚动到位
-    const details = document.querySelector('#ghLoggedOut details');
-    if (details) details.open = true;
-    ghAuthTab('oauth');
-    const box = document.getElementById('ghDeviceCodeBox');
-    if (box) box.scrollIntoView({ block: 'center' });
-  }
-}
-
-/** 打开预填好的 OAuth App 注册页（name/url 走 query 预填；Device Flow 无需回调地址） */
-function ghOpenOauthRegister() {
-  // GitHub 的 OAuth 应用创建页已迁移：settings/developers/new-oauth-app 已 404，
-  // 现地址为 settings/applications/new（支持 name/url 查询参数预填）
-  const url = 'https://github.com/settings/applications/new' +
-    '?name=' + encodeURIComponent('WinGitServer') +
-    '&url=' + encodeURIComponent('https://github.com/Hermitweb/win-git-server');
-  window.api.githubOpen(url).then(r => {
-    if (!r || !r.ok) toast('打开注册页失败：' + ((r && r.error) || '未知错误'), false);
-  });
-}
-
-async function ghDeviceCancel() {
-  await window.api.githubDeviceCancel();
-  document.getElementById('ghDeviceCancelBtn').style.display = 'none';
-  document.getElementById('ghDeviceCodeBox').style.display = 'none';
-  const st = document.getElementById('ghDeviceStatus');
-  if (st) st.textContent = '已取消。';
-}
-
-// ---- GitHub App Manifest 一键创建 ----
+// ---- GitHub App Manifest 一键创建（内置 Client ID 被清空时的兜底官方授权） ----
 
 async function ghManifestStart() {
-  const btn = document.getElementById('ghManifestStartBtn');
+  const btn = document.getElementById('ghOfficialLoginBtn');
   if (btn) btn.disabled = true;
+  ghLoginCancelShow();
   const r = await window.api.githubAppManifestStart();
   if (btn) btn.disabled = false;
-  const st = document.getElementById('ghManifestStatus');
   if (r && r.ok) {
-    document.getElementById('ghManifestCancelBtn').style.display = '';
-    if (st) st.textContent = '已打开浏览器：表单已预填，在 GitHub 页面点一下「Create GitHub App」，其余（凭据回传/私钥保存/安装检测）全自动。';
+    ghLoginStatus('已打开浏览器：表单已预填，在 GitHub 页面点一下「Create GitHub App」，其余（凭据回传/私钥保存/安装检测）全自动。');
   } else {
-    if (st) st.textContent = '';
+    ghLoginStatus('');
     toast('一键创建发起失败：' + ((r && r.error) || '未知错误'), false);
   }
-}
-
-async function ghManifestCancel() {
-  await window.api.githubAppManifestCancel();
-  document.getElementById('ghManifestCancelBtn').style.display = 'none';
-  const st = document.getElementById('ghManifestStatus');
-  if (st) st.textContent = '已取消。';
-}
-
-async function ghAppVerify() {
-  const st = document.getElementById('ghAppStatus');
-  const appId = $('ghAppId').value.trim();
-  const privateKey = $('ghAppPrivateKey').value;
-  if (!appId || !privateKey.trim()) return toast('请先填写 App ID 和私钥（.pem 全文）', false);
-  st.textContent = '正在用私钥签 JWT 并向 GitHub 查询安装…';
-  const r = await window.api.githubAppListInstallations({ appId, privateKey });
-  if (!r || !r.ok) {
-    st.textContent = '';
-    return toast('验证失败：' + ((r && r.error) || '未知错误'), false);
-  }
-  const sel = document.getElementById('ghAppInstallation');
-  sel.innerHTML = r.installations.map(x =>
-    `<option value="${escapeHtml(x.id)}">${escapeHtml(x.account)}（${escapeHtml(x.target)}，权限 ${escapeHtml(x.permissions.join('/'))}）</option>`
-  ).join('');
-  document.getElementById('ghAppInstWrap').style.display = '';
-  st.textContent = `验证通过：找到 ${r.installations.length} 个安装。选好位置后点「保存并启用」。`;
-}
-
-async function ghAppSave() {
-  const appId = $('ghAppId').value.trim();
-  const privateKey = $('ghAppPrivateKey').value;
-  const installationId = $('ghAppInstallation').value;
-  const st = document.getElementById('ghAppStatus');
-  const r = await window.api.githubAppSave({ appId, privateKey, installationId });
-  if (r && r.ok) {
-    if (st) st.textContent = '已保存。在下方勾选「镜像/仓库操作改用 GitHub App 令牌」即可切换到细粒度凭据。';
-    toast('GitHub App 凭据已保存并实测可用', true);
-  } else {
-    toast('保存失败：' + ((r && r.error) || '未知错误'), false);
-  }
-}
-
-async function ghSetAppMode(on) {
-  const r = await window.api.setConfig({ githubAuthMode: on ? 'app' : 'pat' });
-  if (!r || !r.ok) return toast('切换失败：' + ((r && r.error) || '未知错误'), false);
-  toast(on ? '已切换到 GitHub App 令牌（细粒度权限）' : '已切回 PAT / OAuth 凭据', true);
-  await loadGithub();
 }
 
 /** 生成随机 Webhook Secret：填入输入框（转为明文可见）并复制到剪贴板。
@@ -3505,74 +3394,54 @@ async function ghWebhookSave() {
 window.api.onGithubEvent?.(({ event, payload }) => {
   // --- 回调式 OAuth（高级路径） ---
   if (event === 'waiting') {
-    const st = document.getElementById('ghOauthStatus');
-    if (st) st.textContent = '已打开浏览器等待授权…';
+    ghLoginStatus('已打开浏览器等待授权…');
+    ghLoginCancelShow();
   } else if (event === 'success') {
-    ghOauthFlowDone('');
+    ghLoginFlowDone('');
     toast(`GitHub 授权登录成功：@${(payload.user && payload.user.login) || ''}`, true);
     loadGithub();
   } else if (event === 'device:waiting') {
     document.getElementById('ghDeviceCodeBox').style.display = '';
     $('ghDeviceUserCode').textContent = payload.userCode || '';
     $('ghDeviceUri').textContent = payload.verificationUri || 'https://github.com/login/device';
-    document.getElementById('ghDeviceCancelBtn').style.display = '';
-    const st = document.getElementById('ghDeviceStatus');
-    if (st) st.textContent = '等待你在浏览器里输码授权…完成后自动回到这里。';
+    ghLoginCancelShow();
+    ghLoginStatus('等待你在浏览器里输码授权…完成后自动回到这里。');
   } else if (event === 'device:success') {
-    ghDeviceFlowDone('');
+    ghLoginFlowDone('');
     toast(`GitHub 授权登录成功：@${(payload.user && payload.user.login) || ''}`, true);
     loadGithub();
   } else if (event === 'device:timeout' || event === 'device:error' || event === 'device:cancelled') {
-    ghDeviceFlowDone(event === 'device:cancelled' ? '已取消。' : '');
+    ghLoginFlowDone(event === 'device:cancelled' ? '已取消。' : '');
     if (event !== 'device:cancelled') toast(payload.msg || '设备码授权未完成', false);
   } else if (event === 'manifest:waiting') {
-    document.getElementById('ghManifestCancelBtn').style.display = '';
+    document.getElementById('ghLoginCancelBtn').style.display = '';
   } else if (event === 'manifest:created') {
-    const st = document.getElementById('ghManifestStatus');
-    if (st) st.textContent = `GitHub App「${payload.slug || ''}」已创建，凭据（含私钥）已自动加密保存。`;
+    ghLoginStatus(`GitHub App「${payload.slug || ''}」已创建，凭据（含私钥）已自动加密保存。`);
   } else if (event === 'manifest:needInstall') {
-    const st = document.getElementById('ghManifestStatus');
-    if (st) st.innerHTML = `还差最后一步：安装到你的账号 —— <a href="#" onclick="ghCopyText('${escapeHtml(payload.installUrl || '')}');return false;">复制安装链接</a> 或在已打开的 GitHub 页面点 Install。装好后自动完成。`;
+    ghLoginStatusHTML(`还差最后一步：安装到你的账号 —— <a href="#" onclick="ghCopyText('${escapeHtml(payload.installUrl || '')}');return false;">复制安装链接</a> 或在已打开的 GitHub 页面点 Install。装好后自动完成。`);
     toast('GitHub App 已创建，请在浏览器里点 Install 完成安装', true);
   } else if (event === 'manifest:complete') {
-    ghManifestFlowDone(`已连接到 @${payload.account || '安装'}，勾选下方开关即可启用细粒度凭据。`);
+    ghLoginFlowDone(`已连接到 @${payload.account || '安装'}。`);
     toast('GitHub App 全部就绪', true);
     loadGithub();
   } else if (event === 'manifest:timeout' || event === 'manifest:error' || event === 'manifest:cancelled') {
-    ghManifestFlowDone(event === 'manifest:cancelled' ? '已取消。' : '');
+    ghLoginFlowDone(event === 'manifest:cancelled' ? '已取消。' : '');
     if (event !== 'manifest:cancelled') toast(payload.msg || '创建流程未完成', false);
   } else if (event === 'error' || event === 'timeout' || event === 'cancelled') {
-    ghOauthFlowDone(event === 'cancelled' ? '已取消。' : '');
+    ghLoginFlowDone(event === 'cancelled' ? '已取消。' : '');
     if (event !== 'cancelled') toast(payload.msg || '授权未完成', false);
   } else if (event === 'delivery' || event === 'started' || (event === 'error' && payload && payload.port)) {
     ghWebhookRefresh();
   }
 });
 
-function ghOauthFlowDone(statusText) {
-  const c = document.getElementById('ghOauthCancelBtn');
-  if (c) c.style.display = 'none';
-  const st = document.getElementById('ghOauthStatus');
-  if (st) st.textContent = statusText;
-}
-function ghDeviceFlowDone(statusText) {
-  const c = document.getElementById('ghDeviceCancelBtn');
-  if (c) c.style.display = 'none';
-  const box = document.getElementById('ghDeviceCodeBox');
-  if (box) box.style.display = 'none';
-  const st = document.getElementById('ghDeviceStatus');
-  if (st) st.textContent = statusText;
-}
-function ghManifestFlowDone(statusText) {
-  const c = document.getElementById('ghManifestCancelBtn');
-  if (c) c.style.display = 'none';
-  const st = document.getElementById('ghManifestStatus');
-  if (st) st.textContent = statusText;
+function ghLoginStatusHTML(html) {
+  const st = document.getElementById('ghLoginStatus');
+  if (st) st.innerHTML = html;
 }
 
 async function loadGithub() {
   $('ghExpiredHint').style.display = 'none';
-  ghAuthTab('pat');
   ghLoadAccessPanel();
   // 默认同步间隔（新建拉取/推送镜像用；可保存为长期默认）
   const pi = $('cfgMirrorPullInt'); if (pi && !pi.value) pi.value = config.githubPullMirrorInterval || '10m';
