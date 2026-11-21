@@ -3305,10 +3305,29 @@ async function ghLoginCancel() {
   ghLoginFlowDone('已取消。');
 }
 
-/** 主路径登录（智能路由）：内置/已配置 Client ID → 官方设备码授权
- *  （github.com/login/device，输 9 位码即完成，无需 Secret）；
- *  未配置 → GitHub App manifest 一键创建（官方授权页，同样零配置）。 */
+/** 主路径登录（智能路由）：
+ *  ① OAuth App 凭据齐全（client_id + secret 已配置）→ 官方授权码流程
+ *     （github.com/login/oauth/authorize 授权页 → 确认 → 自动回环回调登录，
+ *      无需 Device Flow 开关；对应 GitHub 侧回调地址见下方提示）；
+ *  ② 仅 Client ID（内置默认）→ 官方设备码授权（github.com/login/device）；
+ *  ③ 都没有 → GitHub App manifest 一键创建。 */
 async function ghOfficialLogin() {
+  const hasWebFlowCred = !!(config && String(config.githubOauthClientId || '').trim() &&
+    String(config.githubOauthClientSecret || '').trim());
+  if (hasWebFlowCred) {
+    const btn = document.getElementById('ghOfficialLoginBtn');
+    if (btn) btn.disabled = true;
+    ghLoginCancelShow();
+    const r = await window.api.githubOauthStart();
+    if (btn) btn.disabled = false;
+    if (r && r.ok) {
+      ghLoginStatus('已打开 GitHub 官方授权页，点「Authorize」确认后自动回到这里完成登录。');
+      return;
+    }
+    ghLoginStatus('');
+    toast('官方授权发起失败：' + ((r && r.error) || '未知错误') + '，改用设备码流程', false);
+    // 授权码流程失败（如 GitHub 侧未登记回调地址）→ 自动落到设备码流程
+  }
   const r = await ghDeviceStart();
   if (r && r.needClientId) await ghManifestStart();
 }
