@@ -144,10 +144,10 @@ function escapeHtml(s) {
 const ghEsc = escapeHtml;
 
 // ============ 应用内文本输入弹窗（替代 window.prompt） ============
-// Electron 不支持 window.prompt —— 调了就抛「prompt() is and will not be
-// supported」异步错误并落进渲染端错误日志（1.2.6 实机反馈：转移仓库 / 用户改密 /
-// Gitea 版本升级三处都踩过）。统一走 #textAsk 弹窗：Esc 取消（resolve null）、
-// 回车 / 确定提交（resolve 输入值）。调用方语义与 prompt 等价：取消 → null，
+// Electron 不支持 window.prompt —— 调了就抛异步错误并落进渲染端错误日志
+// （1.2.6 实机反馈：转移仓库 / 用户改密 / Gitea 版本升级三处都踩过）。
+// 统一走 #textAsk 弹窗：Esc 取消（resolve null）、回车 / 确定提交
+// （resolve 输入值）。调用方语义与原 API 等价：取消 → null，
 // 空白提交 → ''，两者在现有的 falsy 判断里行为不变。
 let textAskResolve = null;
 async function askText(opts = {}) {
