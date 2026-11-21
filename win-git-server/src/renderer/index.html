@@ -462,12 +462,20 @@
               <span class="icon i-github gh-login-ic"></span>
               <div class="gh-login-head-text">
                 <div class="gh-login-title">GitHub 官方授权登录 <span class="pill ok">推荐</span></div>
-                <div class="gh-login-desc">浏览器打开 GitHub 授权页 → 确认授权 → 自动回来完成登录。零配置，无需粘贴 Token。</div>
+                <div class="gh-login-desc">浏览器打开 GitHub 设备码授权页 → 输入设备码 → 确认授权 → 自动回来完成登录。无需创建任何应用、无需粘贴 Token。</div>
               </div>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px">
               <button class="btn btn-primary" id="ghOfficialLoginBtn" onclick="ghOfficialLogin()"><span class="icon i-play"></span> 开始官方授权</button>
               <button class="btn btn-default btn-sm" id="ghLoginCancelBtn" onclick="ghLoginCancel()" style="display:none">取消</button>
+            </div>
+            <div id="ghDeviceCodeBox" class="gh-device-box" style="display:none;margin-top:12px">
+              <div style="font-size:12px;color:var(--text-soft);margin-bottom:8px">浏览器已打开 GitHub 设备码授权页，输入下面这串设备码完成授权：</div>
+              <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+                <span style="font-size:24px;letter-spacing:6px;font-weight:700;font-family:var(--font-mono);user-select:all" id="ghDeviceUserCode"></span>
+                <button class="btn btn-default btn-sm" onclick="ghCopyText(document.getElementById('ghDeviceUserCode').textContent)"><span class="icon i-copy"></span> 复制设备码</button>
+                <span style="font-size:12px;color:var(--text-mute)">或打开 <code id="ghDeviceUri" style="user-select:all">https://github.com/login/device</code></span>
+              </div>
             </div>
             <p class="gh-hint" id="ghLoginStatus" style="margin:8px 0 0"></p>
           </div>

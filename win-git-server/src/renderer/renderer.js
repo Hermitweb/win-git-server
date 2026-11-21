@@ -3303,24 +3303,39 @@ async function ghLoginCancel() {
   ghLoginFlowDone('已取消。');
 }
 
-/** 主路径登录：GitHub App manifest 一键创建 —— 浏览器打开官方授权页（表单预填），
- *  点「Create GitHub App」后凭据自动回传、安装检测、登录完成。
- *  零配置、零 OAuth App（不依赖任何 OAuth App 的 Client ID / Secret）。 */
+/** 主路径登录：官方设备码授权（内置 Client ID，无需 Secret / 无需创建任何 App）。
+ *  点击 → 浏览器打开 github.com/login/device → 输 9 位码 → 确认授权 → 登录完成。
+ *  前提：OAuth App 设置里勾选 Enable Device Flow（失败时状态行给出精确引导）。
+ *  manifest 一键创建保留为兜底（设备码不可用时的官方授权替代路径）。 */
 async function ghOfficialLogin() {
   const btn = document.getElementById('ghOfficialLoginBtn');
   if (btn) btn.disabled = true;
   ghLoginCancelShow();
-  const r = await window.api.githubAppManifestStart();
+  const r = await window.api.githubDeviceStart();
   if (btn) btn.disabled = false;
   if (r && r.ok) {
-    ghLoginStatus('已打开浏览器：表单已预填，在 GitHub 页面点一下「Create GitHub App」，其余（凭据回传/私钥保存/安装检测）全自动。');
+    document.getElementById('ghDeviceCodeBox').style.display = '';
+    $('ghDeviceUserCode').textContent = r.userCode || '';
+    $('ghDeviceUri').textContent = r.verificationUri || 'https://github.com/login/device';
+    ghLoginStatus('已打开 GitHub 设备码授权页，输入设备码并确认授权后自动回来完成登录。');
+    return;
+  }
+  if (r && r.needClientId) {
+    ghLoginStatus('');
+    await ghManifestStart();   // 无任何 Client ID → manifest 兜底
+    return;
+  }
+  const msg = (r && r.error) || '未知错误';
+  if (/Device Flow/i.test(msg)) {
+    // 最常见失败：OAuth App 未勾选 Enable Device Flow → 状态行给出精确路径
+    ghLoginStatus('GitHub 提示需开启设备码授权：github.com → Settings → Developer settings → OAuth Apps → WinGitServer → 勾选「Enable Device Flow」→ Update，然后回来重试本按钮（一次设置永久生效）。也可改用下方 Token 登录。');
   } else {
     ghLoginStatus('');
-    toast('官方授权发起失败：' + ((r && r.error) || '未知错误'), false);
+    toast('官方授权发起失败：' + msg, false);
   }
 }
 
-// ---- GitHub App Manifest 一键创建（内置 Client ID 被清空时的兜底官方授权） ----
+// ---- GitHub App Manifest 一键创建（设备码不可用时的兜底官方授权） ----
 
 async function ghManifestStart() {
   const btn = document.getElementById('ghOfficialLoginBtn');
