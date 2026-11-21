@@ -1,6 +1,6 @@
 {
   "name": "win-git-server",
-  "version": "1.2.7",
+  "version": "1.2.8",
   "description": "Windows 原生图形化代码仓库（Gitea 后端 + PG + NAS + GitHub 镜像 + 内置 MCP）",
   "main": "src/main/main.js",
   "author": "Your Team",

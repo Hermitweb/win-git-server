@@ -452,23 +452,31 @@
       <div class="card" id="ghAccountCard">
         <h2><span class="icon i-github"></span> GitHub 账号</h2>
         <div id="ghExpiredHint" class="gh-hint gh-hint-warn" style="display:none">Token 已过期或失效，请重新登录。</div>
-        <div style="display:flex;gap:6px;margin:0 0 12px;flex-wrap:wrap" id="ghAuthTabs">
-          <button class="btn btn-sm btn-default" id="ghTabPat" onclick="ghAuthTab('pat')">PAT Token</button>
-          <button class="btn btn-sm btn-default" id="ghTabOauth" onclick="ghAuthTab('oauth')">OAuth App 登录</button>
-          <button class="btn btn-sm btn-default" id="ghTabApp" onclick="ghAuthTab('app')">GitHub App</button>
-        </div>
-
-        <!-- 方式一：PAT（原方案保留） -->
-        <div id="ghViewPat">
-          <div id="ghLoggedOut">
-            <p class="gh-hint">粘贴 Personal Access Token 登录，可管理 GitHub 仓库、在内外网之间建镜像（私有仓库也支持）。推荐权限：<code>repo</code> + <code>delete_repo</code>（可选）。</p>
-            <div class="form-row"><label>Personal Access Token</label><input id="ghToken" type="password" placeholder="ghp_… 或 github_pat_…" autocomplete="off" /><button class="btn btn-ghost btn-sm" type="button" onclick="togglePwdShow('ghToken', this)">显示</button></div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap">
-              <button class="btn btn-primary" onclick="ghLogin()">登录</button>
-              <button class="btn btn-default" onclick="ghNewTokenPage()"><span class="icon i-external"></span> 去 GitHub 生成 Token（已预选权限）</button>
-            </div>
+        <!-- 登录（未登录态整体）：GitHub 官方授权为主路径，其他方式收进折叠区 -->
+        <div id="ghLoggedOut">
+          <p class="gh-hint" style="margin:0 0 12px">点下方按钮 → 浏览器打开 GitHub 官方授权页（表单已预填）→ 点一下「Create GitHub App」→ 凭据自动回传、登录完成。无需注册 OAuth App、无需粘贴 Token。</p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <button class="btn btn-primary" id="ghManifestStartBtn" onclick="ghManifestStart()"><span class="icon i-github"></span> 使用 GitHub 官方授权登录</button>
+            <button class="btn btn-default" id="ghManifestCancelBtn" onclick="ghManifestCancel()" style="display:none">取消</button>
           </div>
-        </div>
+          <p class="gh-hint" id="ghManifestStatus"></p>
+          <details style="margin-top:12px">
+            <summary style="cursor:pointer;font-size:13px;color:var(--text-soft)">其他登录方式（PAT Token / 设备码 / 回调授权 / 手动配置 GitHub App）</summary>
+            <div style="display:flex;gap:6px;margin:12px 0 8px;flex-wrap:wrap" id="ghAuthTabs">
+              <button class="btn btn-sm btn-default" id="ghTabPat" onclick="ghAuthTab('pat')">PAT Token</button>
+              <button class="btn btn-sm btn-default" id="ghTabOauth" onclick="ghAuthTab('oauth')">设备码 / 回调授权</button>
+              <button class="btn btn-sm btn-default" id="ghTabApp" onclick="ghAuthTab('app')">手动配置 GitHub App</button>
+            </div>
+
+            <!-- 方式一：PAT -->
+            <div id="ghViewPat">
+              <p class="gh-hint">粘贴 Personal Access Token 登录，可管理 GitHub 仓库、在内外网之间建镜像（私有仓库也支持）。推荐权限：<code>repo</code> + <code>delete_repo</code>（可选）。</p>
+              <div class="form-row"><label>Personal Access Token</label><input id="ghToken" type="password" placeholder="ghp_… 或 github_pat_…" autocomplete="off" /><button class="btn btn-ghost btn-sm" type="button" onclick="togglePwdShow('ghToken', this)">显示</button></div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button class="btn btn-primary" onclick="ghLogin()">登录</button>
+                <button class="btn btn-default" onclick="ghNewTokenPage()"><span class="icon i-external"></span> 去 GitHub 生成 Token（已预选权限）</button>
+              </div>
+            </div>
 
         <!-- 方式二：OAuth App（设备码流 —— 浏览器输个码就完事，零 Secret 零回调配置） -->
         <div id="ghViewOauth" style="display:none">
@@ -503,14 +511,9 @@
           </details>
         </div>
 
-        <!-- 方式三：GitHub App（Manifest 一键创建 —— 浏览器点一下，凭据自动回传） -->
+        <!-- 方式三：手动配置 GitHub App（主路径「官方授权登录」即一键版；此处为已有 App 时手动填凭据） -->
         <div id="ghViewApp" style="display:none">
-          <p class="gh-hint">细粒度权限、令牌 1 小时自动续期、独立于个人登录态。点下方按钮，浏览器里确认创建后凭据（含私钥）自动回传保存。</p>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-            <button class="btn btn-primary" id="ghManifestStartBtn" onclick="ghManifestStart()"><span class="icon i-external"></span> 一键创建 GitHub App（推荐）</button>
-            <button class="btn btn-default" id="ghManifestCancelBtn" onclick="ghManifestCancel()" style="display:none">取消</button>
-          </div>
-          <p class="gh-hint" id="ghManifestStatus"></p>
+          <p class="gh-hint">细粒度权限、令牌 1 小时自动续期、独立于个人登录态。主路径「使用 GitHub 官方授权登录」就是一键版；此处手动填入已有 App 的凭据。</p>
           <div class="gh-checks"><label><input type="checkbox" id="ghUseAppMode" onchange="ghSetAppMode(this.checked)" /> 镜像 / 仓库操作改用 GitHub App 令牌（细粒度权限）</label></div>
           <details style="margin-top:8px">
             <summary style="cursor:pointer">高级：已有 GitHub App？手动填 App ID + 私钥</summary>
@@ -522,6 +525,8 @@
             </div>
             <div class="form-row" id="ghAppInstWrap" style="display:none"><label>安装位置（账号 / 组织）</label><select id="ghAppInstallation"></select></div>
             <p class="gh-hint" id="ghAppStatus"></p>
+          </details>
+        </div>
           </details>
         </div>
 
