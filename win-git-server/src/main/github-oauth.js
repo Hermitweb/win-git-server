@@ -55,7 +55,9 @@ function redirectUri() { return REDIRECT_URI; }
 
 /** 起监听 + 打开授权页。已有会话进行中时拒绝重复发起。 */
 async function start() {
-  if (server) return { ok: false, error: '已有一轮 GitHub 授权在进行中，请先取消或完成它' };
+  // 3874 端口与 manifest 创建流程共用：先自动取消对方，避免「回调监听被占用」报错
+  if (server) cancelAppManifest();
+  if (server) return { ok: false, error: '回调监听被占用（redirect_uri 固定使用该端口），请释放后重试' };
   const clientId = String(store.get('githubOauthClientId') || '').trim();
   const clientSecret = String(store.get('githubOauthClientSecret') || '').trim();
   if (!clientId || !clientSecret) {
@@ -280,6 +282,8 @@ let manifestInstallPoll = null;
 
 /** 发起一键创建：起回环监听 + 打开自动提交页 */
 async function startAppManifest() {
+  // 3874 端口与回调授权流程共用：先自动取消对方（回调授权 5 分钟超时/被弃置时尤其常见）
+  if (server) cancel();
   if (server) return { ok: false, error: '回调监听被占用（OAuth 授权进行中？），请先取消' };
   if (manifestTimer) return { ok: false, error: '已有一轮创建流程进行中' };
 
