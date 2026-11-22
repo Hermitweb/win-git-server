@@ -448,7 +448,7 @@
 
     <!-- GitHub 账号 & 镜像 -->
     <div class="page" id="page-mirror">
-      <!-- 账号（三态接入：PAT / OAuth App / GitHub App） -->
+      <!-- 账号：官方授权（主路径）/ PAT Token（兜底） -->
       <div class="card" id="ghAccountCard">
         <h2><span class="icon i-github"></span> GitHub 账号</h2>
         <div id="ghExpiredHint" class="gh-hint gh-hint-warn" style="display:none">Token 已过期或失效，请重新登录。</div>
@@ -485,8 +485,8 @@
             <div class="gh-login-head">
               <span class="icon i-lock gh-login-ic gh-login-ic-alt"></span>
               <div class="gh-login-head-text">
-                <div class="gh-login-title">Personal Access Token 登录</div>
-                <div class="gh-login-desc">粘贴 Token（推荐权限 <code>repo</code>），适合没有浏览器授权条件的场景。</div>
+                <div class="gh-login-title">Personal Access Token 登录 <span class="pill" style="font-size:11px">兜底</span></div>
+                <div class="gh-login-desc">无法使用浏览器授权时（如远程服务器）的备选：粘贴 Token（推荐权限 <code>repo</code>）。</div>
               </div>
             </div>
             <div class="form-row" style="margin-top:12px"><label>Token</label><input id="ghToken" type="password" placeholder="ghp_… 或 github_pat_…" autocomplete="off" /><button class="btn btn-ghost btn-sm" type="button" onclick="togglePwdShow('ghToken', this)">显示</button></div>
