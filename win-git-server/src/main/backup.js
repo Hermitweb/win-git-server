@@ -70,9 +70,10 @@ function findPgDump() {
     'C:/Program Files/PostgreSQL/15/bin/pg_dump.exe',
     'C:/Program Files/PostgreSQL/14/bin/pg_dump.exe'
   ];
-  // 打包后：resources/postgresql/bin/
+  // 内置便携版：打包后在 resources/pgsql/bin/（extraResources 映射），开发模式走项目内同名目录
+  candidates.unshift(path.join(__dirname, '..', '..', 'resources', 'pgsql', 'bin', 'pg_dump.exe'));
   if (!process.defaultApp) {
-    candidates.unshift(path.join(process.resourcesPath, 'postgresql', 'bin', 'pg_dump.exe'));
+    candidates.unshift(path.join(process.resourcesPath, 'pgsql', 'bin', 'pg_dump.exe'));
   }
   return candidates.find(p => fs.existsSync(p)) || null;
 }
