@@ -100,17 +100,16 @@ function pickJitter() {
 }
 
 // 上次该跑但没跑的时间窗口（用于错失补走）
+// 判定：回溯最近一个匹配 cron 的时间点 p——p 晚于上次成功执行（说明该点被错过），
+// 且距当前不超过 24h（不补陈年旧账）。daily/weekly 等长周期任务同样适用。
 function shouldCatchUp(expr, lastRan) {
   if (!expr || !lastRan) return false;
-  // 现在和上次运行的间隔 < 1 小时不算错失
-  const gap = Date.now() - lastRan;
-  if (gap < 60 * 60 * 1000) return false;
-  // 在过去 24h 内是否有匹配分钟？
+  // 现在和上次运行的间隔 < 1 小时不算错失（正常节奏内）
+  if (Date.now() - lastRan < 60 * 60 * 1000) return false;
   for (let i = 0; i < 24 * 60; i++) {
     const past = new Date(Date.now() - i * 60_000);
     if (matchesCron(expr, past)) {
-      // 只补最近一次错失（避免补多次）
-      return i < 30;
+      return past.getTime() > lastRan && (Date.now() - past.getTime()) < 24 * 60 * 60 * 1000;
     }
   }
   return false;
@@ -163,17 +162,18 @@ async function prune() {
 function tick() {
   const expr = resolveExpr();
   const now = new Date();
-  // jitter：触发时间加 0-899s 随机偏移
-  const minute = now.getMinutes() + (jitterSec > 0 ? 1 : 0);  // 简化：每分钟 + jitter 触发窗口
+  // 60s tick 的同一分钟守卫（防 timer 抖动导致一分钟内重复评估）
+  const minute = now.getMinutes();
   if (lastTickMinute === minute) return;
   lastTickMinute = minute;
 
   if (!expr) return;
 
-  // 检测是否到点（带 jitter）
+  // 检测是否到点：整体时间轴平移 jitter（0-15min），等效把触发窗口随机提前 0-15 分钟，
+  // 避免所有实例同一秒开跑（集群削峰）；runOnce 自带互斥与异常兜底，无需 await/catch
   const jitteredNow = new Date(now.getTime() + jitterSec * 1000);
   if (matchesCron(expr, jitteredNow)) {
-    runOnce();
+    void runOnce();
   }
 }
 
@@ -228,6 +228,7 @@ module.exports = {
   matchesCron,
   validateCron,
   parseField,
+  shouldCatchUp,
   runOnce,
   start,
   stop,

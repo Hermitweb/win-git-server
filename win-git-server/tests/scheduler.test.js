@@ -113,3 +113,29 @@ test('validateCron：合法表达式返回 null，非法返回人话错误（自
   assert.ok(scheduler.validateCron(''), '空串应报错');
   assert.ok(scheduler.validateCron(null), 'null 应报错');
 });
+
+test('shouldCatchUp：hourly 错过（90 分钟未跑）应补', () => {
+  const last = Date.now() - 90 * 60_000;
+  assert.strictEqual(scheduler.shouldCatchUp('0 * * * *', last), true);
+});
+
+test('shouldCatchUp：daily 上次 03:00 跑过、今早被错过应补', () => {
+  // 构造"昨天 03:00 执行过，今天 03:00 没跑，现在是 05:00"
+  const now = new Date(); now.setHours(5, 0, 0, 0);
+  const last = new Date(now); last.setDate(last.getDate() - 1); last.setHours(3, 0, 0, 0);
+  const realNow = Date.now();
+  try {
+    Date.now = () => now.getTime();
+    assert.strictEqual(scheduler.shouldCatchUp('0 3 * * *', last.getTime()), true);
+  } finally {
+    Date.now = () => realNow;
+  }
+});
+
+test('shouldCatchUp：1 小时内不补；长周期任务的陈年旧账不补', () => {
+  const recent = Date.now() - 30 * 60_000;
+  assert.strictEqual(scheduler.shouldCatchUp('0 * * * *', recent), false);
+  // weekly 上次运行在 8 天前 → 最近的周匹配点在 7 天前，超出 24h 补走窗口 → 不补
+  const oldWeekly = Date.now() - 8 * 24 * 60 * 60_000;
+  assert.strictEqual(scheduler.shouldCatchUp('0 3 * * 0', oldWeekly), false);
+});

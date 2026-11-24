@@ -34,6 +34,7 @@ window.addEventListener('unhandledrejection', (e) => {
 const $ = id => document.getElementById(id);
 let config = {};
 let logAutoTimer = null;
+let logAutoOn = false;   // 用户是否开启了自动刷新（切页暂停、回页按此恢复）
 let currentTheme = 'dark';
 
 // ============== 工具 ==============
@@ -374,6 +375,9 @@ function gotoPage(p) {
   // 切页复位滚动：内容区沿用上一页的滚动偏移，会让新页从中间内容开始
   const contentEl = document.querySelector('.content');
   if (contentEl) contentEl.scrollTop = 0;
+  // 日志自动刷新：离开日志页暂停（省 2s 空转 IPC），回到日志页按用户选择恢复
+  if (p !== 'logs' && logAutoTimer) { clearInterval(logAutoTimer); logAutoTimer = null; }
+  if (p === 'logs' && logAutoOn) startLogAutoRefresh();
   if (p === 'dashboard') loadDashboard();
   if (p === 'repos') loadRepos();
   if (p === 'issues') { loadGlobalIssues(); loadGlobalPulls(); }
@@ -4182,12 +4186,18 @@ async function refreshLogs() {
 }
 function autoRefreshToggle() {
   if (logAutoTimer) {
-    clearInterval(logAutoTimer); logAutoTimer = null;
+    clearInterval(logAutoTimer); logAutoTimer = null; logAutoOn = false;
     $('autoRefreshLabel').textContent = '开启自动刷新';
   } else {
-    logAutoTimer = setInterval(refreshLogs, 2000);
-    $('autoRefreshLabel').textContent = '关闭自动刷新';
+    startLogAutoRefresh();
   }
+}
+/** 启动日志自动刷新（切回日志页时按用户上次选择恢复） */
+function startLogAutoRefresh() {
+  if (logAutoTimer) return;
+  logAutoTimer = setInterval(refreshLogs, 2000);
+  logAutoOn = true;
+  $('autoRefreshLabel').textContent = '关闭自动刷新';
 }
 async function clearLogs() {
   if (!(await askConfirm({
