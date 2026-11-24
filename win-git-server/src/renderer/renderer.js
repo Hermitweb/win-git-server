@@ -3788,7 +3788,7 @@ function renderMcpClients(clients) {
         <td><b>${ghEsc(c.label)}</b></td>
         <td><code>${escapeHtml(c.configPath)}</code></td>
         <td style="color:${stateCls};font-size:12px">${state}</td>
-        <td><button class="btn btn-primary btn-sm" onclick="installMcp('${ghEsc(c.client)}')">一键接入</button></td>
+        <td><button class="btn btn-primary btn-sm" title="写入客户端配置文件，重启该客户端后生效" onclick="installMcp('${ghEsc(c.client)}')">一键接入</button></td>
       </tr>`;
   }).join('');
 }

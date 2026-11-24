@@ -105,7 +105,7 @@
     <!-- 服务未运行横幅：任何页面都能一键恢复（运行中自动隐藏） -->
     <div class="card svc-down-banner" id="svcDownBanner" style="display:none">
       <span class="icon i-power" style="color:var(--warning)"></span>
-      <span style="flex:1;font-size:13px">Gitea 服务未运行，仓库 / 镜像 / Issue 等功能暂不可用；点页头「启动服务」一键拉起。</span>
+      <span style="flex:1;font-size:13px">Gitea 服务未运行，仓库 / 镜像 / Issue 等功能暂不可用</span>
       <button class="btn btn-ghost btn-sm" title="本次会话不再提示" onclick="dismissSvcBanner()">×</button>
     </div>
 
@@ -461,8 +461,8 @@
             <div class="gh-login-head">
               <span class="icon i-github gh-login-ic"></span>
               <div class="gh-login-head-text">
-                <div class="gh-login-title">GitHub 官方授权登录 <span class="pill ok">推荐</span></div>
-                <div class="gh-login-desc">浏览器打开 GitHub 设备码授权页 → 输入设备码 → 确认授权 → 自动回来完成登录。无需创建任何应用、无需粘贴 Token。</div>
+                <div class="gh-login-title">GitHub 官方授权登录 <span class="pill rec">推荐</span></div>
+                <div class="gh-login-desc">浏览器打开 GitHub 设备码授权页 → 输入设备码 → 确认授权 → 自动回来完成登录 <span class="pill rec" style="margin-left:6px">零配置 · 无需 Token</span></div>
               </div>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px">
@@ -553,7 +553,7 @@
         <div class="form-row"><label>内网仓库名</label><input id="mirrorName" placeholder="留空则与原仓库同名" /></div>
         <button class="btn btn-primary" onclick="pullMirror()">添加拉取镜像</button>
         <hr class="gh-sep" />
-        <div class="form-row"><label>本地仓库 owner/repo</label><input id="pushTarget" placeholder="gitadmin/my-project" /></div>
+        <div class="form-row"><label>内网仓库</label><input id="pushTarget" placeholder="gitadmin/my-project" /></div>
         <div class="form-row"><label>目标地址</label><input id="pushDest" placeholder="https://github.com/you/repo.git" /></div>
         <button class="btn btn-primary" onclick="pushMirror()">添加推送镜像</button>
         <hr class="gh-sep" />
@@ -598,8 +598,7 @@
     <div class="page" id="page-storage">
       <div class="card">
         <h2><span class="icon i-storage"></span> 仓库存储路径</h2>
-        <p class="gh-hint" style="margin:0 0 12px">支持本机盘符或 <code>\\NAS\共享名\…</code> 网络路径；保存并重启服务后生效。</p>
-        <div class="form-row"><label>仓库根目录</label><input id="cfgRepoRoot" oninput="checkNas()" /><button class="btn btn-default btn-sm btn-icon" type="button" onclick="pickDataDir('cfgRepoRoot', '选择仓库根目录')" title="选择文件夹"><span class="icon i-folder"></span></button></div>
+        <div class="form-row"><label>仓库根目录</label><input id="cfgRepoRoot" oninput="checkNas()" placeholder="Z:\repositories 或 \\NAS\共享名\repos" /><button class="btn btn-default btn-sm btn-icon" type="button" onclick="pickDataDir('cfgRepoRoot', '选择仓库根目录')" title="选择文件夹"><span class="icon i-folder"></span></button></div>
         <div id="nasWarn"></div>
         <div class="form-row" style="margin-top:12px"><label>LFS 路径</label><input id="cfgLfs" /><button class="btn btn-default btn-sm btn-icon" type="button" onclick="pickDataDir('cfgLfs', '选择 LFS 路径')" title="选择文件夹"><span class="icon i-folder"></span></button></div>
         <div class="form-row"><label>附件路径</label><input id="cfgAttach" /><button class="btn btn-default btn-sm btn-icon" type="button" onclick="pickDataDir('cfgAttach', '选择附件路径')" title="选择文件夹"><span class="icon i-folder"></span></button></div>
@@ -612,9 +611,8 @@
 
       <div class="card" style="margin-top:14px">
         <h2><span class="icon i-logs"></span> 存储状态体检 <span class="hint"><button class="btn btn-ghost btn-sm" onclick="loadStorageInfo(true)"><span class="icon i-restart"></span> 重新体检</button></span></h2>
-        <p class="gh-hint" style="margin:0 0 12px">仓库占用统计限量（最多 10 万文件 / 20 秒），超出时数值为「已统计部分」。</p>
         <table>
-          <thead><tr><th>路径</th><th>状态</th><th>当前占用</th><th>所在磁盘</th></tr></thead>
+          <thead><tr><th>路径</th><th>状态</th><th title="统计限量：最多 10 万文件 / 20 秒，超出时显示为「已统计部分」">当前占用</th><th>所在磁盘</th></tr></thead>
           <tbody id="storageHealthTable"><tr><td colspan="4" class="empty">体检中...</td></tr></tbody></table>
       </div>
 
@@ -783,9 +781,8 @@
       </div>
       <div class="card">
         <h2><span class="icon i-check"></span> 客户端接入状态</h2>
-        <p class="gh-hint" style="margin:0 0 12px">「一键接入」写入对应客户端的配置文件，重启该客户端后生效。</p>
         <table>
-          <thead><tr><th>客户端</th><th>配置文件</th><th>状态</th><th>操作</th></tr></thead>
+          <thead><tr><th>客户端</th><th>配置文件</th><th>状态</th><th title="写入对应客户端的配置文件，重启该客户端后生效">操作</th></tr></thead>
           <tbody id="mcpClientTable"><tr><td colspan="4" class="empty">检测中...</td></tr></tbody>
         </table>
         <div id="mcpInstallResult" style="margin-top:12px;font-size:13px;color:var(--text-soft)"></div>
@@ -834,10 +831,10 @@
       </div>
       <div class="card">
         <h2><span class="icon i-download"></span> 立即备份</h2>
-        <p style="font-size:13px;color:var(--text-soft);line-height:1.8;margin-bottom:12px">
-          备份 PostgreSQL 数据库（用户 / 仓库 / Issue / PR / 镜像）与 Gitea 配置文件；
-          <b>不包含仓库代码文件本身</b>（它们在 NAS 上）。
-        </p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+          <span class="pill ok" style="font-size:12px">已含：数据库 + Gitea 配置</span>
+          <span class="pill warn" style="font-size:12px" title="代码文件位于 NAS/存储路径，不随本备份带走">不含：仓库代码（在 NAS 上）</span>
+        </div>
         <button class="btn btn-primary" id="btnDoBackup" onclick="doBackup()" title="备份会短暂占用数据库，建议在低峰期执行">开始备份</button>
         <div class="gh-hint" id="backupProgress" style="margin:8px 0 0"></div>
       </div>
@@ -847,7 +844,7 @@
           <thead><tr><th>文件名</th><th>大小</th><th>时间</th><th>完整性</th><th>操作</th></tr></thead>
           <tbody id="backupTable"><tr><td colspan="5" class="empty">加载中...</td></tr></tbody></table>
         <div class="gh-toolbar" style="margin-top:14px">
-          <span style="font-size:12px;color:var(--text-soft)">按大小 / 份数清理旧备份（最新一份始终保留）：</span>
+          <span style="font-size:12px;color:var(--text-soft)" title="最新一份始终保留">按大小 / 份数清理旧备份：</span>
           <label style="font-size:12px;color:var(--text-soft);display:flex;align-items:center;gap:4px">保留 <input id="bakKeep" type="number" min="1" value="10" style="width:72px" /> 份</label>
           <label style="font-size:12px;color:var(--text-soft);display:flex;align-items:center;gap:4px">总大小 ≤ <input id="bakMaxGb" type="number" min="0" step="0.5" value="2" style="width:72px" /> GB</label>
           <button class="btn btn-default btn-sm" onclick="cleanupBackups()"><span class="icon i-trash"></span> 清理</button>
@@ -914,7 +911,7 @@
           <button class="btn btn-ghost btn-sm" onclick="loadLogFiles()"><span class="icon i-restart"></span> 刷新</button>
           <button class="btn btn-ghost btn-sm" onclick="openLogDir()" title="在资源管理器中打开日志目录"><span class="icon i-external"></span> 打开目录</button>
         </span></h2>
-        <p class="gh-hint" style="margin:0 0 12px">Gitea 的运行日志写在 <code id="logDirPath">AppData/WinGitServer/logs/</code>，可在此截断（只留最近内容）或删除历史文件。</p>
+        <p class="gh-hint" style="margin:0 0 12px">日志文件：<code id="logDirPath">AppData/WinGitServer/logs/</code></p>
         <table>
           <thead><tr><th>文件</th><th>大小</th><th>最后更新</th><th>操作</th></tr></thead>
           <tbody id="logFileTable"><tr><td colspan="4" class="empty">加载中...</td></tr></tbody>

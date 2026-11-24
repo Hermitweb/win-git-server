@@ -371,7 +371,7 @@ button.nav-item {
   box-shadow: var(--shadow-soft), inset 0 1px 0 var(--glass-edge-strong);
 }
 .card h2 {
-  font-size: 15px; font-weight: 600; margin-bottom: 16px;
+  font-size: 16px; font-weight: 600; margin-bottom: 16px;
   color: var(--text);
   display: flex; align-items: center; gap: 8px;
   letter-spacing: 0.1px;
@@ -463,9 +463,11 @@ button.nav-item {
 /* ============ 表单 ============ */
 .form-row { display: flex; align-items: center; margin-bottom: 12px; gap: 12px; }
 .form-row label {
-  width: 130px; font-size: 13px; color: var(--text-soft);
+  width: 112px; font-size: 13px; color: var(--text-soft);
   flex-shrink: 0;
   font-weight: 500;
+  text-align: right;
+  white-space: nowrap;
 }
 /* ============ 输入控件主题（全局化） ============ */
 /* 按控件类型全局套主题，不再依赖 .form-row 容器——gh-toolbar 等散装输入框
@@ -683,12 +685,14 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
   .conn-grid { grid-template-columns: 1fr; }
   .card { padding: 16px 18px; }
   .form-row { flex-wrap: wrap; }
-  .form-row label { width: 100%; margin-bottom: 4px; }
+  .form-row label { width: 100%; margin-bottom: 4px; text-align: left; }
   .field-err.in-row { padding-left: 0; }
-  /* 纯说明段落隐藏（状态反馈元素是 span，不受影响）；风险文案保留在确认弹窗里 */
+  /* 纯说明段落折叠；但含风险语义的 gh-hint-warn 必须可见（安全提示不因窄屏消失） */
   p.gh-hint { display: none; }
+  p.gh-hint-warn { display: block; }
   .header { padding: 8px 4px 10px; }
   .svc-hint { display: none; }   /* 窄屏页头只留标题与按钮 */
+  .card { overflow-x: auto; }    /* 窄屏表格/操作列在卡片内横滚，不挤压列 */
   .orb { filter: blur(50px); }
 }
 
@@ -812,6 +816,8 @@ code, .mono {
 .pill.ok { background: var(--success-soft); color: var(--success); border-color: transparent; }
 .pill.err { background: var(--error-soft); color: var(--error); border-color: transparent; }
 .pill.warn { background: var(--warning-soft); color: var(--warning); border-color: transparent; }
+/* 推荐/营销标记：描边蓝，与状态绿区分语义（绿色 reserved for 状态） */
+.pill.rec { background: transparent; color: var(--primary); border-color: var(--primary); font-weight: 600; }
 
 /* 按钮带 SVG 图标 */
 .btn svg, .btn .icon { flex-shrink: 0; }
