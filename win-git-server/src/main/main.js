@@ -225,9 +225,15 @@ async function handleControl(req, res) {
       json(200, await backup.createBackup());
       return;
     case 'POST /backups/verify': {
+      // 路径必须严格落在备份目录内：resolve 归一化 .. 后要求以「目录+分隔符」为前缀，
+      // 防 backups_evil 同缀兄弟目录与 ../ 穿越（原 startsWith(dir) 两种都能过）
       const f = String(body.file || '');
-      if (!f.startsWith(backup.backupDir())) return json(400, { ok: false, error: 'file 必须是备份目录内的文件名' });
-      json(200, await backup.verifyBackup(f));
+      const dir = backup.backupDir();
+      const abs = path.resolve(f);
+      if (abs !== dir && !abs.startsWith(dir + path.sep)) {
+        return json(400, { ok: false, error: 'file 必须是备份目录内的文件名' });
+      }
+      json(200, await backup.verifyBackup(abs));
       return;
     }
     case 'GET /storage/paths':

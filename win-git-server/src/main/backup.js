@@ -106,6 +106,18 @@ function run(cmd, args, envExtra = {}) {
   });
 }
 
+// tar 命令适配（备份校验 / 恢复解压共用）：
+//   - System32 bsdtar（Win10 1803+ 自带）：原生支持盘符路径，但不接受 --force-local
+//   - Git Bash 的 GNU tar（常因 PATH 顺序被优先命中）：会把 "C:" 当远程主机名，
+//     必须 --force-local 才按本地文件处理，且反斜杠路径不可靠
+// 策略：参数统一转正视杠；优先 System32 bsdtar；缺失时回退 PATH 的 tar + --force-local。
+function tarCmdArgs(args) {
+  const fwd = args.map(a => String(a).replace(/\\/g, '/'));
+  const sysTar = 'C:\\Windows\\System32\\tar.exe';
+  if (fs.existsSync(sysTar)) return { cmd: sysTar, args: fwd };
+  return { cmd: 'tar', args: ['--force-local', ...fwd] };
+}
+
 /**
  * 创建备份：
  *  - gitea-db.sql   （pg_dump 输出）
@@ -250,9 +262,10 @@ async function restoreBackup(backupFile) {
   fs.ensureDirSync(tmpDir);
 
   try {
-    // 解压（Windows 10 1803+ 自带 bsdtar）
+    // 解压（Windows 10 1803+ 自带 bsdtar；GNU tar 回退见 tarCmdArgs）
     emitStep('正在解压备份文件…');
-    await run('tar', ['-xzf', backupFile, '-C', tmpDir]);
+    const ta = tarCmdArgs(['-xzf', backupFile, '-C', tmpDir]);
+    await run(ta.cmd, ta.args);
 
     // 重建数据库
     emitStep('正在重建并导入数据库（数据量越大耗时越久）…');
@@ -301,7 +314,8 @@ async function verifyBackup(backupFile) {
   if (!fs.existsSync(backupFile)) return { ok: false, error: '备份文件不存在' };
   const members = await new Promise(resolve => {
     let out = '';
-    const p = spawn('tar', ['-tzf', backupFile], { windowsHide: true });
+    const ta = tarCmdArgs(['-tzf', backupFile]);
+    const p = spawn(ta.cmd, ta.args, { windowsHide: true });
     p.stdout.on('data', d => out += d);
     p.on('exit', code => resolve(code === 0 ? out : null));
     p.on('error', () => resolve(null));
@@ -318,7 +332,8 @@ async function verifyBackup(backupFile) {
     const tmp = path.join(os.tmpdir(), `wgs-verify-${Date.now()}`);
     try {
       fs.ensureDirSync(tmp);
-      const r = spawnSync('tar', ['-xzf', backupFile, '-C', tmp, 'MANIFEST.json'], { windowsHide: true });
+      const ta = tarCmdArgs(['-xzf', backupFile, '-C', tmp, 'MANIFEST.json']);
+      const r = spawnSync(ta.cmd, ta.args, { windowsHide: true });
       if (r.status === 0) manifest = JSON.parse(fs.readFileSync(path.join(tmp, 'MANIFEST.json'), 'utf8'));
     } catch { /* manifest 解析失败不致命，只标记 */ }
     finally { fs.removeSync(tmp); }
