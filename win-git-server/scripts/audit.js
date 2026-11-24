@@ -326,9 +326,13 @@ test('AUDIT: 托盘图标是"平版小尺寸标记"，不是 3D 渲染图缩图'
   const tray = fs.readFileSync(path.join(ROOT, 'build', 'icons', 'tray.svg'), 'utf8');
   assert.ok(/viewBox="0 0 24 24"/.test(tray), '托盘 SVG 应使用 24×24 视口');
   assert.ok(!/<image/.test(tray), '托盘 SVG 不该内嵌位图');
-  // 16px 下要能认出来 → 线条要粗
+  // 16px 下要能认出来：描边版要求线条粗；fill 版（Octicons 官方形态）由形状面积保证辨识度
   const sw = (tray.match(/stroke-width="([\d.]+)"/) || [])[1];
-  assert.ok(parseFloat(sw) >= 2.2, `托盘线条过细（stroke-width=${sw}），16px 下会糊`);
+  if (sw !== undefined) {
+    assert.ok(parseFloat(sw) >= 2.2, `托盘线条过细（stroke-width=${sw}），16px 下会糊`);
+  } else {
+    assert.ok(/fill="[^"]+"/.test(tray), '无 stroke-width 时必须是 fill 实心形态');
+  }
 
   // 深浅两版形状必须一致（只有颜色不同）
   const light = fs.readFileSync(path.join(ROOT, 'build', 'icons', 'tray-light.svg'), 'utf8');

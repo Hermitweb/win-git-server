@@ -53,8 +53,9 @@ async function main() {
   }
   console.log(`  ✓ tray icons generated (${TRAY_SIZES.join('/')}, dark + light)`);
 
-  // ---- 2. 品牌大图（应用图标 / exe / 闪屏）—— 来自设计稿位图 ----
-  const { main: buildBrand } = require('./brand-from-raster');
+  // ---- 2. 品牌大图（应用图标 / exe / 闪屏）—— 矢量生成（与托盘/标题栏/闪屏同构的 Git 分支标） ----
+  // 旧管线 brand-from-raster.js 从 3D 渲染位图提取标记，已不匹配玻璃拟态 UI 语言，保留备查。
+  const { main: buildBrand } = require('./gen-brand');
   await buildBrand();
 
   // ---- 3. UI 图标 sprite SVG（renderer 直接内嵌用） ----
