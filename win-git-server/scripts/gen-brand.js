@@ -28,18 +28,28 @@ const RADIUS = SIZE * 0.21; // 圆角（iOS 风比例）
 
 // 24 网格分支标记（与 tray.svg 同构；此处节点画成实心，远距辨识度更高）
 // 通过 transform 直接把 24 坐标系平移到 1536 画布中心
-// GitHub Primer Octicons 官方 git-branch 形状（24 网格，fill 式）——
-// 与 build/icons/tray.svg、tray-light.svg、标题栏 .brand-icon 完全同形（audit.js 门禁同源）
-const OCT_GIT_BRANCH_PATHS = [
-  'M15 4.75a3.25 3.25 0 1 1 6.5 0 3.25 3.25 0 0 1-6.5 0ZM2.5 19.25a3.25 3.25 0 1 1 6.5 0 3.25 3.25 0 0 1-6.5 0Zm0-14.5a3.25 3.25 0 1 1 6.5 0 3.25 3.25 0 0 1-6.5 0ZM5.75 6.5a1.75 1.75 0 1 0-.001-3.501A1.75 1.75 0 0 0 5.75 6.5Zm0 14.5a1.75 1.75 0 1 0-.001-3.501A1.75 1.75 0 0 0 5.75 21Zm12.5-14.5a1.75 1.75 0 1 0-.001-3.501A1.75 1.75 0 0 0 18.25 6.5Z',
-  'M5.75 16.75A.75.75 0 0 1 5 16V8a.75.75 0 0 1 1.5 0v8a.75.75 0 0 1-.75.75Z',
-  'M17.5 8.75v-1H19v1a3.75 3.75 0 0 1-3.75 3.75h-7a1.75 1.75 0 0 0-1.75 1.75H5A3.25 3.25 0 0 1 8.25 11h7a2.25 2.25 0 0 0 2.25-2.25Z'
+// Git 分支标记（Octicons 拓扑：左列两环节 + 右上环节 + 竖线 + 带钩分叉），
+// 但按 UI 图标语言重绘：圆头描边线条 + 空心环节（对齐 app.css sprite 的 stroke/round 风格）。
+// 四处使用（大图白、托盘蓝/白、标题栏蓝、闪屏蓝）必须保持完全一致的形状数据。
+const MARK_NODES = [[5.75, 6.5], [5.75, 21], [18.25, 6.5]]; // 环节中心
+const MARK_R = 2.55;          // 环节半径
+const MARK_W = 2.2;           // 线宽（与 UI sprite 1.75 同族，24 网格下略粗保证小尺寸可读）
+const MARK_PATHS = [
+  `M5.75 9.05 V18.45`,                                            // 左竖（两环节间）
+  `M18.25 9.05 V11.5 Q18.25 14.2 15.5 14.2 H5.75`               // 分叉（右环节下行 → 圆弧左转 → 汇入左线）
 ];
+
+function markShapes(color) {
+  const nodes = MARK_NODES.map(([cx, cy]) =>
+    `<circle cx="${cx}" cy="${cy}" r="${MARK_R}" fill="none" stroke="${color}" stroke-width="${MARK_W}"/>`).join('');
+  const lines = MARK_PATHS.map(d =>
+    `<path d="${d}" fill="none" stroke="${color}" stroke-width="${MARK_W}" stroke-linecap="round" stroke-linejoin="round"/>`).join('');
+  return nodes + lines;
+}
 
 // 大图：标记占画布 ~68%，居中放大
 function markGroup(color) {
-  const inner = OCT_GIT_BRANCH_PATHS.map(d => `<path d="${d}" fill="${color}"/>`).join('\n    ');
-  return `<g transform="translate(${SIZE / 2},${SIZE / 2 + SIZE * 0.01}) scale(${SIZE / 24 * 0.68}) translate(-12,-12)">${inner}</g>`;
+  return `<g transform="translate(${SIZE / 2},${SIZE / 2 + SIZE * 0.01}) scale(${SIZE / 24 * 0.68}) translate(-12,-12)">${markShapes(color)}</g>`;
 }
 
 function brandSvg() {
@@ -49,24 +59,35 @@ function brandSvg() {
       <stop offset="0" stop-color="#4A6CF7"/>
       <stop offset="1" stop-color="#2F54EB"/>
     </linearGradient>
+    <radialGradient id="glowTop" cx="0.5" cy="0.08" r="0.9">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.28"/>
+      <stop offset="0.55" stop-color="#FFFFFF" stop-opacity="0.05"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowBottom" cx="0.5" cy="1" r="0.75">
+      <stop offset="0" stop-color="#7AA2FF" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#7AA2FF" stop-opacity="0"/>
+    </radialGradient>
     <clipPath id="rc"><rect x="0" y="0" width="${SIZE}" height="${SIZE}" rx="${RADIUS}"/></clipPath>
   </defs>
   <g clip-path="url(#rc)">
     <rect x="0" y="0" width="${SIZE}" height="${SIZE}" fill="url(#bg)"/>
-    <!-- 顶部玻璃高光 -->
-    <rect x="0" y="0" width="${SIZE}" height="${SIZE * 0.16}" fill="#ffffff" opacity="0.14"/>
-    <ellipse cx="${SIZE / 2}" cy="${SIZE * 0.08}" rx="${SIZE * 0.34}" ry="${SIZE * 0.10}" fill="#ffffff" opacity="0.10"/>
-    <!-- 底部深影托底 -->
-    <ellipse cx="${SIZE / 2}" cy="${SIZE * 0.97}" rx="${SIZE * 0.46}" ry="${SIZE * 0.16}" fill="#0B2A6B" opacity="0.22"/>
+    <!-- 玻璃质感三层：顶光径向 + 斜向光斑 + 底部冷蓝辉光 -->
+    <rect x="0" y="0" width="${SIZE}" height="${SIZE}" fill="url(#glowTop)"/>
+    <ellipse cx="${SIZE * 0.36}" cy="${SIZE * 0.17}" rx="${SIZE * 0.52}" ry="${SIZE * 0.24}" fill="#ffffff" opacity="0.10"/>
+    <ellipse cx="${SIZE * 0.34}" cy="${SIZE * 0.235}" rx="${SIZE * 0.44}" ry="${SIZE * 0.09}" fill="#ffffff" opacity="0.06"/>
+    <rect x="0" y="0" width="${SIZE}" height="${SIZE}" fill="url(#glowBottom)"/>
+    <!-- 内描边（玻璃边缘） -->
+    <rect x="${SIZE * 0.012}" y="${SIZE * 0.012}" width="${SIZE * 0.976}" height="${SIZE * 0.976}" rx="${RADIUS * 0.94}"
+      fill="none" stroke="#ffffff" stroke-opacity="0.38" stroke-width="${SIZE * 0.011}"/>
   </g>
   ${markGroup('#ffffff')}
 </svg>`;
 }
 
 function markOnlySvg(size) {
-  const inner = OCT_GIT_BRANCH_PATHS.map(d => `<path d="${d}" fill="#ffffff"/>`).join('');
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
-  <g transform="translate(${size / 2},${size / 2}) scale(${size / 24 * 0.68}) translate(-12,-12)">${inner}</g>
+  <g transform="translate(${size / 2},${size / 2 + size * 0.005}) scale(${size / 24 * 0.68}) translate(-12,-12)">${markShapes('#ffffff')}</g>
 </svg>`;
 }
 
