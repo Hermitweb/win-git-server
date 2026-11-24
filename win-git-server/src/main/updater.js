@@ -83,10 +83,14 @@ function install() {
 }
 
 function status() {
+  // app 在非 Electron 上下文（如离线单测 require 本模块）可能为 undefined：
+  // 状态查询必须永远可用，不能因为拿版本号而抛错
+  let appVersion = 'unknown';
+  try { if (app && typeof app.getVersion === 'function') appVersion = app.getVersion(); } catch { /* 忽略 */ }
   return {
     enabled: isEnabled(),
     initialized: !!autoUpdater,
-    appVersion: app.getVersion ? app.getVersion() : 'unknown'
+    appVersion
   };
 }
 

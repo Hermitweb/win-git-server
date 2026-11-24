@@ -1921,7 +1921,7 @@ async function openIssueComments(full, number) {
   extra.innerHTML = `<td colspan="5" style="background:var(--bg);border-radius:6px;padding:10px">
     <div id="cc-list" style="font-size:12px;color:var(--text-soft);line-height:1.7;margin-bottom:8px">加载历史评论…</div>
     <textarea id="cc-input" rows="2" placeholder="回复…" style="width:100%;box-sizing:border-box;padding:7px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:13px;resize:vertical"></textarea>
-    <div style="margin-top:6px"><button class="btn btn-primary btn-sm" onclick="postIssueComment('${full}',${number})">发表</button></div>
+    <div style="margin-top:6px"><button class="btn btn-primary btn-sm" onclick="postIssueComment('${ghEsc(full)}',${number})">发表</button></div>
   </td>`;
   host.after(extra);
   // 拉历史
@@ -1934,8 +1934,8 @@ async function openIssueComments(full, number) {
       ? items.map(c => {
           issueCommentCache[c.id] = c.body || '';
           return `<div style="margin-bottom:4px"><b>${escapeHtml(c.user?.login || '?')}</b>：${escapeHtml(c.body || '')}
-            <button class="btn btn-ghost btn-sm" title="编辑评论" onclick="editIssueComment('${full}',${c.id},${number})">编辑</button>
-            <button class="btn btn-danger btn-sm" title="删除评论" onclick="deleteIssueComment('${full}',${c.id},${number})">删除</button></div>`;
+            <button class="btn btn-ghost btn-sm" title="编辑评论" onclick="editIssueComment('${ghEsc(full)}',${c.id},${number})">编辑</button>
+            <button class="btn btn-danger btn-sm" title="删除评论" onclick="deleteIssueComment('${ghEsc(full)}',${c.id},${number})">删除</button></div>`;
         }).join('')
       : '暂无评论';
   }
@@ -2096,7 +2096,7 @@ async function loadRepoDetailTab(tab) {
         <input id="newIssueTitle" placeholder="新建 Issue 标题" style="width:100%;box-sizing:border-box;padding:7px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:13px" />
         <textarea id="newIssueBody" rows="3" placeholder="正文（可选，支持 Markdown）" style="width:100%;box-sizing:border-box;padding:7px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:13px;resize:vertical"></textarea>
         <div style="display:flex;gap:8px">
-          <button class="btn btn-primary btn-sm" onclick="createIssueForRepo('${full}')"><span class="icon i-plus"></span> 提交 Issue</button>
+          <button class="btn btn-primary btn-sm" onclick="createIssueForRepo('${ghEsc(full)}')"><span class="icon i-plus"></span> 提交 Issue</button>
           <span id="newIssueMsg" style="font-size:12px;color:var(--text-mute);align-self:center"></span>
         </div>
       </div>`;
@@ -2109,9 +2109,9 @@ async function loadRepoDetailTab(tab) {
             : x.state === 'open' ? '<span class="pill ok">开放</span>' : '<span class="pill">已关闭</span>'}</td>
           <td>${escapeHtml(x.user?.login || '-')}</td>
           <td style="white-space:nowrap">
-            <button class="btn btn-default btn-sm" onclick="openIssueComments('${full}',${x.number})">评论</button>
-            <button class="btn btn-default btn-sm" title="改标题" onclick="editIssueTitle('${full}',${x.number})">编辑</button>
-            <button class="btn btn-default btn-sm" onclick="toggleIssue('${full}',${x.number})">${x.state === 'open' ? '关闭' : '重开'}</button>
+            <button class="btn btn-default btn-sm" onclick="openIssueComments('${ghEsc(full)}',${x.number})">评论</button>
+            <button class="btn btn-default btn-sm" title="改标题" onclick="editIssueTitle('${ghEsc(full)}',${x.number})">编辑</button>
+            <button class="btn btn-default btn-sm" onclick="toggleIssue('${ghEsc(full)}',${x.number})">${x.state === 'open' ? '关闭' : '重开'}</button>
           </td>
         </tr>`).join('')}</tbody></table>`
       : '<div class="empty">该仓库没有 Issue</div>';
@@ -2129,7 +2129,7 @@ async function loadRepoDetailTab(tab) {
         <input id="newPrBase" value="${escapeHtml(defaultBranch)}" placeholder="目标分支" style="box-sizing:border-box;padding:7px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:13px" />
         <input id="newPrTitle" placeholder="PR 标题" style="grid-column:1/-1;box-sizing:border-box;padding:7px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:13px" />
         <div style="grid-column:1/-1;display:flex;gap:8px;align-items:center">
-          <button class="btn btn-primary btn-sm" onclick="repoCreatePr('${full}')"><span class="icon i-plus"></span> 新建 PR</button>
+          <button class="btn btn-primary btn-sm" onclick="repoCreatePr('${ghEsc(full)}')"><span class="icon i-plus"></span> 新建 PR</button>
           <span id="newPrMsg" style="font-size:12px;color:var(--text-mute)"></span>
         </div>
       </div><hr class="gh-sep" />`;
@@ -2142,8 +2142,8 @@ async function loadRepoDetailTab(tab) {
             : x.state === 'open' ? '<span class="pill ok">开放</span>' : '<span class="pill">已关闭</span>'}</td>
           <td>${escapeHtml(x.user?.login || '-')}</td>
           <td style="white-space:nowrap">${x.state === 'open' ? `
-            <button class="btn btn-primary btn-sm" title="合并到目标分支" onclick="repoMergePr('${full}',${x.number})">合并</button>
-            <button class="btn btn-default btn-sm" onclick="toggleIssue('${full}',${x.number})">关闭</button>` : ''}</td>
+            <button class="btn btn-primary btn-sm" title="合并到目标分支" onclick="repoMergePr('${ghEsc(full)}',${x.number})">合并</button>
+            <button class="btn btn-default btn-sm" onclick="toggleIssue('${ghEsc(full)}',${x.number})">关闭</button>` : ''}</td>
         </tr>`).join('')}</tbody></table>`
       : '<div class="empty">该仓库没有 PR</div>');
   } else if (tab === 'branches') {
@@ -2159,7 +2159,7 @@ async function loadRepoDetailTab(tab) {
       <div class="gh-toolbar" style="margin:0 0 10px;align-items:center;flex-wrap:wrap;gap:8px">
         <input id="repoBranchNew" placeholder="新分支名，例如：feature-x" style="width:220px" />
         <span class="gh-hint" style="margin:0">基于默认分支 <code>${escapeHtml(defaultBranch)}</code> 创建</span>
-        <button class="btn btn-primary btn-sm" onclick="repoBranchCreate('${full}')"><span class="icon i-plus"></span> 新建分支</button>
+        <button class="btn btn-primary btn-sm" onclick="repoBranchCreate('${ghEsc(full)}')"><span class="icon i-plus"></span> 新建分支</button>
       </div>` + (list.length ? `<table><thead><tr><th>分支</th><th>保护状态</th><th>HEAD 提交</th><th>操作</th></tr></thead>
       <tbody>${list.map(x => `
         <tr>
@@ -2168,11 +2168,11 @@ async function loadRepoDetailTab(tab) {
           <td>${escapeHtml((x.commit?.message || '').split('\n')[0].slice(0, 60))}</td>
           <td style="white-space:nowrap">
             ${x.protected
-              ? `<button class="btn btn-default btn-sm" onclick="unprotectBranch('${full}','${ghEsc(x.name)}')">解除保护</button>`
-              : `<button class="btn btn-default btn-sm" title="禁止直接 push，改动必须走 PR" onclick="protectBranch('${full}','${ghEsc(x.name)}')">保护</button>`}
+              ? `<button class="btn btn-default btn-sm" onclick="unprotectBranch('${ghEsc(full)}','${ghEsc(x.name)}')">解除保护</button>`
+              : `<button class="btn btn-default btn-sm" title="禁止直接 push，改动必须走 PR" onclick="protectBranch('${ghEsc(full)}','${ghEsc(x.name)}')">保护</button>`}
             ${x.name !== defaultBranch
-              ? `<button class="btn btn-default btn-sm" title="把仓库默认分支切到该分支" onclick="repoSetDefault('${full}','${ghEsc(x.name)}')">设为默认</button>
-                 <button class="btn btn-danger btn-sm" onclick="repoBranchDelete('${full}','${ghEsc(x.name)}')">删除</button>`
+              ? `<button class="btn btn-default btn-sm" title="把仓库默认分支切到该分支" onclick="repoSetDefault('${ghEsc(full)}','${ghEsc(x.name)}')">设为默认</button>
+                 <button class="btn btn-danger btn-sm" onclick="repoBranchDelete('${ghEsc(full)}','${ghEsc(x.name)}')">删除</button>`
               : ''}
           </td>
         </tr>`).join('')}</tbody></table>
@@ -2199,12 +2199,12 @@ async function loadRepoDetailTab(tab) {
       // 同步间隔可改（PATCH repo mirror_interval），下拉按当前值就近选中
       const intervals = ['10m', '30m', '1h', '6h', '8h', '24h'];
       const cur = String(m.mirror_interval || '').replace(/0s$/, '').replace(/(\d+)h0m$/, '$1h');
-      const sel = `<select id="pullIntervalSel" onchange="repoSetMirrorInterval('${full}', this.value)">` +
+      const sel = `<select id="pullIntervalSel" onchange="repoSetMirrorInterval('${ghEsc(full)}', this.value)">` +
         intervals.map(v => `<option value="${v}" ${cur === v ? 'selected' : ''}>每 ${v}</option>`).join('') +
         `</select>`;
       html += `<div class="gh-hint" style="margin:0 0 8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">拉取镜像：同步间隔 ${sel}` +
         (m.mirror_updated ? `，最近同步 ${fmtDate(new Date(m.mirror_updated))}` : '') + `</div>
-        <button class="btn btn-primary btn-sm" onclick="repoPullSync('${full}')"><span class="icon i-restart"></span> 立即同步（从远端拉取最新）</button>
+        <button class="btn btn-primary btn-sm" onclick="repoPullSync('${ghEsc(full)}')"><span class="icon i-restart"></span> 立即同步（从远端拉取最新）</button>
         <p class="gh-hint" style="margin:8px 0 0">同步会把远端仓库的新提交拉进内网；推送方向在下方推送镜像里配置。</p>
         <hr class="gh-sep" />`;
     } else {
@@ -2217,13 +2217,13 @@ async function loadRepoDetailTab(tab) {
       <div class="gh-toolbar" style="margin:0 0 10px;align-items:center;flex-wrap:wrap;gap:8px">
         <input id="newPushMirrorAddr" placeholder="目标地址 https://host/you/repo.git" style="width:320px" />
         <input id="newPushMirrorInt" value="${escapeHtml(config.githubPushMirrorInterval || '8h')}" style="width:70px" title="同步间隔，如 8h" />
-        <button class="btn btn-primary btn-sm" onclick="repoPushMirrorAdd('${full}')"><span class="icon i-plus"></span> 添加推送镜像</button>
+        <button class="btn btn-primary btn-sm" onclick="repoPushMirrorAdd('${ghEsc(full)}')"><span class="icon i-plus"></span> 添加推送镜像</button>
         <span class="gh-hint" style="margin:0">目标带凭据请写进地址（https://user:pass@host/…）；本仓库不是拉取镜像时也可单独推送备份。</span>
       </div>`;
     html += `<h3 style="font-size:14px;margin:4px 0 8px">推送镜像（内网 → 远端）</h3>` +
       pushAddForm +
       (pushList.length
-        ? `<button class="btn btn-primary btn-sm" style="margin-bottom:8px" onclick="repoPushMirrorSync('${full}')"><span class="icon i-restart"></span> 全部立即推送</button>
+        ? `<button class="btn btn-primary btn-sm" style="margin-bottom:8px" onclick="repoPushMirrorSync('${ghEsc(full)}')"><span class="icon i-restart"></span> 全部立即推送</button>
            <table><thead><tr><th>名称</th><th>远端地址</th><th>间隔</th><th>最近推送</th><th>操作</th></tr></thead><tbody>${pushList.map(x => `
              <tr>
                <td><code>${escapeHtml(x.remote_name || '-')}</code></td>
@@ -2231,8 +2231,8 @@ async function loadRepoDetailTab(tab) {
                <td>${escapeHtml(String(x.interval || '-').replace(/0s$/, ''))}</td>
                <td>${x.last_update && !x.last_update.startsWith('0001') ? fmtDate(new Date(x.last_update)) : '—'}</td>
                <td style="white-space:nowrap">
-                 <button class="btn btn-default btn-sm" title="改远端地址 / 同步间隔" onclick="editPushMirror('${full}','${ghEsc(x.remote_name || '')}')">编辑</button>
-                 <button class="btn btn-danger btn-sm" onclick="repoPushMirrorDelete('${full}','${ghEsc(x.remote_name || '')}')">删除</button>
+                 <button class="btn btn-default btn-sm" title="改远端地址 / 同步间隔" onclick="editPushMirror('${ghEsc(full)}','${ghEsc(x.remote_name || '')}')">编辑</button>
+                 <button class="btn btn-danger btn-sm" onclick="repoPushMirrorDelete('${ghEsc(full)}','${ghEsc(x.remote_name || '')}')">删除</button>
                </td>
              </tr>`).join('')}</tbody></table>`
         : '<div class="empty">还没有推送镜像 —— 用上方表单添加</div>');
@@ -2248,9 +2248,9 @@ async function loadRepoDetailTab(tab) {
           <td>${x.active ? '<span class="pill ok">启用</span>' : '<span class="pill">停用</span>'}</td>
           <td>${escapeHtml((x.events || []).join(', ') || '-')}</td>
           <td style="white-space:nowrap">
-            <button class="btn btn-default btn-sm" title="向目标 URL 发送测试事件" onclick="repoHookTest('${full}',${x.id})">测试</button>
-            <button class="btn btn-default btn-sm" onclick="repoHookToggle('${full}',${x.id},${x.active ? 1 : 0})">${x.active ? '停用' : '启用'}</button>
-            <button class="btn btn-danger btn-sm" onclick="repoHookDelete('${full}',${x.id})">删除</button>
+            <button class="btn btn-default btn-sm" title="向目标 URL 发送测试事件" onclick="repoHookTest('${ghEsc(full)}',${x.id})">测试</button>
+            <button class="btn btn-default btn-sm" onclick="repoHookToggle('${ghEsc(full)}',${x.id},${x.active ? 1 : 0})">${x.active ? '停用' : '启用'}</button>
+            <button class="btn btn-danger btn-sm" onclick="repoHookDelete('${ghEsc(full)}',${x.id})">删除</button>
           </td>
         </tr>`).join('')}</tbody></table>`
       : '<div class="empty">还没有 Webhook</div>';
@@ -2265,7 +2265,7 @@ async function loadRepoDetailTab(tab) {
         <label><input type="checkbox" id="repoHookEvRelease" /> release</label>
         <label><input type="checkbox" id="repoHookEvIssues" /> issues</label>
       </div>
-      <button class="btn btn-primary btn-sm" onclick="repoHookAdd('${full}')"><span class="icon i-plus"></span> 添加 Webhook</button>
+      <button class="btn btn-primary btn-sm" onclick="repoHookAdd('${ghEsc(full)}')"><span class="icon i-plus"></span> 添加 Webhook</button>
       <p class="gh-hint" style="margin:8px 0 0">推送的是 Gitea 标准事件负载（application/json）；对端可用 Secret 做 HMAC 校验。</p>`;
   }
 }
