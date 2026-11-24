@@ -97,6 +97,7 @@
         "repo": "win-git-server"
       }
     ],
+    "artifactName": "WinGitServer-Setup-${version}-full.${ext}",
     "win": {
       "target": [
         "nsis"
