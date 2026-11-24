@@ -225,15 +225,11 @@ async function handleControl(req, res) {
       json(200, await backup.createBackup());
       return;
     case 'POST /backups/verify': {
-      // 路径必须严格落在备份目录内：resolve 归一化 .. 后要求以「目录+分隔符」为前缀，
-      // 防 backups_evil 同缀兄弟目录与 ../ 穿越（原 startsWith(dir) 两种都能过）
-      const f = String(body.file || '');
-      const dir = backup.backupDir();
-      const abs = path.resolve(f);
-      if (abs !== dir && !abs.startsWith(dir + path.sep)) {
+      // 路径守卫与 IPC 同标准（见 isInsideBackupDir）
+      if (!isInsideBackupDir(body.file)) {
         return json(400, { ok: false, error: 'file 必须是备份目录内的文件名' });
       }
-      json(200, await backup.verifyBackup(abs));
+      json(200, await backup.verifyBackup(path.resolve(String(body.file))));
       return;
     }
     case 'GET /storage/paths':
@@ -450,9 +446,11 @@ function createWindow() {
 
   // 屏蔽外链导航
   win.webContents.on('will-navigate', (event, url) => {
+    // 与 setWindowOpenHandler 同标准：只允许 http(s) 外链进系统浏览器；
+    // 其他协议（file/smb/ms-xxx…）一律拦下，防任意协议被触发
     if (!url.startsWith('file://')) {
       event.preventDefault();
-      shell.openExternal(url);
+      if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     }
   });
 
@@ -1353,9 +1351,25 @@ safeHandle('mcp:customRemove', (_e, name) => mcp.removeCustomClient(name));
 // 备份
 safeHandle('backup:create', () => backup.createBackup());
 ipcMain.handle('backup:list', () => ({ ok: true, items: backup.listBackups(), dir: backup.backupDir() }));
-safeHandle('backup:restore', (_e, filePath) => backup.restoreBackup(filePath));
-safeHandle('backup:delete', (_e, filePath) => backup.deleteBackup(filePath));
-safeHandle('backup:verify',  (_e, filePath) => backup.verifyBackup(filePath));
+// 路径类 IPC 统一守卫：只允许操作备份目录内的文件（与控制台 API /backups/verify 同标准，
+// 防渲染端被注入或误传时删/改任意路径；resolve 归一化 + 目录分隔符前缀）
+function isInsideBackupDir(p) {
+  const dir = backup.backupDir();
+  const abs = path.resolve(String(p || ''));
+  return abs === dir || abs.startsWith(dir + path.sep);
+}
+safeHandle('backup:restore', (_e, filePath) => {
+  if (!isInsideBackupDir(filePath)) return { ok: false, error: 'file 必须是备份目录内的文件名' };
+  return backup.restoreBackup(filePath);
+});
+safeHandle('backup:delete', (_e, filePath) => {
+  if (!isInsideBackupDir(filePath)) return { ok: false, error: 'file 必须是备份目录内的文件名' };
+  return backup.deleteBackup(filePath);
+});
+safeHandle('backup:verify',  (_e, filePath) => {
+  if (!isInsideBackupDir(filePath)) return { ok: false, error: 'file 必须是备份目录内的文件名' };
+  return backup.verifyBackup(filePath);
+});
 safeHandle('backup:cleanup',  (_e, opts) => backup.cleanupBackups(opts || {}));
 safeHandle('backup:openDir', async () => {
   const dir = backup.backupDir();
