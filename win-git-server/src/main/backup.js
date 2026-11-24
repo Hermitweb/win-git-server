@@ -293,6 +293,11 @@ async function restoreBackup(backupFile) {
       msg: '恢复完成，请重启服务',
       preRecoveryBackup   // 返回快照路径，UI 可提示用户
     };
+  } catch (e) {
+    // 恢复中途失败（DROP/CREATE/导入/app.ini 任一环节）不抛异常：
+    // 数据库可能处于半重建状态，但恢复前快照在 preRecoveryBackup——必须带回给 UI 引导回退
+    console.error('[restore] 恢复失败:', e);
+    return { ok: false, error: `恢复失败：${e.message}`, preRecoveryBackup };
   } finally {
     fs.removeSync(tmpDir);
   }

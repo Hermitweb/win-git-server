@@ -4022,7 +4022,10 @@ async function doRestore(path, btn) {
       if (r.preRecoveryBackup) msg += `\n恢复前快照：${r.preRecoveryBackup}`;
       toast(msg, ok);
     } else {
-      toast('恢复失败：' + (r.error || ''), false);
+      // 恢复失败时当前数据快照已保留——明确告知路径，用户可再次尝试回退
+      let m = '恢复失败：' + (r.error || '');
+      if (r.preRecoveryBackup) m += '；当前数据快照已保留：' + r.preRecoveryBackup;
+      toast(m, false);
       if (prog) prog.textContent = '';
     }
   } finally {

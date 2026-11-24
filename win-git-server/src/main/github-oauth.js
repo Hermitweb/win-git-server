@@ -97,10 +97,12 @@ function cancel() {
 
 async function handleCallback(req, res) {
   const u = new URL(req.url, `http://127.0.0.1:${CALLBACK_PORT}`);
+  // text 可能含 GitHub 回传的 error_description（外部文案），入 HTML 前必须转义
+  const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const done = (status, text) => {
     try {
       res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(`<!doctype html><meta charset="utf-8"><body style="font-family:system-ui;background:#0d1117;color:#e6edf3;display:grid;place-items:center;height:100vh;margin:0"><div style="text-align:center"><div style="font-size:40px">${status === 200 ? '✅' : '❌'}</div><p>${text}</p><p style="color:#7d8590">完成或失败都可以直接关闭这个页面，回到 WinGitServer 看结果。</p></div>`);
+      res.end(`<!doctype html><meta charset="utf-8"><body style="font-family:system-ui;background:#0d1117;color:#e6edf3;display:grid;place-items:center;height:100vh;margin:0"><div style="text-align:center"><div style="font-size:40px">${status === 200 ? '✅' : '❌'}</div><p>${esc(text)}</p><p style="color:#7d8590">完成或失败都可以直接关闭这个页面，回到 WinGitServer 看结果。</p></div>`);
     } catch { /* 客户端断开 */ }
   };
 
