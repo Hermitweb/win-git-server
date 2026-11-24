@@ -35,6 +35,17 @@ const RUN_AS_NODE = { ELECTRON_RUN_AS_NODE: '1' };
 // （MCP 客户端的配置文件实际就是 json / json5 / toml / yaml 这几种）。
 const WRITABLE_EXT = new Set(['.json', '.json5', '.toml', '.yaml', '.yml']);
 
+/**
+ * 写客户端配置前的原文件保护：已存在则先备份为 <name>.wgs-bak（同 gitea-config 的 .bak 策略）。
+ * JSON 解析失败等场景会重置为 {}——没有备份就等于丢用户已有 server，这是最后一道保险。
+ */
+function writeCfgSafe(p, content) {
+  try {
+    if (fs.existsSync(p)) fs.copyFileSync(p, p + '.wgs-bak');
+  } catch { /* 备份失败不阻塞写入 */ }
+  fs.writeFileSync(p, content, 'utf8');
+}
+
 function buildConfig() {
   const roots = mcpServersRoot();
   const giteaMod = require('./gitea');
@@ -235,7 +246,7 @@ function installTo(client) {
     const key = def.serverKey || 'mcp_servers';
     const existing = fs.existsSync(cfgPath) ? fs.readFileSync(cfgPath, 'utf8') : '';
     const merged = mergeTomlServers(existing, renderTomlServers(key), key);
-    fs.writeFileSync(cfgPath, merged, 'utf8');
+    writeCfgSafe(cfgPath, merged);
     return { path: cfgPath, config: merged };
   }
 
@@ -248,7 +259,7 @@ function installTo(client) {
     }
     existing[key] = Object.assign({}, (existing[key] || {}), cfg.mcpServers);
     const yaml = require('js-yaml');
-    fs.writeFileSync(cfgPath, yaml.dump(existing, { lineWidth: -1, noRefs: true }), 'utf8');
+    writeCfgSafe(cfgPath, yaml.dump(existing, { lineWidth: -1, noRefs: true }));
     return { path: cfgPath, config: existing };
   }
 
@@ -265,7 +276,7 @@ function installTo(client) {
     servers.toolbox = cfg.mcpServers.toolbox;
     m.servers = servers;
     existing.mcp = m;
-    fs.writeFileSync(cfgPath, JSON.stringify(existing, null, 2), 'utf8');
+    writeCfgSafe(cfgPath, JSON.stringify(existing, null, 2));
     return { path: cfgPath, config: existing };
   }
 
@@ -276,7 +287,7 @@ function installTo(client) {
     catch { existing = {}; }
   }
   existing[def.serverKey] = Object.assign({}, existing[def.serverKey] || {}, cfg.mcpServers);
-  fs.writeFileSync(cfgPath, JSON.stringify(existing, null, 2), 'utf8');
+  writeCfgSafe(cfgPath, JSON.stringify(existing, null, 2));
   return { path: cfgPath, config: existing };
 }
 
@@ -295,14 +306,14 @@ function writeServersFile(p, fmt, key) {
     if (fmt === 'toml') {
       const existing = fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : '';
       const merged = mergeTomlServers(existing, renderTomlServers(key), key);
-      fs.writeFileSync(p, merged, 'utf8');
+      writeCfgSafe(p, merged);
       return { ok: true, path: p };
     }
     if (fmt === 'yaml') {
       let existing = {};
       if (fs.existsSync(p)) existing = parseYaml(fs.readFileSync(p, 'utf8')) || {};
       existing[key] = Object.assign({}, (existing[key] || {}), buildConfig().mcpServers);
-      fs.writeFileSync(p, require('js-yaml').dump(existing, { lineWidth: -1, noRefs: true }), 'utf8');
+      writeCfgSafe(p, require('js-yaml').dump(existing, { lineWidth: -1, noRefs: true }));
       return { ok: true, path: p };
     }
     if (fmt === 'json5') {
@@ -317,14 +328,14 @@ function writeServersFile(p, fmt, key) {
       } else {
         existing[key] = Object.assign({}, existing[key] || {}, buildConfig().mcpServers);
       }
-      fs.writeFileSync(p, JSON.stringify(existing, null, 2), 'utf8');
+      writeCfgSafe(p, JSON.stringify(existing, null, 2));
       return { ok: true, path: p };
     }
     // 默认 json
     let existing = {};
     if (fs.existsSync(p)) { try { existing = JSON.parse(fs.readFileSync(p, 'utf8')); } catch { existing = {}; } }
     existing[key] = Object.assign({}, existing[key] || {}, buildConfig().mcpServers);
-    fs.writeFileSync(p, JSON.stringify(existing, null, 2), 'utf8');
+    writeCfgSafe(p, JSON.stringify(existing, null, 2));
     return { ok: true, path: p };
   } catch (e) {
     return { ok: false, error: e.message };
