@@ -215,8 +215,12 @@ function reload() {
 function status() {
   return {
     running,
+    // 会话内内存态（本次开机跑过的最近一次）
     lastRunAt: lastRunAt ? new Date(lastRunAt).toISOString() : null,
     lastRunOk,
+    // 落盘态（重启后仍准确）：渲染端的「最近备份」指标卡以它为准，避免依赖可能陈旧的 config 快照
+    storeLastRunAt: store.get('lastAutoBackupAt') || null,
+    storeLastRunOk: store.get('lastAutoBackupOk') !== false,
     stats: { ...stats1 },
     jitterSec,
     expr: resolveExpr()

@@ -1203,13 +1203,14 @@ async function loadConfig() {
   const dump = $('cfgPgDumpPath'); if (dump) dump.value = config.pgDumpPath || '';
   const dumpHint = $('pgDumpHint');
   if (dumpHint) dumpHint.textContent = config.pgDumpPath ? '已手动指定' : '未指定（自动探测内置 / 已安装的 PG）';
-  renderBackupStat();
+  await renderBackupStat();
 }
 
 /**
- * 「最近备份」指标卡：来自自动备份配置。
+ * 「最近备份」指标卡：计划开关取自 config；最近执行时间/结果读 scheduler 状态
+ * （内存态 + 落盘态），避免渲染端 config 快照陈旧导致「已备份却显示等待首次」。
  */
-function renderBackupStat() {
+async function renderBackupStat() {
   const el = $('statBackup');
   if (!el) return;
   if (!config.autoBackupEnabled) {
@@ -1218,17 +1219,26 @@ function renderBackupStat() {
     bumpStat(el);
     return;
   }
-  if (!config.lastAutoBackupAt) {
+  let lastAt = config.lastAutoBackupAt || null;
+  let lastOk = config.lastAutoBackupOk !== false;
+  try {
+    const sched = await window.api.schedulerStatus();
+    if (sched) {
+      // 内存态仅在本次会话真跑过时有效（lastRunOk 初值 false 不能当失败用）；否则用落盘态
+      if (sched.lastRunAt) { lastAt = sched.lastRunAt; lastOk = sched.lastRunOk !== false; }
+      else if (sched.storeLastRunAt) { lastAt = sched.storeLastRunAt; lastOk = sched.storeLastRunOk !== false; }
+    }
+  } catch { /* IPC 异常时退回 config 快照 */ }
+  if (!lastAt) {
     el.textContent = '等待首次备份';
     el.title = '自动备份已开启，尚未到计划时间';
     bumpStat(el);
     return;
   }
-  const d = new Date(config.lastAutoBackupAt);
-  const ok = config.lastAutoBackupOk !== false;
+  const d = new Date(lastAt);
   el.textContent = fmtDate(d);
-  el.title = `${ok ? '成功' : '失败'} · ${d.toLocaleString()}（计划：${config.autoBackupPreset === 'daily' ? '每天' : config.autoBackupPreset === 'weekly' ? '每周' : config.autoBackupPreset}）`;
-  if (!ok) el.innerHTML = '<span class="pill err">失败</span>';
+  el.title = `${lastOk ? '成功' : '失败'} · ${d.toLocaleString()}（计划：${config.autoBackupPreset === 'daily' ? '每天' : config.autoBackupPreset === 'weekly' ? '每周' : config.autoBackupPreset}）`;
+  if (!lastOk) el.innerHTML = '<span class="pill err">失败</span>';
   bumpStat(el);
 }
 
@@ -1438,7 +1448,7 @@ async function loadDashboardStats() {
   const userList = Array.isArray(usersR?.data) ? usersR.data : usersR?.data?.data;
   if (statUsers) { statUsers.textContent = usersR?.ok && userList ? userList.length : '-'; bumpStat(statUsers); }
 
-  renderBackupStat();
+  await renderBackupStat();
 }
 
 /** 最近更新的 5 个仓库 + 一键复制克隆地址 */
@@ -3919,6 +3929,8 @@ async function copyMcpConfig() {
 
 // ============== 备份恢复 ==============
 async function loadBackups() {
+  // 调度器落盘态与备份列表并发拉取（config 快照可能滞后于后台自动备份）
+  const schedP = window.api.schedulerStatus().catch(() => null);
   const r = await window.api.backupList();
   if (!r) return;
   $('backupDir').textContent = r.dir || '-';
@@ -3937,9 +3949,15 @@ async function loadBackups() {
   $('cfgCopyEnabled').value = String(!!config.backupCopyEnabled);
   $('cfgCopyPath').value = config.backupCopyPath || '';
   $('cfgCopyKeep').value = config.backupCopyKeep || 12;
-  if (config.lastAutoBackupAt) {
-    const ok = config.lastAutoBackupOk ? '<span class="icon i-check"></span> 成功' : '<span class="icon i-close"></span> 失败';
-    $('lastAutoBackup').textContent = `上次自动备份：${new Date(config.lastAutoBackupAt).toLocaleString()}（${ok}）`;
+  const sched = await schedP;
+  // 内存态优先（本次会话跑过），否则落盘态，再退回 config 快照
+  const lastAt = sched?.lastRunAt || sched?.storeLastRunAt || config.lastAutoBackupAt;
+  const lastOk = sched
+    ? (sched.lastRunAt ? sched.lastRunOk !== false : sched.storeLastRunOk !== false)
+    : (config.lastAutoBackupOk !== false);
+  if (lastAt) {
+    const ok = lastOk ? '<span class="icon i-check"></span> 成功' : '<span class="icon i-close"></span> 失败';
+    $('lastAutoBackup').textContent = `上次自动备份：${new Date(lastAt).toLocaleString()}（${ok}）`;
   } else {
     $('lastAutoBackup').textContent = '尚未执行过自动备份';
   }
@@ -5113,10 +5131,12 @@ async function loadSystemInfo() {
     $('sysScheduler').textContent =
       `${sched.expr || '未启用'} · 已跑 ${s.totalRuns || 0} 次 · 跳过 ${s.skipped || 0} · 补走 ${s.missed || 0} · jitter ${sched.jitterSec || 0}s`;
   }
-  // 上次自动备份
-  if (config.lastAutoBackupAt) {
-    const ok = config.lastAutoBackupOk ? '<span class="pill ok">成功</span>' : '<span class="pill err">失败</span>';
-    $('sysLastBackup').innerHTML = `${new Date(config.lastAutoBackupAt).toLocaleString()} ${ok}`;
+  // 上次自动备份：优先 scheduler 落盘态（config 快照可能陈旧）
+  const lastAt = sched?.storeLastRunAt || config.lastAutoBackupAt;
+  const lastOk = sched ? (sched.storeLastRunOk !== false) : (config.lastAutoBackupOk !== false);
+  if (lastAt) {
+    const ok = lastOk ? '<span class="pill ok">成功</span>' : '<span class="pill err">失败</span>';
+    $('sysLastBackup').innerHTML = `${new Date(lastAt).toLocaleString()} ${ok}`;
   } else {
     $('sysLastBackup').textContent = '尚未执行';
   }
