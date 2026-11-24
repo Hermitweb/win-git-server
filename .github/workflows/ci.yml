@@ -49,15 +49,18 @@ jobs:
       - name: Generate icon assets
         run: npm run icons
 
-      # === 单测 ===
+      # === 单测 + 静态门禁 ===
       # 不用 npm test：其中的 tests/*.test.js 是 shell 通配，cmd / PowerShell /
       # git-bash-npm 都不展开（Node 收到字面量报 "Could not find"）。
       # 这里由 PowerShell 自己递归列出文件再传参，跨 shell 可靠。
+      # audit-contrast / audit-themes 是设计规范硬门禁（对比度 40 项、双主题别名），必须与单测同批执行。
       - name: Run unit tests
         shell: pwsh
         run: |
           $files = Get-ChildItem -Path tests -Recurse -Filter *.test.js | ForEach-Object { $_.FullName }
           node --test --test-concurrency=1 $files scripts/audit.js scripts/audit-undef.js
+          node scripts/audit-contrast.js
+          node scripts/audit-themes.js
 
       # === 编译两个 MCP Server ===
       - name: Build gitea-mcp

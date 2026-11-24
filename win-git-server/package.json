@@ -13,7 +13,7 @@
     "build": "npm run icons && npm run build:mcp && electron-builder --win",
     "build:dir": "npm run build:mcp && electron-builder --win --dir",
     "start": "electron .",
-    "test": "node --test --test-concurrency=1 tests/*.test.js tests/integration/*.test.js scripts/audit.js scripts/audit-undef.js",
+    "test": "node --test --test-concurrency=1 tests/*.test.js tests/integration/*.test.js scripts/audit.js scripts/audit-undef.js && node scripts/audit-contrast.js && node scripts/audit-themes.js",
     "verify:pg": "node scripts/verify-bootstrap.js",
     "verify:e2e": "node scripts/verify-e2e.js",
     "audit:undef": "node scripts/audit-undef.js",
@@ -88,6 +88,13 @@
       {
         "from": "toolbox-mcp/build",
         "to": "mcp/toolbox-mcp"
+      }
+    ],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "Hermitweb",
+        "repo": "win-git-server"
       }
     ],
     "win": {
