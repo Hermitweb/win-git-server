@@ -35,7 +35,7 @@ All notable changes to WinGitServer are documented here. Format follows
 - **GitHub 登录重构**：官方授权登录为主路径（GitHub App manifest 流程，零配置），
   PAT / 设备码 / 回调 / 手动配置收进折叠区。
 
-## [Unreleased]
+## [1.2.9] - 2026-12-01
 
 ### Added —— 操作流程傻瓜化（一键到底 + 明确反馈）
 
@@ -209,6 +209,101 @@ backup-prune 新用例；349/349 全绿，`verify:e2e` 全链路（含幂等）�
   用旧版 HEAD 的 HTML 跑新门禁：立即报出 10 个嵌套页；修复后 309/309 全绿。
 - **验证**：dev 模式 CDP 走一遍 13 页 —— 全部 `rootVisible:true`、
   `opacity:1`、正文内容正常（截图：Issue/PR 页表格与空态文案完整可见）。
+
+### Fixed —— 系统性评审修复（数据正确性 / 健壮性 / 一致性）
+
+三路并行审计（生命周期与安装器 / 数据备份调度 / 渲染层与 IPC 契约）+ 逐条读码核验，
+其中 3 项为 P0：
+
+- **恢复备份必然失败**：`DROP/CREATE DATABASE` 用业务号 `gitea` 执行，而该角色只有
+  `LOGIN`、无 `CREATEDB`（PG 语义：非 CREATEDB 不得建库），`CREATE` 必然
+  `permission denied` —— 恢复从未成功过，且数据库已被 `DROP` 成半空。改走超级用户
+  `postgres` + `pgSuperPassword`，先 `pg_terminate_backend` 踢掉占用连接；失败时用
+  恢复前快照自动反向回滚，UI 如实告知回滚结果与「服务已停止，请手动启动」。
+- **自动备份开关形同虚设**：`resolveExpr` 只读 `preset` / `cron`，从不读
+  `autoBackupEnabled`，而 preset 默认 `weekly` —— 界面显示「未开启」、后台每周照跑，
+  用户手动关掉也照跑。开关提为调度第一道闸。
+- **改 PG 连接参数后起不来**：`initDataAndStart` 快路径（dataDir 存在 + 端口开放）
+  直接 `return`，跳过建角色 / 建库 / 改密；设置页改过 `pgUser` / `pgDatabase` /
+  `pgPassword` 就报 `role does not exist` / 认证失败。抽出幂等 `syncRoleAndDb`，
+  快路径与首次初始化共用。
+- **备份同秒同名静默覆盖 + 无互斥**：手动备份 / 恢复前快照 / 定时任务同秒触发会互相
+  覆盖（文件名撞名追加 `-1/-2`）；互斥原先只在 `scheduler.runOnce`，`createBackup`
+  本身无锁 —— 锁下沉到模块级队列，恢复内层调用不走锁避免自锁。
+- **备份校验不看 SQL 本体**：只列成员名 + MANIFEST，半截 / 空 dump 也判「完整」，
+  等恢复时才发现不可用。改为流式校验 `gitea-db.sql` 含 `PostgreSQL database dump` 头。
+- **token scope 无效**：Gitea 1.22 的 `AccessTokenScope.parse()` 只认 `all` /
+  `public-only` / `read:*` / `write:*`，旧名 `repo` / `issues` / `projects` /
+  `orgs` / `admin:gitea` 不在白名单，会让整次建 token 直接失败
+  （`invalid access token scope`）。默认改 `all`（与 bootstrap 的 `--scopes all`
+  一致），并删掉不是 Gitea 字段的 `scopes_exist`。
+- **升级失败留空库**：`upgradeTo` 第 5 步失败时不停新实例、不搬回旧数据目录，
+  Gitea 会连到新空库「正常启动」，用户以为数据还在。现在先停新实例再把旧目录搬回来
+  （新目录先挪开留活口），并提示尽快恢复升级前 dump。
+- **解压非原子**：原先先 `rmSync` 旧 `pgsql` 再 rename，中间失败等于把用户唯一的 PG
+  删了（须重下 180MB）。改为旧目录先改名、失败可还原。
+- **恢复的配置被覆盖**：`writeAppIni` 会用 store 里的旧域名 / 端口整片覆盖恢复出来的
+  app.ini，出现「恢复了但域名/端口没变」。改为按备份同步安全的连接 / 站点键；存储路径
+  不进白名单（旧备份里的 NAS 路径可能已不存在，同步过来会把仓库指向空目录）。
+- **单个加密字段损坏拖垮全部配置读取**：`unpackIn` 逐字段捕获，坏字段置空并告警，
+  不再让 `store.get` 在任意调用点抛错。
+- **gitea 启停无互斥**：托盘 / 渲染端 / 首启自动拉起 / 恢复后自启可并发跑两遍
+  `prepareBackend` 并 spawn 两个 `gitea.exe` 抢端口。`start` / `stopAll` / `restart`
+  共用 promise 队列。
+- **子进程无超时**：`runGiteaAdmin`（首启卡片永久停在「正在创建管理员账号…」）、
+  `stopPgServer`（升级 / 停服永久卡住）补超时；initdb 失败残留含 `PG_VERSION` 的
+  残目录会让 `pg_ctl` 永远起不来，改为失败即清。
+- **镜像回退 EBUSY / 版本号不符**：多镜像源复用同一 `.partial`，上一次的文件流没关干净
+  会让下一个源 `createWriteStream` 在 Windows 上 EBUSY；`rollback` 只 copy 文件不回写
+  版本号，「检查更新」会永远报无更新。
+- **克隆地址 domain 未规范化**（误填协议 / 端口会拼出 `http://http://x:3000/...`）；
+  `findPgDump` 未判 `process.resourcesPath`，裸 Node 下抛 `TypeError`。
+- **cron 语义偏离标准**：`dow` 支持 `7`=周日；`dom` 与 `dow` 同时受限时取 OR
+  （原 AND 使 `0 3 1 * 1` 变成「1 号且周一」，几乎永不触发）。
+- **渲染层数据正确性**：评论面板重复 ID 串台（B 的评论发成 A 的）；代际守卫漏
+  `insertAdjacentHTML`（快速切 tab 串内容）；全局 Issue/PR 新端点探测失败被永久缓存
+  （服务起来后仍走旧版 60 次串行聚合）；用户仓库可见性误用 `license`；仓库列表拉取
+  失败被当空态；存储体检失败永久 loading；备份按钮无 in-flight 预检且与 `svcBusy`
+  混淆；IP 变化提示注释写「每 60s」实际只探一次；创建类操作双击产生重复对象。
+- **健康体检校验的是最旧备份**（`listBackups` 为 mtime 倒序却取了末尾）。
+- **app.ini 非原子写**（断电 / 磁盘满会截断）改为临时文件 + rename。
+- **版本检测硬编码 17.2 且探测函数恒返回 null**，改为取 `pg-installer.KNOWN_VERSIONS`
+  队首，与实际可下载列表同源。
+- **控制端口 3875 无回退**：被占用时回退 3876–3880，真实地址经新增 `control-addr`
+  回写给 MCP 配置（原先 mcp 硬编码 3875，回退后特权工具只报连接失败）；绑定失败
+  明确报「未启用」；体检新增「本机控制 API」项。
+- **windows 版本探测阻塞主进程**：`execSync`（注册表 + `net session`，最多 5s）改异步
+  `execFile` + `warm()` 预热；`detect()` 保留同步契约与缓存身份，不再阻塞首次 IPC。
+- **CI lint 盲区**：只查 `src/main`，`renderer.js`（5000+ 行、不被任何测试 import）
+  没有语法门禁 —— 扩到 `src` 全量。
+- **性能**：旧版 Gitea 的 Issue/PR 聚合改 6 路并发（原 30 仓 × 多态 = 60 次串行 IPC）；
+  用户页统计改 8 路并发（原 50×2 串行）；CPU 曲线上限按 `os.cpus().length`
+  （原硬编码 8 核）。
+
+### Security / Robustness
+
+- `shared/api.js` 的 `addPushMirror` 收了 token 却不用、还打已废弃的 `/mirrors` 端点
+  （死代码 + 调用陷阱），改为 `/push_mirrors` 并透传凭据。
+- `store` 端口自愈补 `githubWebhookPort`；`pg-installer` 建角色 / 建库的口令与标识符
+  统一转义（口令含 `'` 不再让 SQL 语法出错）。
+- 备份文件名的 SQL 标识符 / 字面量统一转义，防设置页传入异常值。
+- 两处经核验为误报并已在代码注明：`isPortFree` 绑 `0.0.0.0` 与 Gitea 未配
+  `HTTP_ADDR` 时的默认值一致（刻意）；`diag-report` 的「长度」取自 `store.get`
+  解密后的明文长度。
+
+### Tests
+
+- 375/375 → **394/394 通过**；新增 `tests/scheduler-enable`、`tests/control-addr`、
+  `tests/token-scope`、`tests/gitea-installer-regression`，扩充 `pg-init-regression`
+  （PG-13/14/15）与 `windows`；`audit-contrast` 40/40、`audit-themes`、`audit-undef` 全绿。
+- 真实 PG 16.4 临时实例复现「恢复必失败」根因，并验证 `terminate_backend` / `DROP` /
+  `CREATE` 的修复语义。
+
+### Docs
+
+- 新增 `docs/releases/v1.2.9.md` 发布说明归档。
+
+## [Unreleased]
 
 ## [1.2.6] - 2026-10-28
 
