@@ -316,6 +316,59 @@ function dataDirExists() {
   return fs.existsSync(path.join(d, 'PG_VERSION'));
 }
 
+function quoteLiteral(value) {
+  return `'${String(value).replace(/'/g, "''")}'`;
+}
+
+/**
+ * 让 PG 里的角色 / 数据库与 store 对齐（幂等）。
+ * 首次初始化与「PG 已在运行」的快速路径共用：后者也必须同步，
+ * 否则设置页改了连接参数，PG 侧毫不知情，Gitea 起来就是连不上。
+ */
+async function syncRoleAndDb(host, port, dbUser, dbPass, dbName, superPass) {
+  const psqlEnv = { env: { ...process.env, PGPASSWORD: superPass } };
+  // 标识符不能带引号注入：只允许字母数字下划线
+  const identOk = /^[A-Za-z_][A-Za-z0-9_]*$/;
+  if (!identOk.test(dbUser) || !identOk.test(dbName)) {
+    return { ok: false, error: `pgUser / pgDatabase 只能含字母数字下划线（当前 ${dbUser} / ${dbName}）` };
+  }
+
+  const roleSql =
+    `DO $$ BEGIN
+       IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = ${quoteLiteral(dbUser)}) THEN
+         CREATE ROLE "${dbUser}" LOGIN PASSWORD ${quoteLiteral(dbPass)};
+       ELSE
+         ALTER ROLE "${dbUser}" WITH LOGIN PASSWORD ${quoteLiteral(dbPass)};
+       END IF;
+     END $$;`;
+  const r1 = await runExe(getPsql(),
+    ['-h', host, '-p', String(port), '-U', 'postgres', '-d', 'postgres',
+      '--no-password', '-v', 'ON_ERROR_STOP=1', '-c', roleSql],
+    psqlEnv);
+  if (r1.code !== 0) {
+    return { ok: false, error: `创建角色 ${dbUser} 失败: ${(r1.err || r1.out).trim()}` };
+  }
+
+  // CREATE DATABASE 不能在事务/DO 块里跑，\gexec 又是 psql 元命令（-c 传进去不执行），
+  // 所以：先查 pg_catalog，不存在才调 createdb.exe
+  const r2 = await runExe(getPsql(),
+    ['-h', host, '-p', String(port), '-U', 'postgres', '-d', 'postgres', '--no-password', '-tAc',
+      `SELECT 1 FROM pg_database WHERE datname = ${quoteLiteral(dbName)};`],
+    psqlEnv);
+  if (r2.code !== 0) {
+    return { ok: false, error: `查询数据库 ${dbName} 失败: ${(r2.err || r2.out).trim()}` };
+  }
+  if (r2.out.trim() !== '1') {
+    const r3 = await runExe(getCreatedb(),
+      ['-h', host, '-p', String(port), '-U', 'postgres', '--no-password', '-O', dbUser, '-E', 'UTF8', dbName],
+      psqlEnv);
+    if (r3.code !== 0) {
+      return { ok: false, error: `创建数据库 ${dbName} 失败: ${(r3.err || r3.out).trim()}` };
+    }
+  }
+  return { ok: true };
+}
+
 /**
  * 跑一个 PG 自带的命令行工具。
  *
@@ -394,9 +447,17 @@ async function initDataAndStart() {
     store.set('pgSuperPassword', superPass);
   }
 
-  // 快速路径：data 已存在 + 端口已开 → 直接返回
+  // 快速路径：data 已存在 + 端口已开。
+  // 但角色 / 库 / 口令仍要对着 store 同步一次：设置页改过 pgUser / pgDatabase /
+  // pgPassword 之后，旧库不会自动跟着改，不同步的话 Gitea 下次启动直接
+  // role "xxx" does not exist / password authentication failed。
   if (dataDirExists() && await isPortOpen(host, port, 600)) {
-    return { ok: true, msg: 'PG 已在运行', port, host };
+    if (!superPass) {
+      return { ok: true, msg: 'PG 已在运行（未配置超级用户口令，跳过角色同步）', port, host };
+    }
+    const sync = await syncRoleAndDb(host, port, dbUser, dbPass, dbName, superPass);
+    if (!sync.ok) return { ok: false, error: sync.error, port, host };
+    return { ok: true, msg: 'PG 已在运行', port, host, synced: true };
   }
 
   // 1) 首次：initdb
@@ -425,6 +486,9 @@ async function initDataAndStart() {
       try { fs.unlinkSync(pwFile); } catch {}
     }
     if (r.code !== 0) {
+      // initdb 失败留下的残目录含 PG_VERSION，会被 dataDirExists() 当成「已初始化」，
+      // 于是下次跳过 initdb 直接 pg_ctl start，永远起不来。失败即清掉，让用户能重试。
+      try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch {}
       return { ok: false, error: `initdb 失败 (exit ${r.code}): ${(r.err || r.out || '').trim()}` };
     }
   }
@@ -456,48 +520,9 @@ async function initDataAndStart() {
   //    host 连接走 pg_hba 的 md5，所以用 initdb 时设的 superPass 认证
   //    注意：必须包在 { env: ... } 里。直接传裸 env 表的话 PGPASSWORD 进不了子进程，
   //    psql 会卡在密码提示上等输入（--no-password 让它缺口令时立刻报错退出）
-  const psqlEnv = { env: { ...process.env, PGPASSWORD: superPass } };
   emit('warn', { msg: '创建 gitea 角色和数据库...' });
-
-  // 标识符不能带引号注入：只允许字母数字下划线
-  const identOk = /^[A-Za-z_][A-Za-z0-9_]*$/;
-  if (!identOk.test(dbUser) || !identOk.test(dbName)) {
-    return { ok: false, error: `pgUser / pgDatabase 只能含字母数字下划线（当前 ${dbUser} / ${dbName}）` };
-  }
-
-  const roleSql =
-    `DO $$ BEGIN
-       IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = '${dbUser}') THEN
-         CREATE ROLE ${dbUser} LOGIN PASSWORD '${dbPass}';
-       ELSE
-         ALTER ROLE ${dbUser} WITH LOGIN PASSWORD '${dbPass}';
-       END IF;
-     END $$;`;
-  const r1 = await runExe(getPsql(),
-    ['-h', host, '-p', String(port), '-U', 'postgres', '-d', 'postgres',
-      '--no-password', '-v', 'ON_ERROR_STOP=1', '-c', roleSql],
-    psqlEnv);
-  if (r1.code !== 0) {
-    return { ok: false, error: `创建角色 ${dbUser} 失败: ${(r1.err || r1.out).trim()}` };
-  }
-
-  // CREATE DATABASE 不能在事务/DO 块里跑，\gexec 又是 psql 元命令（-c 传进去不执行），
-  // 所以：先查 pg_catalog，不存在才调 createdb.exe
-  const r2 = await runExe(getPsql(),
-    ['-h', host, '-p', String(port), '-U', 'postgres', '-d', 'postgres', '--no-password', '-tAc',
-      `SELECT 1 FROM pg_database WHERE datname = '${dbName}';`],
-    psqlEnv);
-  if (r2.code !== 0) {
-    return { ok: false, error: `查询数据库 ${dbName} 失败: ${(r2.err || r2.out).trim()}` };
-  }
-  if (r2.out.trim() !== '1') {
-    const r3 = await runExe(getCreatedb(),
-      ['-h', host, '-p', String(port), '-U', 'postgres', '--no-password', '-O', dbUser, '-E', 'UTF8', dbName],
-      psqlEnv);
-    if (r3.code !== 0) {
-      return { ok: false, error: `创建数据库 ${dbName} 失败: ${(r3.err || r3.out).trim()}` };
-    }
-  }
+  const sync = await syncRoleAndDb(host, port, dbUser, dbPass, dbName, superPass);
+  if (!sync.ok) return { ok: false, error: sync.error, port, host };
 
   store.set('pgInitialized', true);
   emit('done', { mirror: 'local', version: DEFAULT_VERSION, path: getPgExePath() });
@@ -554,9 +579,22 @@ async function upgradeTo(version, onProgress = null) {
 function stopPgServer() {
   return new Promise((resolve) => {
     if (!dataDirExists()) return resolve({ ok: true, msg: 'PG data 不存在，跳过' });
-    const ps = spawn(getPgCtl(), ['-D', getDataDir(), '-m', 'fast', 'stop'], { windowsHide: true });
-    ps.on('exit', code => resolve({ ok: code === 0, code }));
-    ps.on('error', e => resolve({ ok: false, error: e.message }));
+    // pg_ctl 在 PG 处于恢复 / 损坏状态时可能一直不退出，没有超时就会把
+    // 升级 / 停服流程永久挂住（UI 也没有终态）
+    let ps;
+    try {
+      ps = spawn(getPgCtl(), ['-D', getDataDir(), '-m', 'fast', 'stop'], { windowsHide: true, timeout: 30000 });
+    } catch (e) {
+      return resolve({ ok: false, error: e.message });
+    }
+    let settled = false;
+    const finish = (r) => { if (settled) return; settled = true; clearTimeout(timer); resolve(r); };
+    const timer = setTimeout(() => {
+      try { ps.kill(); } catch {}
+      finish({ ok: false, error: 'pg_ctl stop 超时（30s），已终止' });
+    }, 30000);
+    ps.on('exit', code => finish({ ok: code === 0, code }));
+    ps.on('error', e => finish({ ok: false, error: e.message }));
   });
 }
 

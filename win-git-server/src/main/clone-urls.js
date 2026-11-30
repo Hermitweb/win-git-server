@@ -12,7 +12,11 @@ function cloneUrls(fullName) {
   if (!/^[^/\s]+\/[^/\s]+$/.test(repo)) {
     return { ok: false, error: '仓库全名应为 owner/repo' };
   }
-  const host = String(store.get('domain') || '').trim() || '127.0.0.1';
+  // domain 由用户填（系统设置），可能误带协议 / 尾斜杠 / 端口——
+  // 直接拼会得出 http://http://x:3000/... 或端口重复，克隆必然失败
+  let host = String(store.get('domain') || '').trim() || '127.0.0.1';
+  host = host.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+  if (/:\d+$/.test(host) && !host.includes('::')) host = host.replace(/:\d+$/, '');
   const httpPort = store.get('giteaPort') || 3000;
   const sshPort = store.get('sshPort') || 2222;
   const http = `http://${host}:${httpPort}/${repo}.git`;

@@ -36,6 +36,7 @@ let config = {};
 let logAutoTimer = null;
 let logAutoOn = false;   // 用户是否开启了自动刷新（切页暂停、回页按此恢复）
 let currentTheme = 'dark';
+let backupInFlight = false;   // 备份中：防双击并发（主进程也有锁，双保险）
 
 // ============== 工具 ==============
 function safeCall(fn) {
@@ -585,6 +586,7 @@ async function saveAppSettings() {
 async function saveAppTheme() {
   const v = $('cfgTheme').value;
   const r = await window.api.themeSet(v);
+  if (!r?.ok) return toast('主题切换失败：' + (r?.error || ''), false);
   if (v === 'dark' || v === 'light') applyTheme(v);
   toast('主题已切换为' + (v === 'dark' ? '深色' : v === 'light' ? '浅色' : '跟随系统'));
 }
@@ -1056,6 +1058,7 @@ let svcHintSticky = '';
 // 最近一次已知服务运行态（refreshStatus 维护）：仓库列表等空态文案按它分支，
 // 避免「服务未启动的话 一键启动」在服务已运行时仍然显示
 let svcRunningNow = false;
+let svcOpInFlight = false;   // 服务启停串行化（备份 / 恢复不参与，避免挡住启动服务）
 function setSvcHint(t) { const el = $('svcHint'); if (el) el.textContent = t || ''; }
 
 /** 按钮加载态：不能用 textContent——会把 SVG 图标 span 一并冲掉；转圈图标表示进行中 */
@@ -1072,9 +1075,13 @@ function btnReset(btn) {
 
 /** 服务启动通用流程：按钮态 + 过程提示 + needInstall 引导到安装卡。
  *  顶部「启动服务」按钮 / 恢复备份后自启 / 「服务未运行」横幅三处共用同一条链路 */
-async function runServiceStart() {
+async function runServiceStart(force = false) {
+  // 只串行化「服务启停」本身：备份 / 恢复不该挡住启动服务。
+  // force 给「恢复完成后自启」用：那条路径已持有 svcOpInFlight 的外层语境
+  if (svcOpInFlight && !force) return;
   const btn = $('btnStart');
   const stop = $('btnStop');
+  svcOpInFlight = true;
   svcBusy = true;
   svcHintSticky = '';
   btnLoading(btn, '启动中…');
@@ -1105,6 +1112,7 @@ async function runServiceStart() {
     }
     return r;
   } finally {
+    svcOpInFlight = false;
     svcBusy = false;
     btnReset(btn);
     stop.disabled = false;
@@ -1132,8 +1140,10 @@ function dismissSvcBanner() {
 }
 
 $('btnStop').onclick = safeCall(async () => {
+  if (svcOpInFlight) return;
   const btn = $('btnStop');
   const start = $('btnStart');
+  svcOpInFlight = true;
   svcBusy = true;
   btnLoading(btn, '停止中…');
   start.disabled = true;
@@ -1145,6 +1155,7 @@ $('btnStop').onclick = safeCall(async () => {
     toast(pgOk ? '已停止全部服务（Gitea + PostgreSQL）' : 'Gitea 已停止（PostgreSQL 停止失败，可手动关闭）', pgOk);
     await refreshStatus();
   } finally {
+    svcOpInFlight = false;
     svcBusy = false;
     btnReset(btn);
     start.disabled = false;
@@ -1512,7 +1523,7 @@ async function loadStorageInfo(force) {
   if (tbody) tbody.innerHTML = '<tr><td colspan="4" class="empty">体检中...</td></tr>';
   const pathsR = await window.api.storagePaths();
   const paths = pathsR?.ok ? pathsR.paths : null;
-  renderStorageHealthTable(paths);
+  renderStorageHealthTable(paths, pathsR?.error);
   renderStorageDrives();
 
   // 只统计前两项（仓库根 / LFS 大头），逐个异步回填，限量 10 万文件
@@ -1534,9 +1545,14 @@ function storageHealthCell(p, force = false) {
   }
 }
 
-function renderStorageHealthTable(paths) {
+function renderStorageHealthTable(paths, error) {
   const tbody = $('storageHealthTable');
-  if (!tbody || !paths) return;
+  if (!tbody) return;
+  // 体检失败不能只是 return：否则表格永远停在「体检中...」
+  if (!paths) {
+    tbody.innerHTML = `<tr><td colspan="4" class="empty">${escapeHtml(error || '体检失败——主进程接口无响应')}</td></tr>`;
+    return;
+  }
   tbody.innerHTML = paths.map(p => `
     <tr id="storageRow_${p.key}">
       <td><b>${p.label}</b><div class="gh-desc">${escapeHtml(p.path || '（未配置）')}</div></td>
@@ -1691,10 +1707,14 @@ async function loadIpOptions() {
 
 // ============== 仓库 ==============
 let repoCache = [];
+let repoLoadError = false;   // 上次拉取失败：空表文案要区分「真的没有」与「没拉到」
 
 async function loadRepos() {
   const r = await window.api.call('GET', '/api/v1/repos/search?limit=50');
-  repoCache = r?.ok ? (r.data?.data || []) : [];
+  // 失败不能当空列表：否则服务未启动 / 接口异常时显示「暂无仓库」，
+  // 用户会以为真的没仓库而去重建一个
+  repoLoadError = !r?.ok;
+  if (!repoLoadError) repoCache = r.data?.data || [];
   renderRepoTable();
   const statRepos = $('statRepos');
   if (statRepos) { statRepos.textContent = r?.ok ? repoCache.length : '-'; bumpStat(statRepos); }
@@ -1706,9 +1726,11 @@ function renderRepoTable() {
   const q = ($('repoFilter')?.value || '').trim().toLowerCase();
   const list = q ? repoCache.filter(x => (x.full_name || '').toLowerCase().includes(q)) : repoCache;
   if (!list.length) {
-    tbody.innerHTML = q
-      ? '<tr><td colspan="5" class="empty">没有匹配的仓库</td></tr>'
-      : '<tr><td colspan="5" class="empty">暂无仓库——直接在上方填个名字点「创建」即可</td></tr>';
+    tbody.innerHTML = repoLoadError
+      ? '<tr><td colspan="5" class="empty">加载失败（Gitea 服务未启动或接口异常）——点「启动服务」后重试</td></tr>'
+      : (q
+        ? '<tr><td colspan="5" class="empty">没有匹配的仓库</td></tr>'
+        : '<tr><td colspan="5" class="empty">暂无仓库——直接在上方填个名字点「创建」即可</td></tr>');
     return;
   }
   tbody.innerHTML = list.map(x => `
@@ -1929,14 +1951,14 @@ async function openIssueComments(full, number) {
   const extra = document.createElement('tr');
   extra.id = 'issueCommentPanel-' + number;
   extra.innerHTML = `<td colspan="5" style="background:var(--bg);border-radius:6px;padding:10px">
-    <div id="cc-list" style="font-size:12px;color:var(--text-soft);line-height:1.7;margin-bottom:8px">加载历史评论…</div>
-    <textarea id="cc-input" rows="2" placeholder="回复…" style="width:100%;box-sizing:border-box;padding:7px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:13px;resize:vertical"></textarea>
+    <div id="cc-list-${number}" style="font-size:12px;color:var(--text-soft);line-height:1.7;margin-bottom:8px">加载历史评论…</div>
+    <textarea id="cc-input-${number}" rows="2" placeholder="回复…" style="width:100%;box-sizing:border-box;padding:7px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:13px;resize:vertical"></textarea>
     <div style="margin-top:6px"><button class="btn btn-primary btn-sm" onclick="postIssueComment('${ghEsc(full)}',${number})">发表</button></div>
   </td>`;
   host.after(extra);
   // 拉历史
   const rr = await window.api.call('GET', `/api/v1/repos/${full}/issues/${number}/comments?limit=30`);
-  const list = $('cc-list');
+  const list = $('cc-list-' + number);
   if (list) {
     const items = rr?.ok ? rr.data : [];
     issueCommentCache = {};
@@ -1994,7 +2016,9 @@ async function deleteIssueComment(full, commentId, number) {
 
 /** 发评论到某 Issue */
 async function postIssueComment(full, number) {
-  const body = $('cc-input')?.value.trim();
+  // 评论面板可同时开多个，输入框 id 带 number 后缀；用全局 $('cc-input')
+  // 会取到文档里的第一个面板，把 B 的评论发成 A 的
+  const body = $('cc-input-' + number)?.value.trim();
   if (!body) return toast('评论内容为空', false);
   const r = await window.api.commentIssue({ fullName: full, issueNumber: number, body });
   if (r?.ok) {
@@ -2092,7 +2116,13 @@ async function loadRepoDetailTab(tab) {
     set(t, k, v) { if (k === 'innerHTML' && seq !== repoDetailRenderSeq) return true; t[k] = v; return true; },
     get(t, k) {
       const v = Reflect.get(t, k);
-      return typeof v === 'function' ? v.bind(t) : v;
+      if (typeof v !== 'function') return v;
+      // insertAdjacentHTML 也是写面：只拦 innerHTML 的话，过期渲染仍能往新 tab 内容里插表单
+      if (k === 'insertAdjacentHTML') {
+        return (...a) => { if (seq !== repoDetailRenderSeq) return; return v.apply(t, a); };
+      }
+      // get 必须把原生 DOM 方法绑回真实元素——经代理取出的函数 this 是代理本身，一调用就 Illegal invocation
+      return v.bind(t);
     }
   });
   body.innerHTML = '<div class="empty">加载中...</div>';
@@ -2561,8 +2591,10 @@ let globalIssuesApi = null;
 async function supportsGlobalIssues() {
   if (globalIssuesApi !== null) return globalIssuesApi;
   const r = await window.api.call('GET', '/api/v1/issues?state=open&limit=1');
-  globalIssuesApi = !!(r && r.ok);
-  return globalIssuesApi;
+  // 只在探测成功时缓存：服务没起时拿到 ok:false 就永久缓存 false，
+  // 之后服务起来也只好走旧版按仓库聚合（30 仓 × 多态 = 几十次串行 IPC）
+  if (r && r.ok) globalIssuesApi = true;
+  return globalIssuesApi === true;
 }
 
 // 空列表原因化：空 ≠ 一律「还没有…」。先分清 服务未启动 / 还没有仓库 / 旧版 Gitea 聚合后为空 / 真没数据
@@ -2645,8 +2677,9 @@ let globalPullsApi = null;
 async function supportsGlobalPulls() {
   if (globalPullsApi !== null) return globalPullsApi;
   const r = await window.api.call('GET', '/api/v1/pulls?state=open&limit=1');
-  globalPullsApi = !!(r && r.ok);
-  return globalPullsApi;
+  // 同 supportsGlobalIssues：失败不缓存，服务起来后能自动切回新端点
+  if (r && r.ok) globalPullsApi = true;
+  return globalPullsApi === true;
 }
 
 // 按仓库聚合 PR（旧版 Gitea 回退路径）；state: all/open/closed，merged 是结果内过滤
@@ -2970,17 +3003,23 @@ async function loadUsers() {
   tbody.innerHTML = r.data.map(x => renderUserRow(x)).join('');
   $('statUsers').textContent = r.data.length;
   bumpStat($('statUsers'));
-  for (const x of r.data.slice(0, 50)) { // 大团队时前 50 个拉统计，超出显示 "—"
-    try {
-      const [repos, acts] = await Promise.all([
-        window.api.call('GET', `/api/v1/users/${x.login}/repos?limit=100`),
-        window.api.call('GET', `/api/v1/users/${x.login}/actions?limit=5`)
-      ]);
-      const repoCount = repos.ok ? (repos.data?.length ?? 0) : null;
-      const latest = acts.ok && acts.data?.length ? acts.data[0].created_at : null;
-      userStats[x.login] = { repoCount, latest };
-      fillUserStatCells(x.login);
-    } catch { /* 服务中途停：保留占位符 */ }
+  // 分批并发拉统计：50 人 × 2 请求串行 await 在大团队下要几十秒，
+  // 并发 8 个把 IPC 排队压平（Gitea 侧也扛得住）
+  const statList = r.data.slice(0, 50); // 大团队时前 50 个拉统计，超出显示 "—"
+  const CONCURRENCY = 8;
+  for (let i = 0; i < statList.length; i += CONCURRENCY) {
+    await Promise.all(statList.slice(i, i + CONCURRENCY).map(async (x) => {
+      try {
+        const [repos, acts] = await Promise.all([
+          window.api.call('GET', `/api/v1/users/${x.login}/repos?limit=100`),
+          window.api.call('GET', `/api/v1/users/${x.login}/actions?limit=5`)
+        ]);
+        const repoCount = repos.ok ? (repos.data?.length ?? 0) : null;
+        const latest = acts.ok && acts.data?.length ? acts.data[0].created_at : null;
+        userStats[x.login] = { repoCount, latest };
+        fillUserStatCells(x.login);
+      } catch { /* 服务中途停：保留占位符 */ }
+    }));
   }
 }
 
@@ -3133,7 +3172,7 @@ async function showUserDetail(login) {
     return;
   }
   tbody.innerHTML = reposR.data.map(rp => {
-    const vis = rp.license ? '公开' : '私有';
+    const vis = rp.private ? '私有' : '公开';   // 与仓库列表口径一致（有无 LICENSE 不等于公开与否）
     const last = rp.updated_at ? fmtDate(new Date(rp.updated_at)) : '—';
     return `<tr>
       <td><b>${escapeHtml(rp.name)}</b></td>
@@ -4016,7 +4055,7 @@ async function doRestore(path, btn) {
   try {
     const r = await window.api.backupRestore(path);
     if (r.ok) {
-      const sr = await runServiceStart();
+      const sr = await runServiceStart(true);
       const ok = !!(sr && sr.ok);
       let msg = ok ? '恢复完成，服务已自动重启' : '恢复完成，但服务未能自动启动——请点顶部「启动服务」';
       if (r.preRecoveryBackup) msg += `\n恢复前快照：${r.preRecoveryBackup}`;
@@ -4073,8 +4112,12 @@ async function cleanupBackups() {
 }
 
 async function doBackup() {
-  $('btnDoBackup').disabled = true;
-  $('btnDoBackup').textContent = '备份中…';
+  if (backupInFlight) return;
+  const btn = $('btnDoBackup');
+  if (btn.disabled) return;
+  backupInFlight = true;
+  btn.disabled = true;
+  btn.textContent = '备份中…';
   const prog = $('backupProgress');
   svcBusy = true;   // 服务状态轮询期间不覆盖空闲摘要
   if (prog) prog.textContent = '正在备份…';
@@ -4089,9 +4132,10 @@ async function doBackup() {
     }
     await loadBackups();
   } finally {
+    backupInFlight = false;
     svcBusy = false;
-    $('btnDoBackup').disabled = false;
-    $('btnDoBackup').textContent = '开始备份';
+    btn.disabled = false;
+    btn.textContent = '开始备份';
     if (prog) prog.textContent = '';
   }
 }
@@ -5174,4 +5218,9 @@ async function loadSystemInfo() {
   // 服务状态轻轮询：崩溃 / 被外部停掉时，状态点与「服务未运行」横幅能及时跟上，
   // 不用等用户切换页面或点按钮才发现。窗口隐藏到托盘时跳过，避免空转。
   setInterval(() => { if (!document.hidden && !svcBusy) refreshStatus(); }, 10000);
+  // 局域网 IP 变化感知：注释一直写「每 60s 探一次」，但此前只在进仪表盘时探一次，
+  // 换了 IP 必须重进页面才提示。按注释补上定时器（只在仪表盘停留时探）。
+  setInterval(() => {
+    if (!document.hidden && document.getElementById('page-dashboard')?.classList.contains('active')) checkLanIpChange();
+  }, 60_000);
 })();

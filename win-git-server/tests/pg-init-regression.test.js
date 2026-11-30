@@ -14,6 +14,15 @@ const SRC = fs.readFileSync(
 const BOOT = fs.readFileSync(
   path.join(__dirname, '..', 'src', 'main', 'bootstrap.js'), 'utf8');
 
+// 建角色 / 建库的逻辑已抽成 syncRoleAndDb（首次初始化与「PG 已在运行」快路径共用），
+// 切片从它开始，保证这些不变量不管落在哪个函数里都被覆盖。
+const GUARD_SLICE = (() => {
+  const start = SRC.indexOf('async function syncRoleAndDb');
+  const fallback = SRC.indexOf('async function initDataAndStart');
+  const end = SRC.indexOf('function stopPgServer');
+  return SRC.slice(start >= 0 ? start : fallback, end);
+})();
+
 test('PG-1: initdb 必须带 --pwfile（--auth-host=md5 时不给超级用户口令会直接失败）', () => {
   // 真实报错：initdb: error: must specify a password for the superuser
   //                to enable password authentication
@@ -32,10 +41,8 @@ test('PG-2: initdb 必须显式 --locale=C（中文 Windows 会找不到 text se
 
 test('PG-3: 不用 \\gexec 建库（-c 传进去只是普通字符串，psql 不执行元命令）', () => {
   // 真实报错：ERROR: syntax error at or near "gexec"
-  const initFn = SRC.slice(SRC.indexOf('async function initDataAndStart'),
-    SRC.indexOf('function stopPgServer'));
   // 只看可执行语句：剔除注释行再找 \gexec
-  const code = initFn.split('\n')
+  const code = GUARD_SLICE.split('\n')
     .filter(l => !l.trim().startsWith('//') && !l.trim().startsWith('*'))
     .join('\n');
   assert.ok(!/\\gexec/.test(code),
@@ -68,16 +75,12 @@ test('PG-5: 超级用户口令必须持久化（否则重启后 psql 认证失�
 });
 
 test('PG-6: 标识符需防注入（pgUser / pgDatabase 拼进 DDL）', () => {
-  const initFn = SRC.slice(SRC.indexOf('async function initDataAndStart'),
-    SRC.indexOf('function stopPgServer'));
-  assert.ok(/identOk\s*=|test\(dbUser\)|test\(dbName\)/.test(initFn),
+  assert.ok(/identOk\s*=|test\(dbUser\)|test\(dbName\)/.test(GUARD_SLICE),
     'pgUser / pgDatabase 拼进 CREATE ROLE/DATABASE 前必须校验字符集');
 });
 
 test('PG-7: psql 必须开 ON_ERROR_STOP（否则 SQL 失败也返回 0，误判成功）', () => {
-  const initFn = SRC.slice(SRC.indexOf('async function initDataAndStart'),
-    SRC.indexOf('function stopPgServer'));
-  assert.ok(/ON_ERROR_STOP=1/.test(initFn),
+  assert.ok(/ON_ERROR_STOP=1/.test(GUARD_SLICE),
     'psql 调用应带 -v ON_ERROR_STOP=1，避免错误被吞');
 });
 
@@ -105,6 +108,15 @@ test('PG-11: prepareBackend 不负责建 Gitea 管理员（那时 Gitea 还没�
     BOOT.indexOf('async function finishGiteaSetup'));
   assert.ok(!/ensureGiteaAdmin\s*\(/.test(prep),
     '建管理员必须在 finishGiteaSetup（Gitea 就绪后）里做');
+});
+
+test('PG-13: 「PG 已在运行」快路径也必须同步角色 / 库 / 口令', () => {
+  // 设置页改过 pgUser / pgDatabase / pgPassword 后，旧库不会自动跟着改；
+  // 快路径直接 return 会让 Gitea 下次启动连不上（role does not exist / 认证失败）
+  const initFn = SRC.slice(SRC.indexOf('async function initDataAndStart'),
+    SRC.indexOf('function stopPgServer'));
+  assert.ok(/syncRoleAndDb\(/.test(initFn),
+    '快路径与首次初始化应共用 syncRoleAndDb，不能直接 return');
 });
 
 test('PG-12: 实机验证脚本存在且用异步 spawn', () => {

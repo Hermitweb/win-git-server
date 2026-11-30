@@ -7,6 +7,23 @@ const giteaConfig = require('./gitea-config');
 
 let giteaProcess = null;
 
+// 启停互斥：start / stopAll / restart 共用一条 promise 队列。
+// 没有它时，托盘「启动」、渲染端「启动服务」、首启自动拉起（600ms）与恢复后自启
+// 可能并发跑两遍 prepareBackend（并发 initdb 必失败）并 spawn 两个 gitea.exe 抢端口。
+let opQueue = Promise.resolve();
+/**
+ * 串行化启停操作，返回值类型随被包装的操作（否则 TS 会把结果推断成 void，
+ * 让调用点的 r.ok / r.msg 被静态审计判为不存在）。
+ * @template T
+ * @param {() => Promise<T>} op
+ * @returns {Promise<T>}
+ */
+function serialize(op) {
+  const run = opQueue.then(op, op);
+  opQueue = run.then(() => {}, () => {});
+  return run;
+}
+
 // 进程输出环形缓冲（最近 2000 行，给 GUI 日志面板用）
 const LOG_LIMIT = 2000;
 const stdoutBuf = [];
@@ -115,7 +132,12 @@ function writeAppIni() {
 
   const merged = giteaConfig.applyIni(existing, forced);
   const final = giteaConfig.applyIniFill(merged, fill);
-  fs.writeFileSync(iniPath, final, 'utf8');
+  // 先写同目录临时文件再 rename：直接覆盖写遇上断电 / 磁盘满会把 app.ini 截断，
+  // Gitea 起来就是配置损坏。rename 在同盘是原子的。
+  const tmp = iniPath + '.tmp';
+  fs.writeFileSync(tmp, final, 'utf8');
+  try { fs.renameSync(tmp, iniPath); }
+  catch (e) { try { fs.removeSync(tmp); } catch {} throw e; }
   return iniPath;
 }
 
@@ -287,7 +309,7 @@ async function killOrphanOnPort(port) {
  * （旧实现在本文件里另有一套 ensurePgUp()，从来没被调用过，
  *   而且里面的 done 变量用错了作用域，一旦调用就是 ReferenceError —— 已删除）。
  */
-async function start() {
+async function startInner() {
   const bin = getGiteaBin();
   if (!fs.existsSync(bin)) {
     return { ok: false, msg: `未找到 gitea.exe: ${bin}，请放入 resources/` };
@@ -435,8 +457,13 @@ async function restart() {
   if (wasRunning) {
     await new Promise(r => setTimeout(r, 500));
   }
-  return start();
+  return startInner();
 }
+
+// 对外统一走队列：并发调用不再各跑各的（托盘 / 渲染端 / 首启自动拉起 / 恢复后自启）
+function start() { return serialize(startInner); }
+function stopAll() { return serialize(stopAll); }
+function restart() { return serialize(restart); }
 
 function isRunning() {
   return !!giteaProcess;

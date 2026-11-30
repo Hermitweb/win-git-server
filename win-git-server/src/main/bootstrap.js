@@ -180,10 +180,23 @@ function runGiteaAdmin(args, dataDir, iniPath) {
       env: { ...process.env, GITEA_WORK_DIR: dataDir }
     });
     let out = '', err = '';
+    let settled = false;
+    const finish = (r) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(r);
+    };
+    // 没有超时就没有终态：CLI 一旦卡在锁 / 半损坏配置上，
+    // finishGiteaSetup 永远不返回，首启卡片一直停在「正在创建管理员账号…」
+    const timer = setTimeout(() => {
+      try { ps.kill(); } catch {}
+      finish({ code: -2, err: `gitea admin 超时（60s），已终止` });
+    }, 60_000);
     ps.stdout.on('data', d => { out += d.toString(); });
     ps.stderr.on('data', d => { err += d.toString(); });
-    ps.on('exit', code => resolve({ code, out, err }));
-    ps.on('error', e => resolve({ code: -1, err: e.message }));
+    ps.on('exit', code => finish({ code, out, err }));
+    ps.on('error', e => finish({ code: -1, err: e.message }));
   });
 }
 

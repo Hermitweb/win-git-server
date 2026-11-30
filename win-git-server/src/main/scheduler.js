@@ -39,6 +39,14 @@ function parseField(field, min, max) {
   return out;
 }
 
+// 星期字段：cron 允许 0 与 7 都表示周日（Vixie cron 惯例）。
+// parseField 只收 0..max，这里先按 0..7 解析再把 7 折叠回 0。
+function parseDow(field) {
+  const s = parseField(field, 0, 7);
+  if (s.has(7)) { s.delete(7); s.add(0); }
+  return s;
+}
+
 function matchesCron(expr, date = new Date()) {
   if (!expr) return false;
   const parts = String(expr).trim().split(/\s+/);
@@ -49,10 +57,16 @@ function matchesCron(expr, date = new Date()) {
   const h = parseField(hF, 0, 23);
   const dom = parseField(domF, 1, 31);
   const mon = parseField(monF, 1, 12);
-  const dow = parseField(dowF, 0, 6);
+  const dow = parseDow(dowF);
+  // 标准 cron 语义：dom 与 dow **同时**被限制（都不是 *）时取 OR，
+  // 否则取 AND。写成 AND 会让 `0 3 1 * 1` 变成「1 号且周一」，几乎永不触发。
+  const domRestricted = domF.trim() !== '*';
+  const dowRestricted = dowF.trim() !== '*';
+  const domOk = dom.has(date.getDate());
+  const dowOk = dow.has(date.getDay());
+  const dayOk = (domRestricted && dowRestricted) ? (domOk || dowOk) : (domOk && dowOk);
   return m.has(date.getMinutes()) && h.has(date.getHours()) &&
-         dom.has(date.getDate()) && mon.has(date.getMonth() + 1) &&
-         dow.has(date.getDay());
+         mon.has(date.getMonth() + 1) && dayOk;
 }
 
 /** 校验 5 段 cron（自定义备份计划用）：合法返回 null，非法返回人话错误 */
@@ -60,12 +74,12 @@ function validateCron(expr) {
   const parts = String(expr || '').trim().split(/\s+/);
   if (parts.length !== 5) return '需为 5 段表达式（分 时 日 月 周），例如 0 3 * * *';
   const fields = [
-    ['分钟', 0, 59], ['小时', 0, 23], ['日', 1, 31], ['月', 1, 12], ['星期', 0, 6]
+    ['分钟', 0, 59], ['小时', 0, 23], ['日', 1, 31], ['月', 1, 12], ['星期', 0, 7]
   ];
   for (let i = 0; i < 5; i++) {
     const [name, min, max] = fields[i];
     try {
-      const set = parseField(parts[i], min, max);
+      const set = i === 4 ? parseDow(parts[i]) : parseField(parts[i], min, max);
       if (!set || set.size === 0) return `${name}字段「${parts[i]}」不匹配任何值`;
     } catch (e) {
       return `${name}字段「${parts[i]}」无效`;
@@ -177,7 +191,10 @@ function tick() {
   }
 }
 
+// 使能开关是第一道闸：store.autoBackupEnabled 是唯一事实来源。
+// 不判的话 preset 默认 'weekly'，会出现「界面显示未开启、后台每周照跑」
 function resolveExpr() {
+  if (!store.get('autoBackupEnabled')) return null;
   const preset = store.get('autoBackupPreset') || 'off';
   const custom = store.get('autoBackupCron');
   if (custom) return custom;
@@ -232,7 +249,9 @@ module.exports = {
   matchesCron,
   validateCron,
   parseField,
+  parseDow,
   shouldCatchUp,
+  resolveExpr,
   runOnce,
   start,
   stop,

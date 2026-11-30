@@ -30,6 +30,21 @@ test('matchesCron 通配符 *', () => {
   }
 });
 
+test('matchesCron dow 支持 7 表示周日（Vixie cron 惯例）', () => {
+  const sun = new Date(2026, 9, 18, 3, 0, 0);   // 2026-10-18 周日
+  const mon = new Date(2026, 9, 19, 3, 0, 0);   // 2026-10-19 周一
+  assert.strictEqual(scheduler.matchesCron('0 3 * * 7', sun), true);
+  assert.strictEqual(scheduler.matchesCron('0 3 * * 7', mon), false);
+  assert.strictEqual(scheduler.validateCron('0 3 * * 7'), null);
+});
+
+test('matchesCron dom 与 dow 同时受限取 OR（标准 cron，否则几乎永不触发）', () => {
+  // 2026-10-01 周四、2026-10-05 周一、2026-10-14 周三
+  assert.strictEqual(scheduler.matchesCron('0 3 1 * 1', new Date(2026, 9, 1, 3, 0, 0)), true, '1 号应命中');
+  assert.strictEqual(scheduler.matchesCron('0 3 1 * 1', new Date(2026, 9, 5, 3, 0, 0)), true, '周一应命中');
+  assert.strictEqual(scheduler.matchesCron('0 3 1 * 1', new Date(2026, 9, 14, 3, 0, 0)), false, '周三且非 1 号不应命中');
+});
+
 test('matchesCron 步长 */15', () => {
   for (const m of [0, 15, 30, 45]) {
     const d = new Date(2026, 0, 1, 12, m, 0);

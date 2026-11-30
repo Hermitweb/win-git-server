@@ -120,10 +120,11 @@ async function runChecks() {
     const items = backup.listBackups() || [];
     const files = items.map(x => x.path || x.name || x);
     if (files.length) {
-      const v = await backup.verifyBackup(files[files.length - 1]);
+      // listBackups() 是 mtime 倒序，[0] 才是最新那份；取末尾会把最旧的当最新校验
+      const v = await backup.verifyBackup(files[0]);
       if (v.ok) {
         backupD = { key: 'backupIntegrity', label: '备份可用性', status: 'ok',
-          detail: `最新备份 ${files[files.length - 1]} 校验通过` };
+          detail: `最新备份 ${files[0]} 校验通过` };
       } else {
         backupD = { key: 'backupIntegrity', label: '备份可用性', status: 'warn',
           detail: `最新备份校验异常（${v.error || '未知'}），恢复前请重新备份` };

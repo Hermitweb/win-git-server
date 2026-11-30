@@ -63,7 +63,15 @@ function unpackIn(obj) {
   if (!obj) return obj;
   const out = { ...obj };
   for (const k of SECRET_FIELDS) {
-    if (k in out) out[k] = decryptIfNeeded(out[k]);
+    if (!(k in out)) continue;
+    // 单个字段解密失败（换机器后 keychain 不可用 / 值被截断）不能拖垮整个 store：
+    // store.get 会在任何地方抛异常，配置读取整体失效比丢一个字段严重得多
+    try {
+      out[k] = decryptIfNeeded(out[k]);
+    } catch (e) {
+      console.warn(`[secret-store] 字段 ${k} 解密失败，按空值处理：`, e.message);
+      out[k] = '';
+    }
   }
   return out;
 }

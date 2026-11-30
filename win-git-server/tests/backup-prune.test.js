@@ -96,3 +96,71 @@ test('backupDir 可配置：store.backupDir 优先，空 = 旧默认（备份页
 test('清理临时目录', () => {
   fs.removeSync(tmpRoot);
 });
+
+// —— 同秒同名覆盖防护 ——————————————————————————————————————
+// 手动备份 / 恢复前快照 / 定时任务都可能在同一秒触发，
+// 文件名撞了会静默覆盖既有备份（备份少一份且无人察觉）。
+test('uniqueBackupFile：同名时往后加 -1/-2，绝不覆盖既有文件', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wgs-uniq-'));
+  const ts = '20261130-120000';
+  fs.writeFileSync(path.join(dir, `gitea-backup-${ts}.tar.gz`), 'a');
+  fs.writeFileSync(path.join(dir, `gitea-backup-${ts}-1.tar.gz`), 'b');
+
+  const got = backup.uniqueBackupFile(dir, ts);
+  assert.equal(path.basename(got), `gitea-backup-${ts}-2.tar.gz`);
+  assert.equal(fs.existsSync(got), false, '返回的必须是还不存在的路径');
+
+  fs.writeFileSync(got, 'c');
+  const next = backup.uniqueBackupFile(dir, ts);
+  assert.equal(path.basename(next), `gitea-backup-${ts}-3.tar.gz`);
+});
+
+test('uniqueBackupFile：无同名时就用标准名', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wgs-uniq-'));
+  const got = backup.uniqueBackupFile(dir, '20261130-090000');
+  assert.equal(path.basename(got), 'gitea-backup-20261130-090000.tar.gz');
+});
+
+// —— 备份校验要看 SQL 本体 ——————————————————————————————————
+// 只列成员名会让「半截 / 空 dump」通过校验，等恢复时才发现不可用，回滚点已污染。
+async function makeFakeBackup(dir, files) {
+  const archiver = require('archiver');
+  const p = path.join(dir, 'b.tar.gz');
+  await new Promise((resolve, reject) => {
+    const out = fs.createWriteStream(p);
+    const a = archiver('tar', { gzip: true });
+    a.pipe(out);
+    for (const f of files) a.append(f.data, { name: f.name });
+    a.on('error', reject);
+    a.finalize();
+    out.on('close', resolve);
+  });
+  return p;
+}
+
+test('verifyBackup：SQL 是真正的 pg_dump 输出 → 完整', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wgs-verify-'));
+  const p = await makeFakeBackup(dir, [
+    { name: 'MANIFEST.json', data: '{"version":"1.0"}' },
+    { name: 'gitea-db.sql', data: '--\n-- PostgreSQL database dump\n--\n\nCREATE TABLE t();\n' }
+  ]);
+  const r = await backup.verifyBackup(p);
+  assert.equal(r.ok, true, '应判为完整：' + (r.error || ''));
+});
+
+test('verifyBackup：SQL 为空 / 不是 dump → 判为不完整', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wgs-verify-'));
+  const p = await makeFakeBackup(dir, [
+    { name: 'MANIFEST.json', data: '{"version":"1.0"}' },
+    { name: 'gitea-db.sql', data: '' }
+  ]);
+  const r = await backup.verifyBackup(p);
+  assert.equal(r.ok, false, '空 SQL 必须判为不完整');
+  assert.ok(/gitea-db\.sql/.test(r.error || ''), '错误信息应指出 SQL 的问题：' + r.error);
+
+  const p2 = await makeFakeBackup(dir, [
+    { name: 'MANIFEST.json', data: '{"version":"1.0"}' },
+    { name: 'gitea-db.sql', data: 'hello world' }
+  ]);
+  assert.equal((await backup.verifyBackup(p2)).ok, false, '非 dump 内容必须判为不完整');
+});

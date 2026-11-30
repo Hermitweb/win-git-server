@@ -184,3 +184,27 @@ test('migrateToEncrypted 已加密的字段跳过', () => {
   delete require.cache['electron'];
   delete require.cache[require.resolve('../src/main/secret-store')];
 });
+
+test('unpackIn：单个字段解密失败不拖垮整个 store，只把该字段置空', () => {
+  // 换机器 / keychain 不可用 / 值被截断时，decryptString 会抛异常。
+  // 以前 unpackIn 没有 try/catch，一个坏字段就让 store.get 整体抛错。
+  require.cache['electron'] = {
+    id: 'electron', filename: 'electron', loaded: true,
+    exports: { safeStorage: {
+      isEncryptionAvailable: () => true,
+      encryptString: (s) => Buffer.from('enc:v1:' + s, 'utf8'),
+      decryptString: () => { throw new Error('decrypt failed'); }
+    } }
+  };
+  delete require.cache[require.resolve('../src/main/secret-store')];
+  const secret2 = require('../src/main/secret-store');
+  try {
+    const out = secret2.unpackIn({ pgPassword: 'enc:v1:broken', giteaApiToken: 'plain-token', other: 'x' });
+    assert.equal(out.pgPassword, '', '坏字段应按空值处理');
+    assert.equal(out.giteaApiToken, 'plain-token', '其余字段必须不受影响');
+    assert.equal(out.other, 'x');
+  } finally {
+    delete require.cache[require.resolve('../src/main/secret-store')];
+    require.cache['electron'] = { id: 'electron', filename: 'electron', loaded: true, exports: {} };
+  }
+});

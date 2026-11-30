@@ -72,7 +72,9 @@ function findPgDump() {
   ];
   // 内置便携版：打包后在 resources/pgsql/bin/（extraResources 映射），开发模式走项目内同名目录
   candidates.unshift(path.join(__dirname, '..', '..', 'resources', 'pgsql', 'bin', 'pg_dump.exe'));
-  if (!process.defaultApp) {
+  // resourcesPath 只在打包后的 Electron 里存在；裸 Node（测试 / 脚本）下是 undefined，
+  // 不判就 path.join(undefined, ...) 抛 TypeError，把「找不到工具」变成莫名崩溃
+  if (!process.defaultApp && process.resourcesPath) {
     candidates.unshift(path.join(process.resourcesPath, 'pgsql', 'bin', 'pg_dump.exe'));
   }
   return candidates.find(p => fs.existsSync(p)) || null;
@@ -87,6 +89,42 @@ function timestamp() {
   const d = new Date();
   const pad = n => String(n).padStart(2, '0');
   return `${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+}
+
+// 同一秒触发两次（手动备份 vs 恢复前快照、两个入口并发）不能静默覆盖既有备份：
+// 文件名撞了就往后加 -1/-2，保留每一份。
+function uniqueBackupFile(dir, ts) {
+  const base = `gitea-backup-${ts}.tar.gz`;
+  let p = path.join(dir, base);
+  let n = 1;
+  while (fs.existsSync(p)) {
+    p = path.join(dir, `gitea-backup-${ts}-${n}.tar.gz`);
+    n++;
+  }
+  return p;
+}
+
+// 备份互斥：pg_dump / tar 归档都是整库操作，并发会互相踩（恢复过程中的
+// DROP DATABASE 更会让并行 dump 直接失败）。锁下沉到模块级，
+// 调度器的 running 标志与本锁互补——前者防重复触发，后者防跨入口并发。
+let backupQueue = Promise.resolve();
+/**
+ * @template T
+ * @param {() => Promise<T>} fn
+ * @returns {Promise<T>}
+ */
+function withBackupLock(fn) {
+  const run = backupQueue.then(fn, fn);
+  backupQueue = run.then(() => {}, () => {});
+  return run;
+}
+
+// 标识符进 SQL 前统一转义双引号（库名/角色名来自设置页）
+function quoteIdent(name) {
+  return `"${String(name).replace(/"/g, '""')}"`;
+}
+function quoteLiteral(value) {
+  return `'${String(value).replace(/'/g, "''")}'`;
 }
 
 // 执行命令（带 PG 密码环境变量）
@@ -125,14 +163,14 @@ function tarCmdArgs(args) {
  *  - wingitserver-config.json（WinGitServer 自己的配置）
  *  - MANIFEST.json  （版本、时间、PG 版本等元信息）
  */
-async function createBackup() {
+async function _createBackup() {
   const pgDump = findPgDump();
   if (!pgDump) throw new Error('找不到 pg_dump.exe，请在「PostgreSQL」页指定 pg_dump 工具路径');
 
   // PG 必须在跑才能导出；服务整体停止时自动拉起 PG（每步事件已接入渲染端提示）
   await ensurePgRunning();
 
-  const file = path.join(backupDir(), `gitea-backup-${timestamp()}.tar.gz`);
+  const file = uniqueBackupFile(backupDir(), timestamp());
   const output = fs.createWriteStream(file);
   const archive = archiver('tar', { gzip: true });
   archive.pipe(output);
@@ -226,17 +264,56 @@ function listBackups() {
 }
 
 /**
+ * 把一份备份导入当前 PG（解压 → 重建库 → 导入 → 恢复 app.ini）。
+ * 恢复与「失败回滚」共用同一条路径，避免两份实现各修各的。
+ *
+ * DROP/CREATE 必须走超级用户：业务号 gitea 只有 LOGIN，没有 CREATEDB，
+ * 用它执行 CREATE DATABASE 必然 permission denied（恢复从来就没成功过）。
+ */
+async function importBackup(backupFile, tmpDir) {
+  const psql = findPsql();
+  if (!psql) throw new Error('找不到 psql.exe');
+
+  emitStep('正在解压备份文件…');
+  const ta = tarCmdArgs(['-xzf', backupFile, '-C', tmpDir]);
+  await run(ta.cmd, ta.args);
+
+  emitStep('正在重建并导入数据库（数据量越大耗时越久）…');
+  const pgHost = store.get('pgHost');
+  const pgPort = String(store.get('pgPort'));
+  const dbName = store.get('pgDatabase');
+  const superPass = store.get('pgSuperPassword') || '';
+  if (!superPass) {
+    throw new Error('未配置 PG 超级用户口令（pgSuperPassword），无法重建数据库——便携版 PG 需由本应用初始化过');
+  }
+  const superEnv = { PGPASSWORD: superPass };
+
+  // 先把还连着目标库的会话踢掉，否则 DROP 会报 "is being accessed by other users"
+  await run(psql, ['-h', pgHost, '-p', pgPort, '-U', 'postgres', '-d', 'postgres',
+    '-c', `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = ${quoteLiteral(dbName)} AND pid <> pg_backend_pid();`], superEnv);
+  await run(psql, ['-h', pgHost, '-p', pgPort, '-U', 'postgres', '-d', 'postgres',
+    '-c', `DROP DATABASE IF EXISTS ${quoteIdent(dbName)};`], superEnv);
+  await run(psql, ['-h', pgHost, '-p', pgPort, '-U', 'postgres', '-d', 'postgres',
+    '-c', `CREATE DATABASE ${quoteIdent(dbName)} OWNER ${quoteIdent(store.get('pgUser') || 'gitea')};`], superEnv);
+  await run(psql, ['-h', pgHost, '-p', pgPort, '-U', store.get('pgUser') || 'gitea', '-d', dbName,
+    '-f', path.join(tmpDir, 'gitea-db.sql')], { PGPASSWORD: store.get('pgPassword') || '' });
+
+  emitStep('正在恢复配置文件…');
+  const iniInBackup = path.join(tmpDir, 'app.ini');
+  if (fs.existsSync(iniInBackup)) {
+    fs.copySync(iniInBackup, path.join(gitea.getDataDir(), 'app.ini'), { overwrite: true });
+  }
+}
+
+/**
  * 恢复备份：
  *  1. 停止 gitea
  *  2. ⚠️ 先把当前数据库 dump 一份（防止恢复后新备份也半坏 = 数据无回滚点）
- *  3. 解压备份到临时目录
- *  4. drop & create 数据库，再 psql 导入
- *  5. 恢复 app.ini
- *  6. 不恢复 wingitserver-config.json（避免覆盖当前连接信息）
+ *  3. 导入备份（解压 → 重建库 → psql 导入 → 恢复 app.ini）
+ *  4. 失败时用第 2 步的快照反向回滚，用户不该面对「库被清空且服务停摆」
+ *  5. 不恢复 wingitserver-config.json（避免覆盖当前连接信息）
  */
-async function restoreBackup(backupFile) {
-  const psql = findPsql();
-  if (!psql) throw new Error('找不到 psql.exe');
+async function _restoreBackup(backupFile) {
   if (!fs.existsSync(backupFile)) throw new Error('备份文件不存在');
 
   // PG 必须在跑才能重建数据库；服务整体停止时自动拉起（失败则不动 Gitea，原样返回）
@@ -251,7 +328,7 @@ async function restoreBackup(backupFile) {
   let preRecoveryBackup = null;
   emitStep('正在保存恢复前快照（当前数据先存一份）…');
   try {
-    const r = await createBackup();
+    const r = await _createBackup();
     preRecoveryBackup = r.file;
     console.log(`[restore] 已保存恢复前快照: ${r.file}`);
   } catch (e) {
@@ -262,32 +339,7 @@ async function restoreBackup(backupFile) {
   fs.ensureDirSync(tmpDir);
 
   try {
-    // 解压（Windows 10 1803+ 自带 bsdtar；GNU tar 回退见 tarCmdArgs）
-    emitStep('正在解压备份文件…');
-    const ta = tarCmdArgs(['-xzf', backupFile, '-C', tmpDir]);
-    await run(ta.cmd, ta.args);
-
-    // 重建数据库
-    emitStep('正在重建并导入数据库（数据量越大耗时越久）…');
-    const pgHost = store.get('pgHost');
-    const pgPort = String(store.get('pgPort'));
-    const pgUser = store.get('pgUser');
-    const dbName = store.get('pgDatabase');
-
-    await run(psql, ['-h', pgHost, '-p', pgPort, '-U', pgUser, '-d', 'postgres',
-      '-c', `DROP DATABASE IF EXISTS "${dbName}";`]);
-    await run(psql, ['-h', pgHost, '-p', pgPort, '-U', pgUser, '-d', 'postgres',
-      '-c', `CREATE DATABASE "${dbName}" OWNER "${pgUser}";`]);
-    await run(psql, ['-h', pgHost, '-p', pgPort, '-U', pgUser, '-d', dbName,
-      '-f', path.join(tmpDir, 'gitea-db.sql')]);
-
-    // 恢复 app.ini
-    emitStep('正在恢复配置文件…');
-    const iniInBackup = path.join(tmpDir, 'app.ini');
-    if (fs.existsSync(iniInBackup)) {
-      fs.copySync(iniInBackup, path.join(gitea.getDataDir(), 'app.ini'), { overwrite: true });
-    }
-
+    await importBackup(backupFile, tmpDir);
     return {
       ok: true,
       msg: '恢复完成，请重启服务',
@@ -295,9 +347,30 @@ async function restoreBackup(backupFile) {
     };
   } catch (e) {
     // 恢复中途失败（DROP/CREATE/导入/app.ini 任一环节）不抛异常：
-    // 数据库可能处于半重建状态，但恢复前快照在 preRecoveryBackup——必须带回给 UI 引导回退
+    // 数据库可能处于半重建状态，但恢复前快照在 preRecoveryBackup——
+    // 先自动反向回滚，再把结果带回给 UI，用户不需要手工找回回滚点
     console.error('[restore] 恢复失败:', e);
-    return { ok: false, error: `恢复失败：${e.message}`, preRecoveryBackup };
+    let rolledBack = null;
+    if (preRecoveryBackup) {
+      const rbDir = path.join(os.tmpdir(), `gitea-rollback-${Date.now()}`);
+      fs.ensureDirSync(rbDir);
+      emitStep('恢复失败，正在用恢复前快照回滚…');
+      try {
+        await importBackup(preRecoveryBackup, rbDir);
+        rolledBack = true;
+      } catch (e2) {
+        rolledBack = false;
+        console.error('[restore] 自动回滚也失败:', e2);
+      } finally {
+        fs.removeSync(rbDir);
+      }
+    }
+    return {
+      ok: false,
+      error: `恢复失败：${e.message}`,
+      preRecoveryBackup,
+      rolledBack
+    };
   } finally {
     fs.removeSync(tmpDir);
   }
@@ -343,12 +416,32 @@ async function verifyBackup(backupFile) {
     } catch { /* manifest 解析失败不致命，只标记 */ }
     finally { fs.removeSync(tmp); }
   }
+  // 数据库本体不能只看「成员存在」：半截 / 空 dump 一样能列出文件名。
+  // 流式读开头 64KB（不全量落盘），确认是 pg_dump 的 SQL 输出。
+  let sqlOk = false;
+  const sqlMember = list.find(m => m.endsWith('gitea-db.sql'));
+  if (sqlMember) {
+    const head = await new Promise(resolve => {
+      const ta = tarCmdArgs(['-xOzf', backupFile, sqlMember]);
+      const p = spawn(ta.cmd, ta.args, { windowsHide: true });
+      let buf = Buffer.alloc(0);
+      p.stdout.on('data', d => {
+        if (buf.length < 65536) buf = Buffer.concat([buf, d], Math.min(buf.length + d.length, 65536));
+      });
+      p.on('error', () => resolve(null));
+      p.on('exit', () => resolve(buf.toString('utf8')));
+    });
+    sqlOk = !!head && head.length > 0 && /PostgreSQL database dump/i.test(head);
+  }
+  const sqlProblem = sqlMember ? (sqlOk ? null : 'gitea-db.sql 内容为空或不是 pg_dump 输出（备份不完整）') : null;
   return {
-    ok: missing.length === 0 && !!manifest,
+    ok: missing.length === 0 && !!manifest && !sqlProblem,
     members: list.length,
     missing,
     manifest,
-    error: missing.length ? `缺少必要成员：${missing.join(', ')}` : (manifest ? undefined : 'MANIFEST.json 无法解析')
+    error: missing.length
+      ? `缺少必要成员：${missing.join(', ')}`
+      : (manifest ? (sqlProblem || undefined) : 'MANIFEST.json 无法解析')
   };
 }
 
@@ -382,4 +475,14 @@ function totalFreed(items, removedNames) {
   return items.filter(i => removedNames.includes(i.name)).reduce((s, i) => s + i.size, 0);
 }
 
-module.exports = { createBackup, listBackups, restoreBackup, deleteBackup, backupDir, verifyBackup, cleanupBackups, onEvent };
+module.exports = {
+  createBackup: () => withBackupLock(_createBackup),
+  listBackups,
+  restoreBackup: (p) => withBackupLock(() => _restoreBackup(p)),
+  deleteBackup,
+  backupDir,
+  verifyBackup,
+  cleanupBackups,
+  uniqueBackupFile,
+  onEvent
+};

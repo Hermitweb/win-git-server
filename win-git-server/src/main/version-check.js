@@ -44,11 +44,15 @@ async function fetchGiteaLatest() {
   }
 }
 
-// PostgreSQL 最新版（PostgreSQL 没有 GitHub release API，从官网镜像解析）
-async function fetchPostgresLatest() {
-  // 主版本列表（每年一个大版本）
-  // 备用 fallback：直接返回常用 LTS
-  return null;  // 由调用方决定 fallback
+// PostgreSQL 没有官方 JSON API，"最新版"直接取 pg-installer 的 KNOWN_VERSIONS 队首，
+// 与实际可供下载的列表同源（写死一个数会在 PG 发新版后永远误报「无更新」）
+function fetchPostgresLatest() {
+  try {
+    const pgInstaller = require('./pg-installer');
+    return pgInstaller.KNOWN_VERSIONS[0] || null;
+  } catch {
+    return null;
+  }
 }
 
 // 对比版本号 (semver)
@@ -84,11 +88,11 @@ async function checkAll(opts) {
       result.gitea.hasUpdate = compareVersions(giteaLatest, giteaCurrent) > 0;
     }
   }
-  // PG 没有官方 JSON API，使用 KNOWN_VERSIONS 兜底
-  // 主版本规则：每年9月发新版，当前最新 ≈ 17.x（2026 视角）
-  result.postgres.latest = '17.2';
-  if (pgCurrent) {
-    result.postgres.hasUpdate = compareVersions('17.2', pgCurrent) > 0;
+  // PG 没有官方 JSON API：用 pg-installer 的 KNOWN_VERSIONS 队首作为「最新可下载版」
+  const pgLatest = fetchPostgresLatest();
+  result.postgres.latest = pgLatest;
+  if (pgCurrent && pgLatest) {
+    result.postgres.hasUpdate = compareVersions(pgLatest, pgCurrent) > 0;
   }
   return result;
 }
