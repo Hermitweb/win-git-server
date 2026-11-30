@@ -197,18 +197,27 @@ async function extractZip(zipPath) {
       // 找到解压出的 pgsql 目录
       const found = findDir(extractRoot, 'pgsql');
       if (!found) return resolve({ ok: false, error: '解压后找不到 pgsql 目录' });
-      // 移动到目标位置
+      // 移动到目标位置（原子替换）：先把旧目录改名留活口，再把新目录搬进去；
+      // 中途失败就把旧目录搬回去——直接 rmSync 旧目录再 rename 的话，
+      // 那一步失败就等于把用户唯一的 PG 删了（须重下 180MB）
+      const pgDir = getPgDir();
+      fs.ensureDirSync(path.dirname(pgDir));
+      const trash = `${pgDir}.old-${Date.now()}`;
+      const hadOld = fs.existsSync(pgDir);
       try {
-        fs.ensureDirSync(path.dirname(getPgDir()));
-        try { fs.rmSync(getPgDir(), { recursive: true, force: true }); } catch {}
-        fs.renameSync(found, getPgDir());
-        // 清理临时
-        try { fs.rmSync(extractRoot, { recursive: true, force: true }); } catch {}
-        try { fs.unlinkSync(zipPath); } catch {}
-        resolve({ ok: true });
+        if (hadOld) fs.renameSync(pgDir, trash);
+        fs.renameSync(found, pgDir);
       } catch (e) {
-        resolve({ ok: false, error: e.message });
+        if (hadOld && !fs.existsSync(pgDir) && fs.existsSync(trash)) {
+          try { fs.renameSync(trash, pgDir); } catch {}
+        }
+        return resolve({ ok: false, error: e.message });
       }
+      if (hadOld) { try { fs.rmSync(trash, { recursive: true, force: true }); } catch {} }
+      // 清理临时
+      try { fs.rmSync(extractRoot, { recursive: true, force: true }); } catch {}
+      try { fs.unlinkSync(zipPath); } catch {}
+      resolve({ ok: true });
     });
     ps.on('error', (e) => resolve({ ok: false, error: e.message }));
   });
@@ -564,7 +573,32 @@ async function upgradeTo(version, onProgress = null) {
   // ⑤ 全新数据目录初始化 + 启动 + 建 gitea 库
   const init = await initDataAndStart();
   if (!init.ok) {
-    return { ok: false, error: '新版本初始化启动失败：' + (init.error || '未知错误'), dumpFile: dump.file, dataBak };
+    // 新空库此时可能已 initdb 并在跑：旧数据还留在 dataBak。若不把旧目录搬回来，
+    // Gitea 会连到这个空库「正常启动」，用户看到服务正常但数据全没了。
+    let rolledBack = false;
+    try { await stopPgServer(); } catch {}
+    if (dataMoved && fs.existsSync(dataBak)) {
+      const newTrash = `${dataDir}.failed-${Date.now()}`;
+      try {
+        // 新目录先挪开（别直接删：万一下一步失败还能还原），再把旧目录搬回来
+        if (fs.existsSync(dataDir)) fs.renameSync(dataDir, newTrash);
+        fs.renameSync(dataBak, dataDir);
+        rolledBack = true;
+        try { fs.rmSync(newTrash, { recursive: true, force: true }); } catch {}
+      } catch (e) {
+        console.error('[pg-upgrade] 回滚旧数据目录失败：', e.message);
+        if (!fs.existsSync(dataDir) && fs.existsSync(newTrash)) {
+          try { fs.renameSync(newTrash, dataDir); } catch {}
+        }
+      }
+    }
+    return {
+      ok: false,
+      error: `新版本初始化启动失败${rolledBack ? '（已回滚旧数据目录，但二进制已是新版本——请尽快到「备份恢复」页恢复升级前 dump）' : ''}：${(init.error || '未知错误')}`,
+      dumpFile: dump.file,
+      dataBak: rolledBack ? null : dataBak,
+      rolledBack
+    };
   }
   emit('done', { version });
   return {

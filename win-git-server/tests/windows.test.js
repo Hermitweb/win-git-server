@@ -56,6 +56,17 @@ test('detect 缓存：第二次调用同一对象', () => {
   assert.strictEqual(a, b);
 });
 
+test('detectAsync：异步完整探测并覆盖缓存，detect 同步读同一缓存', async () => {
+  const b = await winver.detectAsync();
+  assert.strictEqual(winver.detect(), b, '探测完成后 detect() 应命中同一缓存对象');
+  assert.ok(b.version && typeof b.version.build === 'number');
+  assert.ok(Array.isArray(b.notes));
+});
+
+test('warm 已导出（完整探测可提前异步跑掉，不阻塞首次 IPC）', () => {
+  assert.strictEqual(typeof winver.warm, 'function');
+});
+
 test('describe() 包含版本号', () => {
   const d = winver.detect();
   const s = winver.describe();

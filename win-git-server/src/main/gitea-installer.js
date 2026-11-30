@@ -231,6 +231,14 @@ async function upgrade(targetVersion) {
 function downloadOne(url, mirror, destPath, onProgress) {
   return new Promise((resolve, reject) => {
     const u = new URL(url);
+    // 出错 / 超时时必须把文件流也关掉：否则句柄未释放，下一个镜像源
+    // createWriteStream 同一 partial 路径在 Windows 上会 EBUSY，
+    // 同时 unlinkSync 也会失败留下半截文件
+    let file = null;
+    const fail = (e) => {
+      if (file) { try { file.destroy(); } catch {} }
+      reject(e);
+    };
     const req = https.get(u, {
       timeout: 15000,
       headers: { 'User-Agent': 'WinGitServer-Installer/1.2' }
@@ -241,10 +249,10 @@ function downloadOne(url, mirror, destPath, onProgress) {
       }
       if (res.statusCode !== 200) {
         res.resume();
-        return reject(new Error(`HTTP ${res.statusCode}`));
+        return fail(new Error(`HTTP ${res.statusCode}`));
       }
       const total = parseInt(res.headers['content-length'] || '0', 10);
-      const file = fs.createWriteStream(destPath);
+      file = fs.createWriteStream(destPath);
       let downloaded = 0;
       let lastReport = 0;
       res.on('data', (chunk) => {
@@ -257,10 +265,10 @@ function downloadOne(url, mirror, destPath, onProgress) {
       });
       res.pipe(file);
       file.on('finish', () => file.close(() => resolve({ ok: true })));
-      file.on('error', (e) => { try { fs.unlinkSync(destPath); } catch {} reject(e); });
+      file.on('error', (e) => { try { fs.unlinkSync(destPath); } catch {} fail(e); });
     });
     req.on('timeout', () => { req.destroy(new Error('连接超时（15s）')); });
-    req.on('error', reject);
+    req.on('error', fail);
   });
 }
 
@@ -271,7 +279,11 @@ async function rollback() {
     return { ok: false, error: '没有可用的备份' };
   }
   fs.copyFileSync(backup, getGiteaPath());
-  return { ok: true, restored: getGiteaPath() };
+  // 只 copy 文件不回写版本号的话，「检查更新」会拿升级后的版本号去比当前二进制，
+  // 永远报「无更新」，用户再也找不到回滚入口。探测一次真实版本并落 store。
+  let version = null;
+  try { version = await detectInstalledVersion(); } catch { /* 探测失败保留 store 原值 */ }
+  return { ok: true, restored: getGiteaPath(), version: version || getInstalledVersion() };
 }
 
 async function useLocalFile(srcPath) {

@@ -131,7 +131,7 @@ const raw = new Store({ schema, name: 'wingitserver-config' });
 // 端口自愈：历史版本的设置页端口输入框清空提交会存成 0（renderer `+''` === 0；
 // NaN 经 JSON 落盘为 null，同样非法）。加载时把端口键洗回默认值，
 // 避免存量脏值流进 app.ini / 防火墙命令 / 各处拼 URL。
-const PORT_DEFAULTS = { giteaPort: 3000, sshPort: 2222, pgPort: 5432 };
+const PORT_DEFAULTS = { giteaPort: 3000, sshPort: 2222, pgPort: 5432, githubWebhookPort: 8399 };
 for (const [k, def] of Object.entries(PORT_DEFAULTS)) {
   const n = Number(raw.get(k));
   if (!Number.isInteger(n) || n < 1 || n > 65535) raw.set(k, def);

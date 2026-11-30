@@ -35,11 +35,13 @@ jobs:
       - name: Install root deps
         run: npm install --no-audit --no-fund
 
-      # === Lint: 语法检查主进程所有 JS ===
+      # === Lint: 语法检查全部源码 ===
+      # 覆盖 src/ 全量（含 renderer.js / shared）：renderer 有 5000+ 行且不被任何测试 import，
+      # 只查 src/main 会让渲染层的语法错误只在运行时暴露。
       - name: Lint (syntax check)
         shell: pwsh
         run: |
-          Get-ChildItem -Recurse -Path src/main -Filter *.js | ForEach-Object {
+          Get-ChildItem -Recurse -Path src -Filter *.js | ForEach-Object {
             node --check $_.FullName
             Write-Host "OK: $($_.FullName)"
           }

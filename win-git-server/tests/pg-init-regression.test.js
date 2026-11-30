@@ -119,6 +119,23 @@ test('PG-13: 「PG 已在运行」快路径也必须同步角色 / 库 / 口令'
     '快路径与首次初始化应共用 syncRoleAndDb，不能直接 return');
 });
 
+test('PG-14: 解压替换必须是「旧目录先改名、失败可还原」，不能先删', () => {
+  // 先 rmSync 旧 pgsql 再 rename，中间失败就等于把用户唯一的 PG 删了（须重下 180MB）
+  assert.ok(!/rmSync\(getPgDir\(\)/.test(SRC), '不能直接 rmSync 目标目录');
+  assert.ok(/hadOld/.test(SRC) && /renameSync\(pgDir, trash\)/.test(SRC),
+    '旧目录应先改名留活口，再搬新目录进去');
+  assert.ok(/renameSync\(trash, pgDir\)/.test(SRC), '搬移失败时要把旧目录搬回去');
+});
+
+test('PG-15: 升级第 5 步失败必须回滚旧数据目录（否则空库「正常」在跑）', () => {
+  const up = SRC.slice(SRC.indexOf('async function upgradeTo'), SRC.indexOf('function stopPgServer'));
+  assert.ok(/rolledBack/.test(up), '应有回滚结果标记');
+  assert.ok(/stopPgServer/.test(up), '回滚前必须停掉新起来的 PG');
+  assert.ok(/renameSync\(dataBak, dataDir\)/.test(up), '应把旧数据目录搬回来');
+  assert.ok(!/existsSync\(dataDir\)\s*&&\s*!fs\.existsSync\(dataBak\)/.test(up),
+    '不能因为新目录已存在就跳过回滚');
+});
+
 test('PG-12: 实机验证脚本存在且用异步 spawn', () => {
   const v = path.join(__dirname, '..', 'scripts', 'verify-bootstrap.js');
   assert.ok(fs.existsSync(v), '缺 scripts/verify-bootstrap.js');

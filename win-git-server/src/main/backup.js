@@ -302,7 +302,29 @@ async function importBackup(backupFile, tmpDir) {
   const iniInBackup = path.join(tmpDir, 'app.ini');
   if (fs.existsSync(iniInBackup)) {
     fs.copySync(iniInBackup, path.join(gitea.getDataDir(), 'app.ini'), { overwrite: true });
+    // 恢复的 app.ini 要成为权威，否则随后 gitea.start() → writeAppIni() 会用 store 里的
+    // 旧值整片覆盖回去，用户看到「恢复了但域名/端口没变」。
+    // 走与配置页保存同一条 extractStoreSync 通道；只取安全的连接/站点键——
+    // 存储路径（repoRoot / lfsPath …）不进白名单：旧备份里的 NAS 路径可能已不存在，
+    // 同步过来会把仓库指向空目录，不如维持当前 store 值。
+    const synced = [];
+    try {
+      const giteaConfig = require('./gitea-config');
+      const iniPath = path.join(gitea.getDataDir(), 'app.ini');
+      const sync = giteaConfig.extractStoreSync(giteaConfig.readConfig(iniPath));
+      const SAFE_KEYS = ['appName', 'domain', 'giteaPort', 'sshPort', 'startSshServer'];
+      for (const k of SAFE_KEYS) {
+        if (sync.patch[k] === undefined) continue;
+        if (sync.errors.length) break;   // 端口非法等：整批不同步，保留 store 现状
+        store.set(k, sync.patch[k]);
+        synced.push(k);
+      }
+    } catch (e) {
+      console.error('[restore] 同步恢复后的配置失败（保留 store 现状）：', e.message);
+    }
+    return { configSynced: synced };
   }
+  return { configSynced: [] };
 }
 
 /**
@@ -339,11 +361,12 @@ async function _restoreBackup(backupFile) {
   fs.ensureDirSync(tmpDir);
 
   try {
-    await importBackup(backupFile, tmpDir);
+    const { configSynced } = await importBackup(backupFile, tmpDir);
     return {
       ok: true,
       msg: '恢复完成，请重启服务',
-      preRecoveryBackup   // 返回快照路径，UI 可提示用户
+      preRecoveryBackup,   // 返回快照路径，UI 可提示用户
+      configSynced         // 从备份配置里同步回 store 的键（UI 可如实告知）
     };
   } catch (e) {
     // 恢复中途失败（DROP/CREATE/导入/app.ini 任一环节）不抛异常：

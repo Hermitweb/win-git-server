@@ -1,6 +1,7 @@
 // 一键体检：把「连不上 / 起不来 / 快满了」拆成逐项可核查的检查
 // 每项返回 {key, label, status(ok|warn|fail), detail}，不做任何写操作
 const net = require('net');
+const os = require('os');
 const path = require('path');
 const store = require('./store');
 const network = require('./network');
@@ -132,7 +133,15 @@ async function runChecks() {
     }
   } catch { /* 备份目录不可读不影响其它项 */ }
 
-  // 8) Gitea 进程资源（团队大仓多时 PG/Gitea 吃内存是常见故障，看得见才好查）
+  // 9) 本机控制 API（内置 MCP 的特权工具：状态 / 启停 / 备份都走它）
+  const controlUrl = require('./control-addr').get();
+  const ctrlItem = {
+    key: 'controlApi', label: '本机控制 API',
+    status: controlUrl ? 'ok' : 'warn',
+    detail: controlUrl ? `已就绪（${controlUrl}）` : '未就绪——内置 MCP 的本机特权工具不可用，见日志页'
+  };
+
+  // 10) Gitea 进程资源（团队大仓多时 PG/Gitea 吃内存是常见故障，看得见才好查）
   // 内存句柄只在「本次应用亲手拉起」时存在；应用被强杀 / 崩溃后 Gitea 会变成
   // 孤儿继续服务（HTTP 探测照常通过），此时不能再谎报「未运行」
   let proc = { key: 'proc', label: '进程资源', status: 'ok', detail: 'Gitea 未运行' };
@@ -161,7 +170,7 @@ async function runChecks() {
 
   return [giteaStatus,
     { key: 'firewall', label: '防火墙', status: fwStatus, detail: fwDetail },
-    pgStatus, disk, verStatus, autoBackupItem, backupD, proc];
+    pgStatus, disk, verStatus, autoBackupItem, backupD, proc, ctrlItem];
 }
 
 /** 整体结论：全 ok = 正常；有 warn = 有隐患；有 fail = 有问题 */
@@ -211,7 +220,9 @@ function giteaProcStats() {
       const now = Date.now();
       if (lastProcSample && lastProcSample.pid === pid && now > lastProcSample.at) {
         const dtSec = (now - lastProcSample.at) / 1000;
-        cpu = Math.max(0, Math.min(100 * 8, ((cpuMs - lastProcSample.cpuMs) / 1000 / dtSec) * 100));
+        // 上限按真实核数算：写死 8 会在 4 核机上截断、16 核机上低估
+        const cores = (os.cpus() || []).length || 8;
+        cpu = Math.max(0, Math.min(100 * cores, ((cpuMs - lastProcSample.cpuMs) / 1000 / dtSec) * 100));
       }
       lastProcSample = { pid, cpuMs, at: now };
       resolve({

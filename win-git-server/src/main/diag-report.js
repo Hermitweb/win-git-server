@@ -18,7 +18,8 @@ function sanitizedConfig() {
     'autoStartOnLaunch', 'autoOpenBrowser', 'startSshServer', 'installed', 'installedAt'];
   const raw = {};
   pick.forEach(k => { raw[k] = store.get(k); });
-  // 敏感字段：逐个取出打码（保留长度），绝不打原文进报告
+  // 敏感字段：逐个取出打码（保留长度），绝不打原文进报告。
+  // store.get 会先经 secret-store 解密，所以这里的 length 是明文长度（不是密文长度）。
   for (const s of secret.SECRET_FIELDS || []) {
     raw[s] = store.get(s) ? `***（${String(store.get(s)).length} 字符）` : '';
   }

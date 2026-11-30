@@ -7,13 +7,20 @@
 //   - notes: 适配建议 / 已知限制
 
 const os = require('os');
-const { execSync } = require('child_process');
+const { execFile } = require('child_process');
+const { promisify } = require('util');
+const execFileAsync = promisify(execFile);
 
 // 缓存：避免重复启动进程
 let cached = null;
 
-function detect() {
-  if (cached) return cached;
+/**
+ * 由已知信息拼出结果。
+ * @param {{installationType?:string, isElevated?:boolean|null}} opts
+ *   isElevated 传 null 表示「没探测过」，此时不下「未以管理员运行」的结论。
+ */
+function buildInfo(opts = {}) {
+  const { installationType = '', isElevated = null } = opts;
   const r = os.release();
   // Windows release 字符串形如 "10.0.22631" / "6.3.9600" / "6.1.7601"
   const parts = r.split('.').map(Number);
@@ -22,35 +29,11 @@ function detect() {
   const build = parts[2] || 0;
   const revision = parts[3] || 0;
 
-  // 探测 Server vs Client / Server Core：优先注册表 InstallationType
-  // （所有受支持版本都有；wmic 在 Win11 24H2+ 已移除，只作回退）
-  const QUIET = { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] };
-  let installationType = '';
-  try {
-    installationType = execSync(
-      'reg query "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion" /v InstallationType',
-      QUIET
-    );
-  } catch (e) { /* 注册表不可读时走下面的回退 */ }
-  if (!installationType) {
-    try {
-      installationType = execSync('wmic os get Caption /value', QUIET);
-    } catch (e) {
-      installationType = os.version() || '';
-    }
-  }
   const isServer = /Server/i.test(installationType);
   const isServerCore = /Server Core|Nano Server/i.test(installationType);
 
   // 是否在 GUI 会话中
   let isGuiSession = !!process.env.SESSIONNAME && /Console|RDP/i.test(process.env.SESSIONNAME);
-
-  // 是否管理员
-  let isElevated = false;
-  try {
-    execSync('net session', { encoding: 'utf8', timeout: 2000, stdio: 'pipe' });
-    isElevated = true;
-  } catch (e) { /* 非管理员 */ }
 
   // TLS 1.2/1.3 支持
   let tls12 = build >= 9200;   // Win8 起内置
@@ -81,14 +64,14 @@ function detect() {
   if (build < 19041) {
     notes.push('Windows 10 1903 之前的版本：TLS 1.3 不支持，向 GitHub API 调用会自动降级到 TLS 1.2');
   }
-  if (!isElevated) {
+  if (isElevated === false) {
     notes.push('未以管理员运行：开机自启可能无法注册，部分 NAS SMB 共享可能无法挂载');
   }
   if (!isGuiSession) {
     notes.push('非交互会话（无桌面）：托盘图标不会显示，但 IPC 与后台任务可继续运行');
   }
 
-  cached = {
+  return {
     version: { major, minor, build, revision },
     variant,
     isServer,
@@ -100,8 +83,49 @@ function detect() {
     arch: process.arch,
     platform: process.platform
   };
+}
+
+/**
+ * 同步读缓存；没缓存时先落一份「不 spawn 的快结果」并返回（版本/变体/特性都准，
+ * 仅 Server 判定与管理员判定缺失）。给只需要标签的调用点用，绝不阻塞事件循环。
+ */
+function detect() {
+  if (!cached) cached = buildInfo({});
   return cached;
 }
+
+/**
+ * 完整探测（异步）：注册表 InstallationType + net session 都走 execFile，
+ * 不阻塞主进程。结果覆盖缓存，之后 detect() 直接命中准确值。
+ */
+async function detectAsync() {
+  // Server vs Client / Server Core：优先注册表；wmic 在 Win11 24H2+ 已移除，只作回退
+  let installationType = '';
+  try {
+    installationType = (await execFileAsync(
+      'reg', ['query', 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion', '/v', 'InstallationType'],
+      { timeout: 3000, encoding: 'utf8' }
+    )).stdout || '';
+  } catch { /* 注册表不可读时走下面的回退 */ }
+  if (!installationType) {
+    try {
+      installationType = (await execFileAsync('wmic', ['os', 'get', 'Caption', '/value'],
+        { timeout: 3000, encoding: 'utf8' })).stdout || '';
+    } catch {
+      installationType = os.version() || '';
+    }
+  }
+  let isElevated = false;
+  try {
+    await execFileAsync('net', ['session'], { timeout: 2000, encoding: 'utf8' });
+    isElevated = true;
+  } catch { /* 非管理员 */ }
+  cached = buildInfo({ installationType, isElevated });
+  return cached;
+}
+
+/** 提前把完整探测跑掉（app ready 时调），后续 detect() 即为准确值 */
+function warm() { detectAsync().catch(() => {}); }
 
 // NAS 挂载兼容性检查（NAS 路径合法性 + SMB 协议协商提示）
 function checkNasCompatibility(nasPath) {
@@ -136,6 +160,8 @@ function describe(info = detect()) {
 
 module.exports = {
   detect,
+  detectAsync,
   describe,
-  checkNasCompatibility
+  checkNasCompatibility,
+  warm
 };

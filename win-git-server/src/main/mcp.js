@@ -49,11 +49,13 @@ function writeCfgSafe(p, content) {
 function buildConfig() {
   const roots = mcpServersRoot();
   const giteaMod = require('./gitea');
+  // 控制 API 端口可能被占用后回退，真实地址由 main 绑定后回写，这里不能写死
+  const controlUrl = require('./control-addr').get();
   const env = {
     GITEA_URL: `http://127.0.0.1:${store.get('giteaPort')}`,
     GITEA_TOKEN: store.get('giteaApiToken'),
     TAVILY_API_KEY: store.get('tavilyKey') || '',
-    WGS_CONTROL_URL: 'http://127.0.0.1:3875',
+    WGS_CONTROL_URL: controlUrl,
     WGS_CONTROL_TOKEN: store.get('giteaApiToken'),
     WGS_DATA_DIR: giteaMod.getDataDir()
   };

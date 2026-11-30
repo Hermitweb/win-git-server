@@ -47,11 +47,17 @@ const addPullMirror = async (githubCloneUrl, mirrorName) => {
 };
 
 // 推送到 GitHub（在已有仓库上添加 push mirror）
-const addPushMirror = (owner, repo, githubUrl, githubUser, githubToken) => {
-  return req('POST', `/api/v1/repos/${owner}/${repo}/mirrors`, {
-    remote_address: githubUrl,
+// Gitea 1.22 的端点是 /push_mirrors（旧的 /mirrors + push:true 已废弃）；
+// 凭据嵌进地址里，私有仓库才能推。token 只在主进程拼接，不进渲染层。
+const addPushMirror = (owner, repo, githubUrl, githubToken) => {
+  const address = githubToken
+    ? String(githubUrl).replace(/^https:\/\//i, `https://x-access-token:${encodeURIComponent(githubToken)}@`)
+    : githubUrl;
+  return req('POST', `/api/v1/repos/${owner}/${repo}/push_mirrors`, {
+    remote_address: address,
     interval: '8h',
-    push: true
+    sync_on_commit: true,
+    push_update: true
   });
 };
 

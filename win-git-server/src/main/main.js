@@ -182,6 +182,37 @@ async function runSetupInit() {
 // 只暴露：状态 / 服务启停 / 备份创建与校验 / 存储路径只读。
 // 恢复 / 删除 / 配置写入等破坏性操作刻意不开放——那些必须留人在面板里做。
 const CONTROL_PORT = 3875;
+const CONTROL_PORT_FALLBACKS = [3876, 3877, 3878, 3879, 3880];
+const controlAddr = require('./control-addr');
+
+/**
+ * 绑定本机控制 API。端口被占用时往后回退几个，并把真实地址回写给 mcp 配置生成器
+ * （mcp.js 不再硬编码 3875，否则回退后 MCP 特权工具还去连旧端口，只会拿到连接失败）。
+ */
+function startControlApi() {
+  const server = http.createServer((req, res) => {
+    handleControl(req, res).catch(() => { try { res.writeHead(500); res.end('{"ok":false,"error":"internal"}'); } catch { /* 已响应 */ } });
+  });
+  const attempt = (i) => {
+    const port = i === 0 ? CONTROL_PORT : CONTROL_PORT_FALLBACKS[i - 1];
+    server.once('error', (e) => {
+      if (((/** @type {any} */ (e)).code === 'EADDRINUSE') && i < CONTROL_PORT_FALLBACKS.length) {
+        console.warn(`[control-api] ${port} 被占用，尝试 ${CONTROL_PORT_FALLBACKS[i]}`);
+        attempt(i + 1);
+      } else {
+        // 绑定不上就让 mcp 侧明确报「未启用」，而不是拿着连不上的地址反复失败
+        controlAddr.set('');
+        console.error(`[control-api] 启动失败（${port}）：${e.message}——内置 MCP 的本机控制工具将不可用`);
+      }
+    });
+    server.listen(port, '127.0.0.1', () => {
+      controlAddr.set(`http://127.0.0.1:${port}`);
+      console.log(`[control-api] listening on http://127.0.0.1:${port}`);
+    });
+  };
+  attempt(0);
+}
+
 async function handleControl(req, res) {
   const token = store.get('giteaApiToken') || '';
   const auth = String(req.headers.authorization || '');
@@ -239,14 +270,6 @@ async function handleControl(req, res) {
       json(404, { ok: false, error: 'not found' });
   }
 }
-function startControlApi() {
-  const server = http.createServer((req, res) => {
-    handleControl(req, res).catch(() => { try { res.writeHead(500); res.end('{"ok":false,"error":"internal"}'); } catch { /* 已响应 */ } });
-  });
-  server.on('error', (e) => console.error('[control-api] 启动失败：' + e.message));
-  server.listen(CONTROL_PORT, '127.0.0.1', () => console.log(`[control-api] listening on http://127.0.0.1:${CONTROL_PORT}`));
-}
-
 async function startService({ auto = false } = {}) {
   // 新一轮初始化：通知渲染端清空上一次的步骤清单
   emitBootstrap('start', { msg: '开始初始化' });
@@ -1053,12 +1076,24 @@ safeHandle('user:createToken', async (_e, p) => {
   const login = String(p?.username || '').trim();
   if (!/^[A-Za-z0-9_-]+$/.test(login)) return { ok: false, error: '用户名不合法' };
   const scopes = Array.isArray(p?.scopes) ? p.scopes : [];
-  const allowedScopes = ['repo', 'issues', 'projects', 'orgs', 'admin:repo', 'admin:gitea'];
-  const body = {
-    scopes: (scopes.length ? scopes : allowedScopes).filter(s => allowedScopes.includes(s)),
-    // Gitea 强制每个 token 至少有一个 scope；默认全给，方便开箱即用
-    scopes_exist: true
-  };
+  // Gitea 1.22 的 scope 只有 all / public-only / read:* / write:* 这一套（见
+  // models/auth/access_token_scope.go）。旧名 repo / issues / orgs / admin:gitea
+  // 已不在 parse() 白名单里，传进去会让整次建 token 直接失败（invalid access token scope）。
+  // 默认给 all——与 bootstrap 用 CLI 建号时传的 --scopes all 保持一致。
+  const ALLOWED_SCOPES = [
+    'all', 'public-only',
+    'read:activitypub', 'write:activitypub',
+    'read:admin', 'write:admin',
+    'read:misc', 'write:misc',
+    'read:notification', 'write:notification',
+    'read:organization', 'write:organization',
+    'read:package', 'write:package',
+    'read:issue', 'write:issue',
+    'read:repository', 'write:repository',
+    'read:user', 'write:user'
+  ];
+  const picked = (scopes.length ? scopes : ['all']).filter(s => ALLOWED_SCOPES.includes(s));
+  const body = { scopes: picked.length ? picked : ['all'] };
   const fetch = require('node-fetch');
   try {
     const res = await fetch(`http://127.0.0.1:${store.get('giteaPort')}/api/v1/users/${login}/tokens`, {
@@ -1111,7 +1146,7 @@ ipcMain.handle('app:about', async () => {
     s.connect(pgPort, pgHost);
   });
 
-  const win = winver.detect();
+  const win = await winver.detectAsync();
   const osInfo = win.version
     ? `Windows ${win.version.major} · Build ${win.version.build} · ${win.arch}`
     : `${process.platform} · ${process.arch}`;
@@ -1217,8 +1252,8 @@ safeHandle('gitea:regenToken', async () => {
 });
 
 // ============== 系统信息（Windows 版本 / 性能 / 调度） ==============
-ipcMain.handle('system:winInfo',  () => winver.describe());
-ipcMain.handle('system:winDetail',() => winver.detect());
+ipcMain.handle('system:winInfo',  async () => winver.describe(await winver.detectAsync()));
+ipcMain.handle('system:winDetail', async () => winver.detectAsync());
 ipcMain.handle('system:schedulerStatus', () => scheduler.status());
 
 safeHandle('system:nasCompatibility', (_e, nasPath) => {
@@ -1455,6 +1490,10 @@ app.whenReady().then(() => {
   startControlApi();      // 本机控制 API（回环 + Token，供内置 MCP 特权工具）
   showSplash();            // splash
   createWindow();           // 主窗口
+
+  // 系统版本探测含注册表 + net session 子进程，异步跑掉并缓存，
+  // 不在首次 IPC（仪表盘加载）时阻塞主进程
+  winver.warm();
 
   updater.init();
   scheduler.start();

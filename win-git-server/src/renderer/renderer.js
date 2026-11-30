@@ -2610,18 +2610,33 @@ async function emptyListReason(noun, opts = {}) {
   return `没有符合条件的${noun}`;
 }
 
+/** 限量并发：把「N 个请求串行 await」压平，又不对 Gitea 打出过高并发 */
+async function mapLimit(items, limit, fn) {
+  const out = new Array(items.length);
+  let cursor = 0;
+  const workers = Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, async () => {
+    while (cursor < items.length) {
+      const i = cursor++;
+      out[i] = await fn(items[i], i);
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
+
 // 按仓库聚合 Issue（旧版 Gitea 回退路径）；states = ['open'] / ['closed'] / 两者
 async function listAllIssuesByStates(states) {
   const reposR = await window.api.call('GET', '/api/v1/repos/search?limit=50');
   const repos = ((reposR?.ok ? reposR.data?.data : []) || []).slice(0, 30);
   const out = [];
-  for (const x of repos) {
+  // 30 仓 × 2 态串行 = 60 次 IPC；并发 6 把排队压平
+  await mapLimit(repos, 6, async (x) => {
     for (const st of states) {
       const r = await window.api.call('GET', `/api/v1/repos/${x.owner?.login}/${x.name}/issues?state=${st}&limit=30`);
       const raw = r?.ok ? (Array.isArray(r.data) ? r.data : (r.data?.data || [])) : [];
       for (const it of raw) out.push({ ...it, repo: { full_name: x.full_name } });
     }
-  }
+  });
   return out;
 }
 
@@ -2687,11 +2702,11 @@ async function listAllPullsByState(state) {
   const reposR = await window.api.call('GET', '/api/v1/repos/search?limit=50');
   const repos = ((reposR?.ok ? reposR.data?.data : []) || []).slice(0, 30);
   const out = [];
-  for (const x of repos) {
+  await mapLimit(repos, 6, async (x) => {
     const r = await window.api.call('GET', `/api/v1/repos/${x.owner?.login}/${x.name}/pulls?state=${state}&limit=30`);
     const raw = r?.ok ? (Array.isArray(r.data) ? r.data : (r.data?.data || [])) : [];
     for (const it of raw) out.push({ ...it, repo: { full_name: x.full_name } });
-  }
+  });
   return out;
 }
 
@@ -4059,13 +4074,19 @@ async function doRestore(path, btn) {
       const ok = !!(sr && sr.ok);
       let msg = ok ? '恢复完成，服务已自动重启' : '恢复完成，但服务未能自动启动——请点顶部「启动服务」';
       if (r.preRecoveryBackup) msg += `\n恢复前快照：${r.preRecoveryBackup}`;
+      if (r.configSynced && r.configSynced.length) {
+        msg += `\n已按备份配置同步：${r.configSynced.join('、')}`;
+      }
       toast(msg, ok);
     } else {
-      // 恢复失败时当前数据快照已保留——明确告知路径，用户可再次尝试回退
+      // 恢复失败：优先说明自动回滚的结果，再给出快照位置与「服务已停」的下一步
       let m = '恢复失败：' + (r.error || '');
-      if (r.preRecoveryBackup) m += '；当前数据快照已保留：' + r.preRecoveryBackup;
+      if (r.rolledBack === true) m += '；已自动回滚到恢复前快照';
+      else if (r.rolledBack === false) m += '；自动回滚未成功';
+      if (r.preRecoveryBackup) m += '；快照：' + r.preRecoveryBackup;
+      m += '。Gitea 已停止——确认数据可用后请点顶部「启动服务」';
       toast(m, false);
-      if (prog) prog.textContent = '';
+      if (prog) prog.textContent = '恢复失败' + (r.rolledBack === true ? '（已回滚）' : '');
     }
   } finally {
     svcBusy = false;
@@ -5195,6 +5216,27 @@ async function loadSystemInfo() {
     $('sysNotes').textContent = '';
   }
 }
+// ============ 创建类操作防重复提交 ============
+// 这些操作只把按钮置 disabled 或不加标记，双击（或两个入口同时触发）仍会重复提交：
+// Issue / 组织 / 镜像 / Webhook 都不会被 Gitea 去重，会真实产生重复对象。
+// 按函数名做 in-flight 去重：执行期间同名调用直接忽略。
+const inFlightOps = new Set();
+function guardOp(name, fn) {
+  return async (...args) => {
+    if (inFlightOps.has(name)) return;
+    inFlightOps.add(name);
+    try { return await fn(...args); }
+    finally { inFlightOps.delete(name); }
+  };
+}
+[
+  'createRepo', 'createUser', 'createIssueForRepo', 'repoCreatePr', 'repoHookAdd',
+  'repoPushMirrorAdd', 'repoBranchCreate', 'createOrg', 'addOrgMember', 'addCollab',
+  'ghCreateRepo', 'pullMirror', 'pushMirror', 'userGenerateToken'
+].forEach((n) => {
+  if (typeof window[n] === 'function') window[n] = guardOp(n, window[n]);
+});
+
 (async () => {
   try {
     await initTheme();

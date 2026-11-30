@@ -65,7 +65,9 @@ function listIPv4() {
 // ============== 端口探测 ==============
 
 /**
- * 端口是否可监听（没人占）
+ * 端口是否可监听（没人占）。
+ * 绑 0.0.0.0 是刻意的：Gitea 未配 server.HTTP_ADDR 时用的就是默认 0.0.0.0，
+ * 探测必须与它实际绑定的地址一致（在 Windows 上 0.0.0.0:P 被占时具体 IP:P 也绑不上）。
  */
 function isPortFree(port, host = '0.0.0.0') {
   return new Promise(resolve => {
