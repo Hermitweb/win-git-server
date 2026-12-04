@@ -4972,6 +4972,18 @@ async function updInit() {
     if (!s.enabled) {
       $('updStatus').textContent = '开发模式不可用';
       $('updBtnCheck').disabled = true;
+    } else {
+      // 界面刷新/重开后据更新器真实状态恢复按钮（否则下载完成后重开界面按钮仍禁用）
+      if (s.downloaded) {
+        $('updProgress').textContent = `下载完成（${s.downloaded.version || ''}），可安装并重启`;
+        $('updBtnInstall').disabled = false;
+        $('updStatus').textContent = `已下载更新：${s.downloaded.version || ''}`;
+      } else if (s.available) {
+        $('updStatus').textContent = `有新版本：${s.available.version || '?'}`;
+        $('updBtnDownload').disabled = false;
+      } else if (s.checking) {
+        $('updStatus').textContent = '检查中…';
+      }
     }
   }
   window.api.onUpdaterEvent(({ event, payload }) => {

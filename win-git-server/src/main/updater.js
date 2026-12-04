@@ -10,6 +10,8 @@ const path = require('path');
 
 let autoUpdater = null;
 let listeners = [];
+// 更新器真实状态：供 status() 暴露给渲染层，界面刷新/重开后可据此恢复按钮态
+let lastState = { available: null, downloaded: null, checking: false };
 
 function emit(event, payload) {
   for (const cb of listeners) {
@@ -33,17 +35,18 @@ function init() {
     autoUpdater.autoDownload = false;       // 不自动下载，等用户点确认
     autoUpdater.autoInstallOnAppQuit = true; // 退出时自动装
 
-    autoUpdater.on('checking-for-update',  () => emit('checking'));
-    autoUpdater.on('update-available',    (info) => emit('available', info));
-    autoUpdater.on('update-not-available',(info) => emit('not-available', info));
+    autoUpdater.on('checking-for-update',  () => { lastState.checking = true;  emit('checking'); });
+    autoUpdater.on('update-available',    (info) => { lastState = { available: info, downloaded: null, checking: false }; emit('available', info); });
+    autoUpdater.on('update-not-available',(info) => { lastState = { available: null, downloaded: null, checking: false }; emit('not-available', info); });
     autoUpdater.on('download-progress',    (p) => emit('progress', p));
-    autoUpdater.on('update-downloaded',    (info) => emit('downloaded', info));
-    autoUpdater.on('error',                (e) => emit('error', { message: e.message }));
+    autoUpdater.on('update-downloaded',    (info) => { lastState.downloaded = info; lastState.available = info; emit('downloaded', info); });
+    autoUpdater.on('error',                (e) => { lastState.checking = false; emit('error', { message: e.message }); });
 
     // 每 6h 检查一次
-    setInterval(() => {
-      autoUpdater.checkForUpdates().catch(e => emit('error', { message: e.message }));
-    }, 6 * 60 * 60 * 1000);
+    const periodic = () => autoUpdater.checkForUpdates().catch(e => emit('error', { message: e.message }));
+    setInterval(periodic, 6 * 60 * 60 * 1000);
+    // 启动即检查一次（错开启动高峰，避免与首屏加载争 IO/网络）
+    setTimeout(periodic, 15 * 1000);
   } catch (e) {
     console.error('[updater] 初始化失败:', e.message);
   }
@@ -66,6 +69,7 @@ async function download() {
     return { ok: false, error: '开发模式或未初始化' };
   }
   try {
+    lastState.downloaded = null; // 重新下载：清掉上一次的「已下载」态
     await autoUpdater.downloadUpdate();
     return { ok: true };
   } catch (e) {
@@ -79,6 +83,7 @@ function install() {
   }
   // 退出并安装：isForceRunAfter 是 electron-updater 5.x 的 API
   setImmediate(() => autoUpdater.quitAndInstall(false, true));
+  lastState = { available: null, downloaded: null, checking: false };
   return { ok: true };
 }
 
@@ -90,7 +95,11 @@ function status() {
   return {
     enabled: isEnabled(),
     initialized: !!autoUpdater,
-    appVersion
+    appVersion,
+    // 真实更新态：界面刷新/重开后据此恢复按钮（available→可下载，downloaded→可安装）
+    available: lastState.available ? { version: lastState.available.version } : null,
+    downloaded: lastState.downloaded ? { version: lastState.downloaded.version } : null,
+    checking: lastState.checking
   };
 }
 
