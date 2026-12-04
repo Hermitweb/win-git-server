@@ -1,15 +1,26 @@
 // 本地配置存储：PG 连接、NAS 路径、GitHub Token、Gitea 端口
 // 敏感字段（pgPassword / adminPassword / giteaApiToken）在
 // WINGIT_ENCRYPT=1 时通过 Electron safeStorage 加密存盘
+//
+// 初始化时机（重要）：
+//   配置文件必须落在 userData（Roaming/WinGitServer/）下。历史版本在
+//   main.js `app.setPath('userData', ...)` 之前就 `new Store()`，导致配置按
+//   Electron 默认 userData / Node env-paths 兜底散落到 win-git-server、
+//   Electron、electron-store-nodejs 三处。现改为惰性初始化：第一次 get/set/store
+//   才实例化底层 store，此时 userData 已由 main.js 设好；并在实例化前把历史
+//   散落配置择优迁移到规范位置（见 maybeMigrate / migrateConfigFiles）。
 const Store = require('electron-store');
 const secret = require('./secret-store');
 const path = require('path');
+const fs = require('fs');
 
 // 默认数据目录：放本机 AppData，任何机器都必然可写、可建目录。
 // 之前默认是 Z:\git-data\... —— 绝大多数机器没有 Z 盘，
 // Gitea 起不来 / 建不了仓库，"装完即用"直接变成"装完报错"。
 const APPDATA = process.env.APPDATA || process.env.USERPROFILE || 'C:\\';
 const DEFAULT_DATA_DIR = path.join(APPDATA, 'WinGitServer', 'data');
+
+const CONFIG_NAME = 'wingitserver-config';
 
 /** @type {import('electron-store').Schema<Record<string, any>>} */
 const schema = {
@@ -45,7 +56,7 @@ const schema = {
   appName:        { type: 'string', default: 'WinGitServer' },
   // 备份目录；空 = 沿用旧默认 ~/AppData/Roaming/WinGitServer/backups
   backupDir:      { type: 'string', default: '' },
-  // 自定义备份 cron（5 段表达式）；非空时优先于 autoBackupPreset（scheduler.resolveExpr）
+  // 备份目录 cron（5 段表达式）；非空时优先于 autoBackupPreset（scheduler.resolveExpr）
   autoBackupCron: { type: 'string', default: '' },
   // pg_dump.exe 绝对路径覆盖；空 = 按 pgBinPath → 内置 → Program Files 顺序探测
   pgDumpPath:     { type: 'string', default: '' },
@@ -129,30 +140,150 @@ const schema = {
   firstRunDoneDismissed: { type: 'boolean', default: false }
 };
 
-const raw = new Store({ schema, name: 'wingitserver-config' });
+// 规范配置目录：取 userData（main.js 已在 require 任何依赖 store 的模块之前
+// setPath 到 Roaming/WinGitServer）。Node / 测试环境无 app，退回 APPDATA 兜底。
+function resolveConfigDir() {
+  try {
+    const { app } = require('electron');
+    if (app && typeof app.getPath === 'function') return app.getPath('userData');
+  } catch { /* 非 Electron 上下文 */ }
+  return path.join(APPDATA, 'WinGitServer');
+}
+
+// 历史/散落的配置目录（按可信度排序，priority 小 = 更可能是真实数据）。
+// 这些都是 electron-store 在 userData 尚未设好时写出的错误位置。
+const LEGACY_CONFIG_DIRS = [
+  { dir: path.join(APPDATA, 'win-git-server'),                     priority: 0 }, // 打包版旧 userData（真实数据最可能在此）
+  { dir: path.join(APPDATA, 'Electron'),                           priority: 1 }, // 开发版 Electron 默认 userData
+  { dir: path.join(APPDATA, 'electron-store-nodejs', 'Config'),    priority: 2 }  // Node env-paths 兜底（多为测试残留）
+];
+
+/**
+ * 把历史散落配置择优迁移到规范位置。幂等、可回退、绝不覆盖已有真实数据。
+ *
+ * 策略：
+ *   1. 规范位置已存在非空配置 → 直接返回（已迁移/已在使用），不动任何文件。
+ *   2. 在 legacy 候选里「择优」：pgPassword 存在 +2、installed=true +1，同分看目录可信度。
+ *   3. 先原子写规范位置（tmp + rename），写成功后再把各 legacy 原文件改名归档
+ *      （.migrated-<时间戳>.bak），失败不破坏任何文件；回滚只需把 .bak 改回原名。
+ *
+ * 纯 fs 操作、不依赖 electron-store，便于单测（传入临时路径即可）。
+ *
+ * @param {{canonicalFile: string, legacyFiles: Array<{file: string, priority: number}>}} p
+ * @returns {{migrated: boolean, source: string|null, keys: number, backedUp: string[], reason: string}}
+ */
+function migrateConfigFiles({ canonicalFile, legacyFiles }) {
+  const out = { migrated: false, source: null, keys: 0, backedUp: [], reason: '' };
+
+  // 1) 规范位置已有非空配置 → 绝不覆盖（避免用陈旧/测试数据冲掉真实数据）
+  if (fs.existsSync(canonicalFile)) {
+    let existing = null;
+    try { existing = JSON.parse(fs.readFileSync(canonicalFile, 'utf8')); } catch { existing = null; }
+    if (existing && typeof existing === 'object' && Object.keys(existing).length > 0) {
+      out.reason = 'canonical-exists';
+      return out;
+    }
+  }
+
+  // 2) 收集可解析的 legacy 候选并择优
+  const cands = [];
+  for (const { file, priority } of legacyFiles) {
+    if (!fs.existsSync(file)) continue;
+    let j;
+    try { j = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { continue; }
+    if (!j || typeof j !== 'object') continue;
+    const score = (j.pgPassword ? 2 : 0) + (j.installed ? 1 : 0);
+    cands.push({ file, j, score, priority });
+  }
+  if (cands.length === 0) { out.reason = 'no-legacy'; return out; }
+  cands.sort((a, b) => (b.score - a.score) || (a.priority - b.priority));
+  const best = cands[0];
+
+  // 3) 原子写规范位置（此刻目标不存在）
+  fs.mkdirSync(path.dirname(canonicalFile), { recursive: true });
+  const tmp = canonicalFile + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(best.j, null, 2));
+  try {
+    fs.renameSync(tmp, canonicalFile);
+  } catch {
+    // Windows 上极少数情况 rename 目标被占：退化为 copy + 清理 tmp
+    fs.copyFileSync(tmp, canonicalFile);
+    try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+  }
+
+  // 4) 规范文件已就绪，再归档各 legacy 原文件（改名，可回退；失败不影响已写好的规范文件）
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  for (const c of cands) {
+    const bak = `${c.file}.migrated-${stamp}.bak`;
+    try { fs.renameSync(c.file, bak); out.backedUp.push(bak); } catch { /* ignore */ }
+  }
+
+  out.migrated = true;
+  out.source = best.file;
+  out.keys = Object.keys(best.j).length;
+  return out;
+}
+
+// 仅真实 Electron 主进程执行迁移；Node / 测试环境（process.type 非 'browser'）
+// 绝不触碰真实用户文件。
+function maybeMigrate() {
+  if (process.type !== 'browser') return;
+  const canonicalFile = path.join(resolveConfigDir(), `${CONFIG_NAME}.json`);
+  try {
+    const res = migrateConfigFiles({
+      canonicalFile,
+      legacyFiles: LEGACY_CONFIG_DIRS.map(({ dir, priority }) => ({
+        file: path.join(dir, `${CONFIG_NAME}.json`),
+        priority
+      }))
+    });
+    if (res.migrated) {
+      console.log(`[store] 已迁移历史配置 → ${canonicalFile}（来源 ${res.source}，${res.keys} 键）`);
+    }
+  } catch (e) {
+    // 迁移失败不阻断启动：规范位置仍会由 electron-store 用默认值建好，
+    // 旧文件原样保留，用户可手动恢复。
+    console.warn('[store] 历史配置迁移失败（旧文件未改动）：', e && e.message);
+  }
+}
 
 // 端口自愈：历史版本的设置页端口输入框清空提交会存成 0（renderer `+''` === 0；
 // NaN 经 JSON 落盘为 null，同样非法）。加载时把端口键洗回默认值，
 // 避免存量脏值流进 app.ini / 防火墙命令 / 各处拼 URL。
 const PORT_DEFAULTS = { giteaPort: 3000, sshPort: 2222, pgPort: 5432, githubWebhookPort: 8399 };
-for (const [k, def] of Object.entries(PORT_DEFAULTS)) {
-  const n = Number(raw.get(k));
-  if (!Number.isInteger(n) || n < 1 || n > 65535) raw.set(k, def);
+
+let raw = null;
+function init() {
+  if (raw) return raw;
+  maybeMigrate();  // 必须在 new Store 之前：否则 electron-store 会先用默认值建好规范文件
+  raw = new Store({ schema, name: CONFIG_NAME, cwd: resolveConfigDir() });
+  for (const [k, def] of Object.entries(PORT_DEFAULTS)) {
+    const n = Number(raw.get(k));
+    if (!Number.isInteger(n) || n < 1 || n > 65535) raw.set(k, def);
+  }
+  return raw;
 }
 
 // 包装：get/set 透明加解密
 module.exports = {
   get(k) {
-    const v = raw.get(k);
+    const r = init();
+    const v = r.get(k);
     return secret.unpackIn({ [k]: v })[k];
   },
   set(k, v) {
-    raw.set(k, secret.packOut({ [k]: v })[k]);
+    const r = init();
+    r.set(k, secret.packOut({ [k]: v })[k]);
   },
   // 直接暴露底层 store（用于 store.store 整体读取，IPC config:get 用）
   get store() {
-    return secret.unpackIn(raw.store);
+    const r = init();
+    return secret.unpackIn(r.store);
   },
   // 暴露 schema：测试/验证脚本要用同样的默认值语义复刻 electron-store
-  schema
+  schema,
+  // 显式初始化（main.js 可在启动早期调用，确保迁移在业务逻辑之前完成）
+  init,
+  // 暴露给单测：给定路径做迁移，不依赖真实 userData
+  migrateConfigFiles
 };
