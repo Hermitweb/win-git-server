@@ -4,6 +4,33 @@ All notable changes to WinGitServer are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows
 [Semantic Versioning](https://semver.org/).
 
+## [1.3.0] - 2026-12-04
+
+### Added —— 应用内更新 / 非交互会话 / 备份诊断
+
+- **应用内更新走通**：应用内即可检查更新 → 下载 → 重启完成安装（electron-updater +
+  GitHub provider）。启动 15 秒后自动检查一次（此前只有 6 小时定时器、启动从不检查），
+  之后每 6 小时一次；更新状态（有新版 / 已下载 / 检查中）跨界面刷新恢复按钮态，
+  下载完成后重开界面「安装并重启」不再回到禁用。
+- **缺更新配置优雅降级**：免安装（`--dir`）构建不带 `app-update.yml`，此前会弹
+  「更新失败 ENOENT」；现识别为「此构建不支持应用内更新」的友好提示而非报错。
+- **非交互会话（无桌面）适配**：以 Windows 服务 / SSH / 计划任务启动时自动跳过托盘
+  与窗口，IPC、调度、自动更新、控制 API、Gitea 后台任务照常运行（`WGS_HEADLESS=1`
+  可强制；`SESSIONNAME=Services` 自动识别；GUI 失败不再中断后台启动链路）。
+
+### Fixed —— 备份诊断 + 配置错位（含数据迁移）
+
+- **自动备份失败不再留空包**：备份中途失败（如 pg_dump 出错）此前会残留一个 0 字节
+  tar.gz 被当成「最新备份」，既误导健康页又污染备份列表；现失败即清理残留文件。
+- **备份失败原因可诊断**：失败原因落盘（此前只 `console.error`，界面「看日志页」是
+  死路——日志页是 Gitea 日志、不含备份错误）；健康页区分「未开启 / 从未备份 / 成功 /
+  失败」四态，失败直接显示真实原因。
+- **修复配置文件散落多目录**：`app.setPath('userData')` 原跑在一堆 `require` 之后，
+  配置按 Electron 默认路径散落到 `win-git-server` / `Electron` / `electron-store-nodejs`
+  三处，真实数据（含 pg 密码）在非规范位置。现改为惰性初始化 + 把 `setPath` 提前，
+  配置统一落到 `Roaming/WinGitServer/`；历史散落配置自动**择优迁移**（含 pg 密码的
+  优先）、**幂等不覆盖**、**可回退**（原文件保留 `.bak`），且仅在真实主进程执行。
+
 ## [1.2.9] - 2026-12-01
 
 ### Added —— 操作流程傻瓜化（一键到底 + 明确反馈）
