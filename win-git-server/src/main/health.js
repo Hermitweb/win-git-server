@@ -105,14 +105,28 @@ async function runChecks() {
   };
 
   // 6) 备份最近一次是否成功
+  //    必须区分三态：未开启 / 已开启但从未跑过 / 跑过且成功或失败。
+  //    旧逻辑用 lastAutoBackupOk（默认 false）当唯一依据，会在「第一次备份还没跑」时
+  //    就报「上次备份失败」，把「从没跑过」误报成「失败」。
+  const abEnabled = store.get('autoBackupEnabled');
+  const abRan = !!store.get('lastAutoBackupAt');          // 是否执行过至少一次
+  const abOk = !!store.get('lastAutoBackupOk');
+  const abErr = String(store.get('lastAutoBackupError') || '');
+  let abStatus = 'ok', abDetail = '未开启（备份恢复页可设置）';
+  if (abEnabled) {
+    if (!abRan)              { abStatus = 'idle'; abDetail = '已开启，尚未执行过自动备份'; }
+    else if (abOk)           { abStatus = 'ok';   abDetail = '上次备份成功'; }
+    else {
+      abStatus = 'warn';
+      // 失败原因已落盘（scheduler.runOnce），直接给用户看，不再误导「看日志页」
+      // ——日志页是 Gitea 日志，不含备份错误。
+      abDetail = '上次备份失败' + (abErr ? '：' + abErr : '（原因未记录）');
+    }
+  }
   const autoBackupItem = {
     key: 'backup', label: '自动备份',
-    status: store.get('autoBackupEnabled')
-      ? (store.get('lastAutoBackupOk') ? 'ok' : 'warn')
-      : 'ok',
-    detail: store.get('autoBackupEnabled')
-      ? (store.get('lastAutoBackupOk') ? '上次备份成功' : '上次备份失败，看日志页')
-      : '未开启（备份恢复页可设置）'
+    status: abStatus,
+    detail: abDetail
   };
 
   // 7) 最新备份可用性演练：校验最近一份备份能否解开（恢复前先知道它没坏）

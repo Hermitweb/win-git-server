@@ -67,6 +67,7 @@ const schema = {
   autoBackupKeep: { type: 'number', default: 10 },
   lastAutoBackupAt: { type: 'string', default: '' },
   lastAutoBackupOk: { type: 'boolean', default: false },
+  lastAutoBackupError: { type: 'string', default: '' },
   backupCopyEnabled: { type: 'boolean', default: false },
   backupCopyPath: { type: 'string', default: 'Z:\\backup\\gitea' },
   backupCopyKeep: { type: 'number', default: 12 },

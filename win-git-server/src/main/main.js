@@ -391,7 +391,29 @@ function toast(message, ok = true) {
 }
 
 // ============== 启动 Splash 窗口 ==============
+/**
+ * 非交互会话（无桌面）探测：
+ * 服务 / SSH / 计划任务启动时没有可用的交互桌面，托盘与窗口无法渲染。
+ * 此时跳过 GUI、只跑后台（IPC / 调度 / 更新 / 控制 API / Gitea）。
+ *
+ * 判定：
+ *  - WGS_HEADLESS=1          显式强制 headless（部署进服务时最可靠）
+ *  - SESSIONNAME=Services    Windows 服务固定在 Session 0，无交互桌面
+ * 其余（Console / RDP-Tcp#N 等）视为有桌面；SSH 登录通常是 Console，不误判。
+ */
+function isHeadlessSession() {
+  try {
+    if (process.env.WGS_HEADLESS === '1') return true;
+    return /^Services$/i.test(String(process.env.SESSIONNAME || ''));
+  } catch {
+    return false;
+  }
+}
+
 function showSplash() {
+  // 非交互会话（服务 / SSH / 计划任务，无桌面）：不建窗口，避免 new BrowserWindow 抛错
+  // 中断 whenReady、连带跳过 updater/scheduler/autoStartService。后台任务照常跑。
+  if (isHeadlessSession()) return null;
   if (splashWin && !splashWin.isDestroyed()) return splashWin;
   splashWin = new BrowserWindow({
     width: 480, height: 300, frame: false, transparent: false, resizable: false,
@@ -426,6 +448,8 @@ function hideSplash() {
 
 // ============== 创建主窗口（无边框 + 自绘标题栏） ==============
 function createWindow() {
+  // 非交互会话：不建主窗口，任何调用点（activate / second-instance / toggleWindow）自动 no-op
+  if (isHeadlessSession()) return null;
   win = new BrowserWindow({
     width: 1280, height: 820, minWidth: 1024, minHeight: 720,
     title: 'WinGitServer',
@@ -1486,10 +1510,14 @@ app.whenReady().then(() => {
     }
   }
 
-  createTray();           // 托盘（先建，关窗时可继续操作）
+  // GUI（托盘 / splash / 主窗口）：非交互会话下跳过；即便误判，也兜 try/catch，
+  // 确保 GUI 失败不会中断后面的 updater / scheduler / autoStartService。
+  if (isHeadlessSession()) {
+    console.log('[main] 非交互会话（无桌面）：跳过托盘与窗口，仅运行后台任务（IPC / 调度 / 更新 / 控制 API）');
+  }
+  try { createTray(); } catch (e) { console.error('[main] 托盘创建失败（忽略，继续后台）:', e.message); }
   startControlApi();      // 本机控制 API（回环 + Token，供内置 MCP 特权工具）
-  showSplash();            // splash
-  createWindow();           // 主窗口
+  try { showSplash(); createWindow(); } catch (e) { console.error('[main] 窗口创建失败（忽略，继续后台）:', e.message); }
 
   // 系统版本探测含注册表 + net session 子进程，异步跑掉并缓存，
   // 不在首次 IPC（仪表盘加载）时阻塞主进程

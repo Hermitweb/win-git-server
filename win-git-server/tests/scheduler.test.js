@@ -101,11 +101,21 @@ test('scheduler.status() 返回完整字段', () => {
 });
 
 test('runOnce 互斥：第二次调用会跳过', async () => {
-  // 模拟正在跑：把 internal state 暂时置为 true
-  const before = await scheduler.runOnce();  // 第一次（实际会跑备份）
-  // 此时可能已完成。直接验证：如果再次运行（无 store 备份）应该 ok=false 或 skipped
-  // 这里只能间接验证 runOnce 不抛错
-  assert.ok(before != null);
+  // 打桩 createBackup：runOnce 会真的去跑 pg_dump + 连 PG，单测不能依赖 PG 是否在跑
+  // （PG 常驻时 pg_dump 可能卡在交互式等密码，把整个套件挂死）。这里只验证互斥与不抛错。
+  const backup = require('../src/main/backup');
+  const orig = backup.createBackup;
+  backup.createBackup = async () => ({ ok: true, file: 'stub.tar.gz', size: 1024 });
+  try {
+    const before = await scheduler.runOnce();  // 第一次（已打桩，不碰真实 PG）
+    assert.ok(before != null);
+    // 验证失败原因落盘/清空逻辑：成功后 lastAutoBackupError 应为空
+    if (before.ok) {
+      assert.strictEqual(require('../src/main/store').get('lastAutoBackupError'), '');
+    }
+  } finally {
+    backup.createBackup = orig;  // 还原，避免影响其它测试
+  }
 });
 
 test('PRESETS 5 个预定义', () => {

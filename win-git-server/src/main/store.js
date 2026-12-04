@@ -99,6 +99,9 @@ const schema = {
   autoBackupKeep:    { type: 'number', default: 10 },
   lastAutoBackupAt:  { type: 'string', default: '' },
   lastAutoBackupOk:  { type: 'boolean', default: false },
+  // 上次自动备份失败原因（成功时清空）。失败原因必须落盘，否则用户在界面「日志页」
+  // 看不到——那里是 Gitea 日志，不含备份错误，提示「看日志页」等于死路。
+  lastAutoBackupError: { type: 'string', default: '' },
 
   // 备份异地副本
   backupCopyEnabled: { type: 'boolean', default: false },

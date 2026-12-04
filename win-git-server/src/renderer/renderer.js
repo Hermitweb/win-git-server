@@ -4972,6 +4972,10 @@ async function updInit() {
     if (!s.enabled) {
       $('updStatus').textContent = '开发模式不可用';
       $('updBtnCheck').disabled = true;
+    } else if (s.unsupported) {
+      $('updStatus').textContent = '此构建不支持应用内更新（缺更新配置），请使用安装版';
+      $('updBtnCheck').disabled = true;
+      $('updBtnDownload').disabled = true;
     } else {
       // 界面刷新/重开后据更新器真实状态恢复按钮（否则下载完成后重开界面按钮仍禁用）
       if (s.downloaded) {
@@ -4993,7 +4997,17 @@ async function updInit() {
       case 'not-available':   $('updStatus').textContent = `已是最新（${s?.appVersion || ''}）`; toast('已是最新版本'); break;
       case 'progress':        $('updProgress').textContent = `下载中：${Math.floor(payload?.percent || 0)}% (${fmtSize(payload?.transferred)} / ${fmtSize(payload?.total)})`; break;
       case 'downloaded':      $('updProgress').textContent = '下载完成'; $('updBtnInstall').disabled = false; toast('更新已下载'); break;
-      case 'error':           $('updStatus').textContent = '更新出错：' + (payload?.message || '?'); toast('更新失败：' + (payload?.message || ''), false); break;
+      case 'error':
+        if (payload?.unsupported) {
+          // 缺 app-update.yml 等「此构建不支持」：降级为提示，禁用按钮，不弹错误 toast
+          $('updStatus').textContent = '此构建不支持应用内更新（缺更新配置），请使用安装版';
+          $('updBtnCheck').disabled = true;
+          $('updBtnDownload').disabled = true;
+        } else {
+          $('updStatus').textContent = '更新出错：' + (payload?.message || '?');
+          toast('更新失败：' + (payload?.message || ''), false);
+        }
+        break;
     }
   });
 }

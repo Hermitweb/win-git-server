@@ -152,12 +152,14 @@ async function runOnce(opts = {}) {
     console.error('[auto-backup] 失败:', e.message);
     store.set('lastAutoBackupAt', new Date().toISOString());
     store.set('lastAutoBackupOk', false);
+    store.set('lastAutoBackupError', String(e.message || e)); // 落盘失败原因，供健康页/界面显示
     return { ok: false, error: e.message };
   } finally {
     running = false;
     if (opts.record !== false) {
       store.set('lastAutoBackupAt', new Date(startedAt).toISOString());
       store.set('lastAutoBackupOk', lastRunOk);
+      if (lastRunOk) store.set('lastAutoBackupError', ''); // 成功即清掉上次的失败原因
     }
   }
 }

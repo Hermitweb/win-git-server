@@ -164,13 +164,24 @@ function tarCmdArgs(args) {
  *  - MANIFEST.json  （版本、时间、PG 版本等元信息）
  */
 async function _createBackup() {
+  const file = uniqueBackupFile(backupDir(), timestamp());
+  // 归档流一旦 pipe 就落盘了一个（可能 0 字节的）文件；pg_dump 或打包任何一步失败，
+  // 都必须把这个残留删掉，否则会留一个空 tar.gz 被当成「最新备份」，既误导健康页又污染备份列表。
+  try {
+    return await _createBackupInner(file);
+  } catch (e) {
+    try { if (fs.existsSync(file)) fs.removeSync(file); } catch { /* 删不掉就算了，不掩盖原错误 */ }
+    throw e;
+  }
+}
+
+async function _createBackupInner(file) {
   const pgDump = findPgDump();
   if (!pgDump) throw new Error('找不到 pg_dump.exe，请在「PostgreSQL」页指定 pg_dump 工具路径');
 
   // PG 必须在跑才能导出；服务整体停止时自动拉起 PG（每步事件已接入渲染端提示）
   await ensurePgRunning();
 
-  const file = uniqueBackupFile(backupDir(), timestamp());
   const output = fs.createWriteStream(file);
   const archive = archiver('tar', { gzip: true });
   archive.pipe(output);

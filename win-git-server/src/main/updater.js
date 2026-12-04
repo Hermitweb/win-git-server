@@ -12,11 +12,24 @@ let autoUpdater = null;
 let listeners = [];
 // 更新器真实状态：供 status() 暴露给渲染层，界面刷新/重开后可据此恢复按钮态
 let lastState = { available: null, downloaded: null, checking: false };
+// 独立标记：此构建是否支持应用内更新（缺 app-update.yml 时为 true）。
+// 不放进 lastState——后者在 available/not-available/install 时会被整体重赋值。
+let unsupportedBuild = false;
 
 function emit(event, payload) {
   for (const cb of listeners) {
     try { cb({ event, payload }); } catch (e) { console.error('[updater] listener error:', e); }
   }
+}
+
+// 缺 app-update.yml（--dir 免安装版 / portable / 手工删了配置）时 electron-updater 会抛
+// ENOENT。这不是「更新失败」，而是「此构建不支持应用内更新」——降级成提示而非吓人的报错。
+function classifyError(e) {
+  const msg = String((e && e.message) || e || '');
+  if (/app-update\.yml/i.test(msg) && /ENOENT|no such file/i.test(msg)) {
+    return { unsupported: true, message: '此构建未包含更新配置（app-update.yml），应用内更新不可用。请使用安装版。' };
+  }
+  return { unsupported: false, message: msg };
 }
 
 function isEnabled() {
@@ -40,10 +53,19 @@ function init() {
     autoUpdater.on('update-not-available',(info) => { lastState = { available: null, downloaded: null, checking: false }; emit('not-available', info); });
     autoUpdater.on('download-progress',    (p) => emit('progress', p));
     autoUpdater.on('update-downloaded',    (info) => { lastState.downloaded = info; lastState.available = info; emit('downloaded', info); });
-    autoUpdater.on('error',                (e) => { lastState.checking = false; emit('error', { message: e.message }); });
+    autoUpdater.on('error',                (e) => {
+      lastState.checking = false;
+      const c = classifyError(e);
+      if (c.unsupported) unsupportedBuild = true;
+      emit('error', { message: c.message, unsupported: c.unsupported });
+    });
 
     // 每 6h 检查一次
-    const periodic = () => autoUpdater.checkForUpdates().catch(e => emit('error', { message: e.message }));
+    const periodic = () => autoUpdater.checkForUpdates().catch(e => {
+      const c = classifyError(e);
+      if (c.unsupported) unsupportedBuild = true;
+      emit('error', { message: c.message, unsupported: c.unsupported });
+    });
     setInterval(periodic, 6 * 60 * 60 * 1000);
     // 启动即检查一次（错开启动高峰，避免与首屏加载争 IO/网络）
     setTimeout(periodic, 15 * 1000);
@@ -99,7 +121,9 @@ function status() {
     // 真实更新态：界面刷新/重开后据此恢复按钮（available→可下载，downloaded→可安装）
     available: lastState.available ? { version: lastState.available.version } : null,
     downloaded: lastState.downloaded ? { version: lastState.downloaded.version } : null,
-    checking: lastState.checking
+    checking: lastState.checking,
+    // 此构建缺 app-update.yml 时为 true，界面据此显示「不支持」而非反复报错
+    unsupported: unsupportedBuild
   };
 }
 
