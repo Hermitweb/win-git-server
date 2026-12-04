@@ -1,5 +1,15 @@
 const { app, BrowserWindow, ipcMain, safeStorage, Menu, shell, dialog, nativeTheme, Tray } = require('electron');
 const path = require('path');
+
+// ============== 应用身份 + userData（必须在依赖它的模块之前） ==============
+// app.setName 决定打包版默认 userData；setPath 显式钉到 Roaming/WinGitServer。
+// 这个 setPath 必须早于 require('./store') —— store（及 electron-store）会在
+// 实例化时读取 userData 决定配置文件位置。历史版本把它放在一堆 require 之后，
+// 导致配置散落到 win-git-server / Electron / electron-store-nodejs 三处。
+app.setName('WinGitServer');
+app.setAppUserModelId('com.yourteam.wingitserver');  // Windows 任务栏分组 ID
+app.setPath('userData', path.join(process.env.APPDATA || process.env.USERPROFILE, 'WinGitServer'));
+
 const http = require('http');
 const fs = require('fs-extra');
 const store = require('./store');
@@ -20,10 +30,9 @@ const githubWebhook = require('./github-webhook');
 const storageInfo = require('./storage-info');
 const api = require('../shared/api');
 
-// ============== 应用身份（去 Electron 特征） ==============
-app.setName('WinGitServer');
-app.setAppUserModelId('com.yourteam.wingitserver');  // Windows 任务栏分组 ID
-app.setPath('userData', path.join(process.env.APPDATA || process.env.USERPROFILE, 'WinGitServer'));
+// 显式提前初始化 store：触发历史配置迁移（如有）并建好规范配置文件，
+// 确保后续所有模块拿到的都是 Roaming/WinGitServer/wingitserver-config.json。
+store.init();
 
 // ============== 单实例锁（防止双开） ==============
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
