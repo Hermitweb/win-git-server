@@ -105,6 +105,9 @@ const SCHEMA = {
     USER: { type: 'string', label: 'SMTP 用户名', default: '' },
     PASSWD: { type: 'secret', label: 'SMTP 密码', default: '', desc: '保存时敏感字段会加密' },
   },
+  actions: {
+    ENABLED: { type: 'bool', label: '启用 Actions（CI）', default: false, desc: '仅服务端开关——真正执行工作流还需单独安装 act_runner 并准备容器运行时（Docker/Podman），WinGitServer 当前未内置' },
+  },
 };
 
 // 所有可配置 key（用于白名单校验）

@@ -50,6 +50,7 @@ const api = {
   removeFirewall: () => invoke('firewall:remove'),
   openGitea:      () => invoke('app:openGitea'),
   openRepo:      (fullName) => invoke('app:openRepo', fullName),
+  openReleaseAsset: (fullName, assetId) => invoke('release:openAsset', { fullName, assetId }),
   cloneUrls:     (fullName) => invoke('clone:urls', fullName),
   createToken:   (p) => invoke('user:createToken', p),
   createIssue:   (p) => invoke('issue:create', p),

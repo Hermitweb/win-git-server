@@ -110,7 +110,18 @@ const METHOD_WHITELIST = {
     /^\/api\/v1\/users\/[^/]+\/actions(\?.*)?$/,   // 用户最近活动（最近提交时间）
     /^\/api\/v1\/version$/,
     /^\/api\/v1\/user$/,
-    /^\/api\/v1\/user\/repos$/
+    /^\/api\/v1\/user\/repos$/,
+    // Release 管理（列表 / 单个 / 按标签 / 资产列表）
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/releases(\?.*)?$/,
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/releases\/tags\/[^/]+$/,
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/releases\/\d+(\?.*)?$/,
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/releases\/\d+\/assets(\?.*)?$/,
+    // 代码浏览（contents 的 path 可含 /，用 [^?]* 而非 [^/]+；?ref= 指定分支）
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/contents\/[^?]*$/,
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/raw\/[^?]*$/,
+    // 软件包（owner 作用域：列出某 owner 的包，带 type/limit 查询串）
+    /^\/api\/v1\/packages\/[^/]+(\?.*)?$/,
+    /^\/api\/v1\/packages\/[^/]+\/[^/]+\/[^/]+\/[^/]+\/files(\?.*)?$/
   ],
   POST: [
     /^\/api\/v1\/orgs$/,                            // 创建组织（面板内闭环）
@@ -132,12 +143,14 @@ const METHOD_WHITELIST = {
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/hooks$/,              // 新增仓库 Webhook
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/pulls$/,              // 新建 PR
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/pulls\/\d+\/merge$/,  // 合并 PR
-    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/hooks\/\d+\/test$/    // 测试仓库 Webhook
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/hooks\/\d+\/test$/,   // 测试仓库 Webhook
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/releases$/            // 新建 Release（body 带 tag_name）
   ],
   PATCH: [
     /^\/api\/v1\/repos\/[^/]+\/[^/]+$/,             // 更新仓库（改名/描述/可见性/归档/默认分支/镜像间隔）—— Gitea 1.22 用 PATCH，PUT 是 405
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/issues\/\d+$/, // 关闭/重开 Issue
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/pulls\/\d+$/,  // 关闭 PR
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/releases\/\d+$/, // 编辑 Release（name/body/draft/prerelease）
     /^\/api\/v1\/admin\/users\/[^/]+$/,              // 改角色/锁定/邮箱/全名（AdminEditUser）
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/branch_protections\/[^/]+$/, // 改分支保护规则
     /^\/api\/v1\/orgs\/[^/]+$/,                      // 编辑组织（描述/可见性）
@@ -155,7 +168,10 @@ const METHOD_WHITELIST = {
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/branches\/[^/]+$/,           // 删除分支
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/push_mirrors\/[^/]+$/,       // 删除推送镜像
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/hooks\/\d+$/,                // 删除仓库 Webhook
-    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/issues\/comments\/\d+$/      // 删除 Issue 评论
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/issues\/comments\/\d+$/,     // 删除 Issue 评论
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/releases\/\d+$/,             // 删除 Release（按 release ID）
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/releases\/assets\/\d+$/,    // 删除 Release 单个附件
+    /^\/api\/v1\/packages\/[^/]+\/[^/]+\/[^/]+\/[^/]+$/           // 删除软件包版本（owner/type/name/version）
   ]
 };
 function isAllowed(method, p) {
@@ -1027,6 +1043,31 @@ safeHandle('app:openRepo', async (_e, fullName) => {
   const url = `http://127.0.0.1:${store.get('giteaPort')}/${repo}`;
   await shell.openExternal(url);
   return { ok: true, url };
+});
+
+// 下载 Release 附件。api:call 是纯 JSON 通道（res.text + JSON.parse）带不了二进制，
+// 所以这里在主进程内部取资产的 browser_download_url，改写为回环地址后交给系统浏览器下载。
+safeHandle('release:openAsset', async (_e, { fullName, assetId }) => {
+  const repo = String(fullName || '').trim().replace(/^\/+/, '');
+  if (!/^[^/\s]+\/[^/\s]+$/.test(repo)) return { ok: false, error: '仓库全名应为 owner/repo' };
+  const id = Number(assetId);
+  if (!Number.isInteger(id) || id <= 0) return { ok: false, error: 'assetId 非法' };
+  const fetch = require('node-fetch');
+  const base = `http://127.0.0.1:${store.get('giteaPort')}`;
+  try {
+    const res = await fetch(`${base}/api/v1/repos/${repo}/releases/assets/${id}`,
+      { headers: { Authorization: `token ${store.get('giteaApiToken')}` } });
+    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+    const asset = await res.json();
+    // Gitea 返回的 browser_download_url 可能带对外域名（ROOT_URL），统一改写为回环，避免解析到不可达主机
+    const raw = String(asset.browser_download_url || '');
+    if (!raw) return { ok: false, error: '资产缺少下载地址' };
+    const url = `${base}/${raw.replace(/^https?:\/\/[^/]+/, '')}`;
+    await shell.openExternal(url);
+    return { ok: true, url };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
 });
 
 // ============== 一键体检 / 故障报告 / 配置迁移 ==============

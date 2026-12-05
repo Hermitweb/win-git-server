@@ -66,6 +66,7 @@
     <div class="nav-group">工作台</div>
     <button class="nav-item active" data-page="dashboard"><span class="icon i-dashboard"></span><span class="nav-label">仪表盘</span></button>
     <button class="nav-item" data-page="repos"><span class="icon i-repo"></span><span class="nav-label">仓库管理</span></button>
+    <button class="nav-item" data-page="packages"><span class="icon i-storage"></span><span class="nav-label">软件包</span></button>
     <button class="nav-item" data-page="issues"><span class="icon i-logs"></span><span class="nav-label">Issue / PR</span></button>
     <!-- 成员与权限（用户管理 / 组织与权限）入口已隐藏：个人内网库场景用不上，
          页面 HTML 与 renderer 函数保留，需要时把下面两个 nav-item 加回即可。 -->
@@ -278,6 +279,8 @@
           <button class="gh-tab" data-tab="commits" onclick="setRepoDetailTab('commits')">提交</button>
           <button class="gh-tab" data-tab="mirrors" onclick="setRepoDetailTab('mirrors')">镜像</button>
           <button class="gh-tab" data-tab="hooks" onclick="setRepoDetailTab('hooks')">Webhook</button>
+          <button class="gh-tab" data-tab="releases" onclick="setRepoDetailTab('releases')">Release</button>
+          <button class="gh-tab" data-tab="files" onclick="setRepoDetailTab('files')">文件</button>
         </div>
         <div id="repoDetailBody"><div class="empty">加载中...</div></div>
       </div>
@@ -311,6 +314,30 @@
         <div class="form-row"><label>全名</label><input id="userProfileFullName" placeholder="显示名（可留空）" /></div>
         <button class="btn btn-primary btn-sm" onclick="saveUserProfile()">保存资料</button>
         <span class="gh-hint" id="userProfileMsg" style="margin:0"></span>
+      </div>
+    </div>
+
+    <!-- 软件包（Packages）：Gitea 的包是 owner 级资源（挂在用户/组织下，不属于单个仓库） -->
+    <div class="page" id="page-packages">
+      <div class="card">
+        <h2><span class="icon i-storage"></span> 软件包（Packages）</h2>
+        <p class="gh-hint">Gitea 的包是 <b>owner 级</b>资源（挂在用户 / 组织下，不属于单个仓库）。选择一个 owner 查看其已上传的包版本；删除不可恢复。</p>
+        <div class="gh-toolbar" style="margin:0 0 10px;align-items:center;flex-wrap:wrap;gap:8px">
+          <select id="pkgOwnerSel" onchange="loadPackages()" title="选择 owner（用户 / 组织）"></select>
+          <select id="pkgTypeSel" onchange="loadPackages()" title="按包类型过滤">
+            <option value="">全部类型</option>
+            <option value="container">container</option>
+            <option value="npm">npm</option>
+            <option value="maven">maven</option>
+            <option value="pypi">pypi</option>
+            <option value="nuget">nuget</option>
+            <option value="composer">composer</option>
+            <option value="generic">generic</option>
+          </select>
+          <button class="btn btn-default btn-sm" onclick="loadPackages()"><span class="icon i-restart"></span> 刷新</button>
+          <span class="gh-hint" id="pkgMsg"></span>
+        </div>
+        <div id="pkgBody"><div class="empty">加载中…</div></div>
       </div>
     </div>
 
@@ -818,6 +845,22 @@
           <button class="btn btn-default btn-sm btn-icon" type="button" onclick="giteaInstallPick()" title="选择本地 gitea.exe"><span class="icon i-folder"></span></button>
         </div>
         <p class="install-path" id="giteaInstallPath"></p>
+      </div>
+
+      <!-- Actions（CI）：仅服务端开关，实际执行需 act_runner + 容器运行时 -->
+      <div class="card" style="margin-top:14px">
+        <h2><span class="icon i-gear"></span> Actions（CI）</h2>
+        <p style="font-size:13px;color:var(--text-soft);line-height:1.6;margin-bottom:8px">
+          在上方配置表勾选 <code>[actions] ENABLED</code> 可打开 Gitea 的 Actions 服务端。
+          但工作流的实际执行还需要两个额外组件，WinGitServer 当前未内置：
+        </p>
+        <ul style="font-size:13px;color:var(--text-soft);line-height:1.8;margin:0 0 10px;padding-left:20px">
+          <li><b>act_runner</b>：Gitea 官方运行器，独立二进制，需单独下载并用
+            <code>gitea.exe actions generate-runner-token</code> 生成的令牌注册。</li>
+          <li><b>容器运行时</b>：act_runner 默认 executor 需要 Docker 或 Podman；未安装容器运行时时工作流无法运行。</li>
+        </ul>
+        <button class="btn btn-default btn-sm" onclick="openGitea()">
+          <span class="icon i-external"></span> 打开 Gitea Web 配置 Actions</button>
       </div>
     </div>
 

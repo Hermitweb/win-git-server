@@ -562,6 +562,7 @@ function gotoPage(p) {
   if (p === 'logs' && logAutoOn) startLogAutoRefresh();
   if (p === 'dashboard') loadDashboard();
   if (p === 'repos') loadRepos();
+  if (p === 'packages') loadPackages();
   if (p === 'issues') { loadGlobalIssues(); loadGlobalPulls(); }
   if (p === 'permissions') { loadOrgs(); loadCollabRepoOptions(); loadCollabs(); }
   if (p === 'mirrorStatus') loadMirrorSync();
@@ -2204,11 +2205,18 @@ async function delRepo(full) {
 // ============== 仓库详情下钻（Issue / PR / 分支 / 提交） ==============
 let repoDetailFull = '';
 let repoDetailTab = 'issues';
+// 代码浏览（files tab）状态：当前目录相对路径（''=仓库根）、分支/ref、已拉取的分支名缓存
+let repoFilesPath = '';
+let repoFilesRef = '';
+let repoFilesBranches = [];
 
 /** 打开仓库详情（从列表点「详情」进来） */
 async function openRepoDetail(fullName) {
   repoDetailFull = fullName;
   repoDetailTab = 'issues';
+  repoFilesPath = '';
+  repoFilesRef = '';
+  repoFilesBranches = [];
   $('repoDetailCard').style.display = '';
   $('repoDetailName').textContent = fullName;
   document.querySelectorAll('#repoDetailTabs .gh-tab')
@@ -2596,6 +2604,79 @@ async function loadRepoDetailTab(tab) {
       </div>
       <button class="btn btn-primary btn-sm" onclick="repoHookAdd('${ghEsc(full)}')"><span class="icon i-plus"></span> 添加 Webhook</button>
       <p class="gh-hint" style="margin:8px 0 0">推送的是 Gitea 标准事件负载（application/json）；对端可用 Secret 做 HMAC 校验。</p>`;
+  } else if (tab === 'releases') {
+    // Release 列表 + 新建表单。附件下载走 openReleaseAsset（api:call 带不了二进制）。
+    const r = await window.api.call('GET', `/api/v1/repos/${owner}/${repo}/releases`);
+    if (!r?.ok) { body.innerHTML = `<div class="empty">加载失败：${escapeHtml((r?.data?.message) || r?.error || '')}</div>`; return; }
+    const list = Array.isArray(r.data) ? r.data : [];
+    const rows = list.length ? `<table><thead><tr><th>标签</th><th>名称</th><th>说明</th><th>创建时间</th><th>附件</th><th>操作</th></tr></thead>
+      <tbody>${list.map(x => {
+        const assets = (x.assets || []).map(a =>
+          `<button class="btn btn-default btn-sm" title="下载附件" onclick="openReleaseAsset('${ghEsc(full)}',${x.id},${a.id})">${escapeHtml(a.name)}（${fmtSize(a.size)}）</button>`).join(' ');
+        return `
+        <tr>
+          <td><code>${escapeHtml(x.tag_name || '-')}</code>${x.draft ? ' <span class="pill warn">草稿</span>' : ''}${x.prerelease ? ' <span class="pill">预发布</span>' : ''}</td>
+          <td><strong>${escapeHtml(x.name || x.tag_name || '-')}</strong></td>
+          <td style="max-width:260px"><div class="gh-desc">${escapeHtml((x.body || '').split('\n')[0].slice(0, 120))}</div></td>
+          <td>${x.created_at ? fmtDate(new Date(x.created_at)) : '—'}</td>
+          <td>${assets || '—'}</td>
+          <td style="white-space:nowrap">
+            <button class="btn btn-default btn-sm" onclick="editRelease('${ghEsc(full)}',${x.id})">编辑</button>
+            <button class="btn btn-danger btn-sm" onclick="deleteRelease('${ghEsc(full)}',${x.id},'${ghEsc(x.tag_name || '')}')">删除</button>
+          </td>
+        </tr>`;
+      }).join('')}</tbody></table>`
+      : '<div class="empty">该仓库还没有 Release</div>';
+    const form = `<div style="display:grid;grid-template-columns:1fr;gap:8px;margin-bottom:12px;max-width:640px">
+      <div class="form-row"><label>标签名 *</label><input id="newRelTag" placeholder="例如：v1.0.0" /></div>
+      <div class="form-row"><label>名称</label><input id="newRelName" placeholder="留空则用标签名" /></div>
+      <div class="form-row"><label>说明（Markdown）</label><textarea id="newRelBody" rows="4" placeholder="本次发布改了什么"></textarea></div>
+      <div><button class="btn btn-primary btn-sm" onclick="createRelease('${ghEsc(full)}')"><span class="icon i-plus"></span> 新建 Release</button>
+      <span class="gh-hint" id="newRelMsg" style="margin:0"></span></div>
+    </div>`;
+    body.innerHTML = `<h3 style="font-size:14px;margin:4px 0 8px">Release 列表</h3>${rows}<hr class="gh-sep" />`;
+    // 列表上方插入新建表单（与 Issue tab 同款：innerHTML 放表格，表单 afterbegin 插入）
+    body.insertAdjacentHTML('afterbegin', form);
+  } else if (tab === 'files') {
+    // 代码浏览：只用 contents/{path}?ref=（git/trees 在本实例返回 500，不可靠）。
+    // 返回数组 = 目录；返回对象 = 单文件（Gitea 对文件路径回文件元数据 + base64 content）。
+    const metaR = await window.api.call('GET', `/api/v1/repos/${owner}/${repo}`);
+    const defaultBranch = (metaR?.data?.default_branch) || 'main';
+    const ref = repoFilesRef || defaultBranch;
+    const encPath = repoFilesPath.split('/').filter(Boolean).map(encodeURIComponent).join('/');
+    const r = await window.api.call('GET', `/api/v1/repos/${owner}/${repo}/contents/${encPath}?ref=${encodeURIComponent(ref)}`);
+    if (!r?.ok) {
+      body.innerHTML = `<div class="empty">加载失败：${escapeHtml((r?.data?.message) || r?.error || '')}</div>`;
+      return;
+    }
+    if (!Array.isArray(r.data)) { openFileViewer(full, ref, repoFilesPath, r.data); return; }
+    const entries = r.data;
+    const sorted = entries.slice().sort((a, b) => (a.type === b.type ? String(a.name).localeCompare(String(b.name)) : a.type === 'dir' ? -1 : 1));
+    const crumbs = renderFileCrumbs(full, ref, repoFilesPath);
+    body.innerHTML = `
+      <div class="gh-toolbar" style="margin:0 0 10px;align-items:center;flex-wrap:wrap;gap:8px">
+        <select id="repoFilesRef" onchange="repoFilesSetRef(this.value)" title="切换分支"></select>
+        <input id="repoFilesFilter" placeholder="在当前目录内过滤…" style="width:200px" oninput="repoFilesFilterRows()" />
+        <span class="gh-hint">${escapeHtml(ref)}</span>
+      </div>
+      <div id="repoFilesCrumbs" style="margin-bottom:8px;font-size:13px">${crumbs}</div>
+      <table id="repoFilesTable"><thead><tr><th>名称</th><th>类型</th><th>大小</th></tr></thead>
+      <tbody>${sorted.map(x => `
+        <tr data-name="${escapeHtml(x.name)}" data-type="${x.type}">
+          <td><a href="javascript:void(0)" onclick="repoFilesOpen('${ghEsc(full)}','${ghEsc(ref)}','${ghEsc(x.path)}','${x.type}')">
+            <span class="icon ${x.type === 'dir' ? 'i-folder' : 'i-repo'}"></span> ${escapeHtml(x.name)}</a></td>
+          <td>${x.type === 'dir' ? '目录' : '文件'}</td>
+          <td>${x.type === 'file' ? fmtSize(x.size) : '—'}</td>
+        </tr>`).join('')}</tbody></table>
+      ${sorted.length ? '' : '<div class="empty">空目录</div>'}`;
+    // ref 下拉：懒加载一次分支列表
+    if (!repoFilesBranches.length) {
+      const br = await window.api.call('GET', `/api/v1/repos/${owner}/${repo}/branches?limit=100`);
+      repoFilesBranches = br?.ok ? (br.data || []).map(b => b.name).filter(Boolean) : [defaultBranch];
+    }
+    const refSel = $('repoFilesRef');
+    if (refSel) refSel.innerHTML = repoFilesBranches.map(b =>
+      `<option value="${escapeHtml(b)}" ${b === ref ? 'selected' : ''}>${escapeHtml(b)}</option>`).join('');
   }
 }
 
@@ -2802,6 +2883,195 @@ async function repoHookToggle(fullName, id, active) {
   } else {
     toast('操作失败：' + ((r?.data?.message) || r?.error || ''), false);
   }
+}
+
+// ============== Release 管理 ==============
+
+/** 新建 Release（POST releases，body 带 tag_name；名称留空则用标签名） */
+async function createRelease(full) {
+  const [owner, repo] = full.split('/');
+  const tag = $('newRelTag').value.trim();
+  const msg = $('newRelMsg');
+  if (!tag) { if (msg) msg.textContent = '请填写标签名'; return; }
+  const r = await window.api.call('POST', `/api/v1/repos/${owner}/${repo}/releases`, {
+    tag_name: tag,
+    name: $('newRelName').value.trim() || tag,
+    body: $('newRelBody').value,
+    draft: false,
+    prerelease: false,
+  });
+  if (r?.ok) {
+    toast('Release 已创建', true);
+    setRepoDetailTab('releases');
+  } else {
+    const err = (r?.data?.message) || r?.error || '';
+    if (msg) msg.textContent = '创建失败：' + err;
+    toast('创建失败：' + err, false);
+  }
+}
+
+/** 编辑 Release：用 askText 改名称 + 说明（v1 简化，body 长文本走这里够用） */
+async function editRelease(full, id) {
+  const [owner, repo] = full.split('/');
+  const cur = await window.api.call('GET', `/api/v1/repos/${owner}/${repo}/releases/${id}`);
+  if (!cur?.ok) return toast('读取 Release 失败', false);
+  const rel = cur.data || {};
+  const name = await askText({ title: '编辑 Release 名称', defaultValue: rel.name || '', placeholder: 'Release 名称' });
+  if (name === null) return;
+  const body = await askText({ title: '编辑 Release 说明（Markdown）', defaultValue: rel.body || '', placeholder: '本次发布改了什么' });
+  if (body === null) return;
+  const r = await window.api.call('PATCH', `/api/v1/repos/${owner}/${repo}/releases/${id}`, {
+    name: name.trim() || rel.tag_name,
+    body,
+  });
+  if (r?.ok) { toast('Release 已更新', true); setRepoDetailTab('releases'); }
+  else toast('更新失败：' + ((r?.data?.message) || r?.error || ''), false);
+}
+
+/** 删除 Release（含附件，不可恢复）。requireText 输标签名防误删。 */
+async function deleteRelease(full, id, tag) {
+  if (!(await askConfirm({
+    title: '删除 Release',
+    desc: `删除 ${full} 的 Release ${tag}？附件一并删除，不可恢复。`,
+    okText: '永久删除',
+    danger: true,
+    requireText: tag,
+  }))) return;
+  const [owner, repo] = full.split('/');
+  const r = await window.api.call('DELETE', `/api/v1/repos/${owner}/${repo}/releases/${id}`);
+  if (r?.ok) { toast('Release 已删除', true); setRepoDetailTab('releases'); }
+  else toast('删除失败：' + ((r?.data?.message) || r?.error || ''), false);
+}
+
+/** 下载 Release 附件（走 release:openAsset IPC，主进程改写回环地址后交系统浏览器） */
+async function openReleaseAsset(full, releaseId, assetId) {
+  const r = await window.api.openReleaseAsset(full, assetId);
+  if (!r?.ok) toast('下载失败：' + (r?.error || ''), false);
+}
+
+// ============== 代码浏览（files tab） ==============
+
+/** 切分支：重置到该分支根目录并重渲染 */
+function repoFilesSetRef(v) {
+  repoFilesRef = v;
+  repoFilesPath = '';
+  setRepoDetailTab('files');
+}
+
+/** 当前目录内过滤（纯 DOM，不重渲染） */
+function repoFilesFilterRows() {
+  const q = ($('repoFilesFilter')?.value || '').toLowerCase();
+  document.querySelectorAll('#repoFilesTable tbody tr').forEach(tr => {
+    tr.style.display = (tr.dataset.name || '').toLowerCase().includes(q) ? '' : 'none';
+  });
+}
+
+/** 防目录穿越：path 任一段是 .. 就拒绝 */
+function repoFilesSafe(path) {
+  return !String(path).split('/').some(seg => seg === '..');
+}
+
+/** 打开目录 / 文件。目录 → 更新 path 重渲染；文件 → 取内容进查看器。 */
+async function repoFilesOpen(full, ref, path, type) {
+  if (!repoFilesSafe(path)) return toast('非法路径', false);
+  repoFilesRef = ref;
+  if (type === 'dir') { repoFilesPath = path; setRepoDetailTab('files'); return; }
+  const [owner, repo] = full.split('/');
+  const encPath = path.split('/').filter(Boolean).map(encodeURIComponent).join('/');
+  const r = await window.api.call('GET', `/api/v1/repos/${owner}/${repo}/contents/${encPath}?ref=${encodeURIComponent(ref)}`);
+  if (!r?.ok) return toast('读取失败：' + ((r?.data?.message) || r?.error || ''), false);
+  openFileViewer(full, ref, path, r.data);
+}
+
+/** 文件查看器：文本文件 base64 解码进 <pre>；二进制 / 超大文件给兜底文案。 */
+function openFileViewer(full, ref, path, entry) {
+  const bodyEl = $('repoDetailBody');
+  if (!bodyEl) return;
+  const hasContent = !!entry.content;
+  let text = '';
+  if (hasContent) {
+    try { text = atob(entry.content.replace(/\s/g, '')); }
+    catch { text = '（内容解码失败）'; }
+  }
+  const parent = path.split('/').slice(0, -1).join('/');
+  const escParent = ghEsc(parent);
+  bodyEl.innerHTML = `
+    <div class="gh-toolbar" style="margin:0 0 8px;align-items:center;flex-wrap:wrap;gap:8px">
+      <button class="btn btn-ghost btn-sm" onclick="repoFilesPath='${escParent}';setRepoDetailTab('files')">
+        <span class="icon i-external"></span> 返回目录</button>
+      <code>${escapeHtml(path)}</code>
+      <span class="gh-hint">${fmtSize(entry.size)} · ${escapeHtml(ref)}</span>
+      <button class="btn btn-default btn-sm" onclick="openRepoWeb('${ghEsc(full)}')"><span class="icon i-external"></span> 在 Gitea 打开</button>
+    </div>
+    ${hasContent
+      ? `<pre style="max-height:60vh;overflow:auto;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:10px;font-size:12px;white-space:pre-wrap">${escapeHtml(text)}</pre>`
+      : '<div class="empty">文件过大或为二进制，请在 Gitea Web 查看。</div>'}`;
+}
+
+/** 面包屑：仓库根 / dir / subdir，每段可点回上级 */
+function renderFileCrumbs(full, ref, path) {
+  const segs = String(path).split('/').filter(Boolean);
+  const parts = [`<a href="javascript:void(0)" onclick="repoFilesPath='';setRepoDetailTab('files')">${escapeHtml(full)}</a>`];
+  let acc = '';
+  segs.forEach(s => {
+    acc = acc ? acc + '/' + s : s;
+    const escAcc = ghEsc(acc);
+    parts.push(`<a href="javascript:void(0)" onclick="repoFilesPath='${escAcc}';setRepoDetailTab('files')">${escapeHtml(s)}</a>`);
+  });
+  return parts.join(' / ');
+}
+
+// ============== 软件包（Packages，owner 级） ==============
+let pkgOwnersLoaded = false;
+
+/** 加载软件包列表。owner 下拉懒加载一次（admin/users + config.adminUser 兜底）。 */
+async function loadPackages() {
+  const sel = $('pkgOwnerSel');
+  const body = $('pkgBody');
+  if (!sel || !body) return;
+  if (!pkgOwnersLoaded) {
+    const u = await window.api.call('GET', '/api/v1/admin/users?limit=100');
+    const owners = u?.ok ? (u.data || []).map(x => x.login).filter(Boolean) : [];
+    const admin = config?.adminUser || 'gitadmin';
+    if (!owners.includes(admin)) owners.unshift(admin);
+    sel.innerHTML = owners.map(o => `<option value="${escapeHtml(o)}">${escapeHtml(o)}</option>`).join('');
+    pkgOwnersLoaded = true;
+  }
+  const owner = sel.value;
+  if (!owner) { body.innerHTML = '<div class="empty">没有可选的 owner</div>'; return; }
+  const type = $('pkgTypeSel')?.value || '';
+  const q = type ? `?type=${encodeURIComponent(type)}&limit=100` : '?limit=100';
+  const r = await window.api.call('GET', `/api/v1/packages/${encodeURIComponent(owner)}${q}`);
+  const list = r?.ok ? (r.data || []) : [];
+  if (!r?.ok) { body.innerHTML = `<div class="empty">加载失败：${escapeHtml((r?.data?.message) || r?.error || '')}</div>`; return; }
+  body.innerHTML = list.length ? `<table><thead><tr><th>类型</th><th>包名</th><th>版本</th><th>大小</th><th>创建时间</th><th>操作</th></tr></thead>
+    <tbody>${list.map(x => `
+      <tr>
+        <td><span class="pill">${escapeHtml(x.type || '-')}</span></td>
+        <td><code>${escapeHtml(x.name || '-')}</code></td>
+        <td><code>${escapeHtml(x.version || '-')}</code></td>
+        <td>${fmtSize(x.size)}</td>
+        <td>${x.created_at ? fmtDate(new Date(x.created_at)) : '—'}</td>
+        <td><button class="btn btn-danger btn-sm" onclick="deletePackage('${ghEsc(owner)}','${ghEsc(x.type)}','${ghEsc(x.name)}','${ghEsc(x.version)}')">删除</button></td>
+      </tr>`).join('')}</tbody></table>`
+    : '<div class="empty">该 owner 没有软件包</div>';
+  const msg = $('pkgMsg');
+  if (msg) msg.textContent = `共 ${list.length} 个版本`;
+}
+
+/** 删除某个包版本（owner/type/name/version 四段；requireText 输 version 防误删）。 */
+async function deletePackage(owner, type, name, version) {
+  if (!(await askConfirm({
+    title: '删除软件包版本',
+    desc: `删除 ${owner} 的 ${type} 包 ${name}@${version}？此操作不可恢复。`,
+    okText: '永久删除',
+    danger: true,
+    requireText: version,
+  }))) return;
+  const r = await window.api.call('DELETE',
+    `/api/v1/packages/${encodeURIComponent(owner)}/${encodeURIComponent(type)}/${encodeURIComponent(name)}/${encodeURIComponent(version)}`);
+  if (r?.ok) { toast('已删除', true); loadPackages(); }
+  else toast('删除失败：' + ((r?.data?.message) || r?.error || ''), false);
 }
 
 // ============== 拉取 / 推送镜像编辑 ==============
@@ -5898,7 +6168,7 @@ async function loadGiteaCfg() {
 
 function renderGiteaCfgForm(schema, values) {
   // 分组排序：站点 → 常用 → 安全 → 服务 → 高级
-  const sectionOrder = ['app', 'server', 'repository', 'service', 'mailer', 'webhook', 'attachment', 'lfs', 'session', 'picture', 'api', 'log', 'security', 'other'];
+  const sectionOrder = ['app', 'server', 'repository', 'service', 'mailer', 'actions', 'webhook', 'attachment', 'lfs', 'session', 'picture', 'api', 'log', 'security', 'other'];
   const html = [];
   for (const section of sectionOrder) {
     const keys = schema[section];
