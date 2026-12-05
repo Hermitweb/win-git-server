@@ -323,13 +323,21 @@
          回归门禁：scripts/audit.js「HTML 标签配平 / .page 必须是 .content 直接子元素」。 -->
     <div class="page" id="page-issues">
       <div class="card">
-        <h2><span class="icon i-logs"></span> 全部 Issue <span class="hint"><button class="btn btn-ghost btn-sm" onclick="loadGlobalIssues()"><span class="icon i-restart"></span> 刷新</button></span></h2>
+        <h2><span class="icon i-logs"></span> 全部 Issue <span class="hint"><button class="btn btn-ghost btn-sm" onclick="reloadIssueSource()"><span class="icon i-restart"></span> 刷新</button></span></h2>
+        <div class="gh-tabs" id="issueSourceTabs">
+          <button class="gh-tab active" data-source="local" onclick="setIssueSourceTab('local')">本地库</button>
+          <button class="gh-tab" data-source="github" onclick="setIssueSourceTab('github')">GitHub</button>
+          <button class="gh-tab" data-source="gitee" onclick="setIssueSourceTab('gitee')">Gitee</button>
+        </div>
         <div class="gh-toolbar">
           <div class="search-box">
             <span class="icon i-search"></span>
             <input id="issueFilter" placeholder="按标题 / 仓库筛选…" oninput="renderGlobalIssues()" />
             <button class="clear" title="清空筛选" onclick="this.previousElementSibling.value='';renderGlobalIssues()"><span class="icon i-close"></span></button>
           </div>
+          <label class="gh-hint" id="issueRepoWrap" style="display:none;align-items:center;gap:6px">仓库
+            <select id="issueRepo" onchange="loadGlobalIssues()"></select>
+          </label>
           <label class="gh-hint" style="display:flex;align-items:center;gap:6px">状态
             <select id="issueState" onchange="loadGlobalIssues()">
               <option value="all">全部</option>
@@ -342,8 +350,16 @@
           <tbody id="globalIssueTable"><tr><td colspan="5" class="empty">加载中...</td></tr></tbody></table>
       </div>
       <div class="card">
-        <h2><span class="icon i-mirror"></span> 全部 Pull Request <span class="hint"><button class="btn btn-ghost btn-sm" onclick="loadGlobalPulls()"><span class="icon i-restart"></span> 刷新</button></span></h2>
+        <h2><span class="icon i-mirror"></span> 全部 Pull Request <span class="hint"><button class="btn btn-ghost btn-sm" onclick="reloadPullSource()"><span class="icon i-restart"></span> 刷新</button></span></h2>
+        <div class="gh-tabs" id="pullSourceTabs">
+          <button class="gh-tab active" data-source="local" onclick="setPullSourceTab('local')">本地库</button>
+          <button class="gh-tab" data-source="github" onclick="setPullSourceTab('github')">GitHub</button>
+          <button class="gh-tab" data-source="gitee" onclick="setPullSourceTab('gitee')">Gitee</button>
+        </div>
         <div class="gh-toolbar">
+          <label class="gh-hint" id="pullRepoWrap" style="display:none;align-items:center;gap:6px">仓库
+            <select id="pullRepo" onchange="loadGlobalPulls()"></select>
+          </label>
           <label class="gh-hint" style="display:flex;align-items:center;gap:6px">状态
             <select id="pullState" onchange="loadGlobalPulls()">
               <option value="all">全部</option>

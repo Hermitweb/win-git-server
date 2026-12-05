@@ -2586,6 +2586,17 @@ async function editPushMirror(fullName, remoteName) {
 let globalIssues = [];
 let globalIssuesWhy = ''; // 空表时给用户的原因（服务未启动 / 没仓库 / 旧版聚合为空）
 
+// 三分类来源：local（内网 Gitea）/ github / gitee。GitHub/Gitee 需先选仓库再抓该仓库的 Issue/PR。
+let issueSource = 'local';
+let pullSource = 'local';
+
+// 来源徽章（Issue/PR 页仓库列前缀，区分数据来自哪个端）
+function sourceBadge(source) {
+  if (source === 'github') return '<span class="pill">GitHub</span> ';
+  if (source === 'gitee') return '<span class="pill rec">Gitee</span> ';
+  return '<span class="pill ok">本地</span> ';
+}
+
 // Gitea 1.22 没有全局 /api/v1/issues（1.23+ 才有）：先探测一次，
 // 不可用就按仓库逐个聚合，两种后端都能出数据
 let globalIssuesApi = null;
@@ -2644,19 +2655,58 @@ async function listAllIssuesByStates(states) {
 async function loadGlobalIssues() {
   const state = $('issueState').value; // all / open / closed
   let list = [];
+  if (issueSource === 'github' || issueSource === 'gitee') {
+    // GitHub / Gitee：按选中的仓库抓该仓库的 Issue（避免全账号 N 次请求）
+    const fullName = $('issueRepo')?.value || '';
+    if (!fullName) { globalIssues = []; globalIssuesWhy = '请先在上方选择一个仓库'; renderGlobalIssues(); return; }
+    const api = issueSource === 'github' ? window.api.githubIssues : window.api.giteeIssues;
+    const r = await api({ fullName, state });
+    if (r && r.ok) { globalIssues = r.issues || []; globalIssuesWhy = ''; }
+    else { globalIssues = []; globalIssuesWhy = (r && r.error) || '抓取失败'; }
+    renderGlobalIssues();
+    return;
+  }
   if (await supportsGlobalIssues()) {
     const r = await window.api.call('GET', `/api/v1/issues?state=${state === 'all' ? 'all' : state}&limit=50`);
-    list = r?.ok ? (r.data?.data || []) : [];
+    list = (r?.ok ? (r.data?.data || []) : []).map(x => ({ ...x, source: 'local' }));
   } else {
     // 旧版（1.22）无全局端点：聚合所有仓库（open/closed 分开拉）
     const states = state === 'all' ? ['open', 'closed'] : [state];
-    list = await listAllIssuesByStates(states);
+    list = (await listAllIssuesByStates(states)).map(x => ({ ...x, source: 'local' }));
     if (state !== 'all') list = list.filter(x => x.state === state);
   }
   globalIssues = list;
   globalIssuesWhy = list.length ? '' : await emptyListReason('Issue', { needsRepo: !globalIssuesApi, legacy: !globalIssuesApi });
   renderGlobalIssues();
 }
+
+/** 切换 Issue 来源标签：本地库 / GitHub / Gitee */
+async function setIssueSourceTab(source) {
+  issueSource = source;
+  document.querySelectorAll('#issueSourceTabs .gh-tab')
+    .forEach(b => b.classList.toggle('active', b.dataset.source === source));
+  // GitHub / Gitee 需要先选仓库；本地库查全部内网仓库
+  $('issueRepoWrap').style.display = (source === 'local') ? 'none' : 'flex';
+  if (source !== 'local') await fillIssueRepoSelect(source);
+  loadGlobalIssues();
+}
+
+/** 填充 Issue/PR 的远程仓库下拉（复用 GitHub/Gitee 页已缓存的仓库列表） */
+async function fillIssueRepoSelect(source) {
+  const sel = $('issueRepo');
+  if (!sel) return;
+  sel.innerHTML = '<option value="">加载中…</option>';
+  let repos = [];
+  try {
+    if (source === 'github') { const r = await window.api.githubRepos({ page: 1, perPage: 100 }); repos = (r && r.ok && r.repos) || []; }
+    else { const r = await window.api.giteeRepos({ page: 1, perPage: 100 }); repos = (r && r.ok && r.repos) || []; }
+  } catch { repos = []; }
+  if (!repos.length) { sel.innerHTML = '<option value="">（未登录或没有仓库）</option>'; return; }
+  sel.innerHTML = repos.map(x => `<option value="${ghEsc(x.fullName)}">${ghEsc(x.fullName)}</option>`).join('');
+}
+
+/** 刷新当前选中的 Issue 来源 */
+function reloadIssueSource() { loadGlobalIssues(); }
 
 function renderGlobalIssues() {
   const tbody = $('globalIssueTable');
@@ -2666,16 +2716,22 @@ function renderGlobalIssues() {
     ((x.repo?.full_name || '').toLowerCase().includes(q) || (x.title || '').toLowerCase().includes(q)))
     : globalIssues;
   if (!list.length) { tbody.innerHTML = `<tr><td colspan="5" class="empty">${escapeHtml(globalIssuesWhy || '没有符合条件的 Issue')}</td></tr>`; return; }
-  tbody.innerHTML = list.map(x => `
+  tbody.innerHTML = list.map(x => {
+    const remote = x.source === 'github' || x.source === 'gitee';
+    // 远程 Issue 不能用内网 Gitea API 关闭：操作列给「在 GitHub/Gitee 打开」外链
+    const action = remote
+      ? (x.htmlUrl ? `<a class="btn btn-default btn-sm" href="${ghEsc(x.htmlUrl)}" target="_blank">打开</a>` : '')
+      : `<button class="btn btn-default btn-sm" onclick="toggleGlobalIssue('${ghEsc(x.repo?.full_name || '')}',${x.number})">${x.state === 'open' ? '关闭' : '重开'}</button>`;
+    return `
     <tr>
-      <td><strong>${escapeHtml(x.repo?.full_name || '-')}</strong></td>
+      <td>${sourceBadge(x.source)}<strong>${escapeHtml(x.repo?.full_name || '-')}</strong></td>
       <td>#${x.number}</td>
       <td>${escapeHtml(x.title)}</td>
       <td>${x.pull_request ? '<span class="pill">PR</span>'
         : x.state === 'open' ? '<span class="pill ok">开放</span>' : '<span class="pill">已关闭</span>'}</td>
-      <td><button class="btn btn-default btn-sm" onclick="toggleGlobalIssue('${ghEsc(x.repo?.full_name || '')}',${x.number})">
-        ${x.state === 'open' ? '关闭' : '重开'}</button></td>
-    </tr>`).join('');
+      <td>${action}</td>
+    </tr>`;
+  }).join('');
 }
 
 async function toggleGlobalIssue(fullName, number) {
@@ -2714,36 +2770,83 @@ async function listAllPullsByState(state) {
 async function loadGlobalPulls() {
   let state = $('pullState').value; // all / open / closed / merged
   let list = [];
-  if (await supportsGlobalPulls()) {
+  if (pullSource === 'github' || pullSource === 'gitee') {
+    // GitHub / Gitee：按选中的仓库抓该仓库的 PR
+    const fullName = $('pullRepo')?.value || '';
+    if (!fullName) { renderPullEmpty('请先在上方选择一个仓库'); return; }
+    const api = pullSource === 'github' ? window.api.githubPulls : window.api.giteePulls;
+    const r = await api({ fullName, state: state === 'merged' ? 'all' : state });
+    if (r && r.ok) { list = r.pulls || []; }
+    else { renderPullEmpty((r && r.error) || '抓取失败'); return; }
+    if (state === 'merged') list = list.filter(x => x.merged);
+  } else if (await supportsGlobalPulls()) {
     // 新版：一个请求拉全量，merged 用字段过滤
     const qs = state === 'merged' ? 'state=all&limit=50' : `state=${state === 'all' ? 'all' : state}&limit=50`;
     const r = await window.api.call('GET', `/api/v1/pulls?${qs}`);
-    list = r?.ok ? (r.data?.data || []) : [];
+    list = (r?.ok ? (r.data?.data || []) : []).map(x => ({ ...x, source: 'local' }));
     if (state === 'merged') list = list.filter(x => x.merged);
   } else {
     // 旧版（1.22）：按仓库聚合。per-repo 端点 state=all 一次拉齐（含 merged / closed），
     // 无需 open + closed 两趟
     const q = (state === 'all' || state === 'merged') ? 'all' : state;
-    list = await listAllPullsByState(q);
+    list = (await listAllPullsByState(q)).map(x => ({ ...x, source: 'local' }));
     if (state === 'merged') list = list.filter(x => x.merged);
   }
   const tbody = $('globalPullTable');
   if (!list.length) {
-    const why = await emptyListReason('PR', { needsRepo: !globalPullsApi, legacy: !globalPullsApi });
-    tbody.innerHTML = `<tr><td colspan="5" class="empty">${escapeHtml(why)}</td></tr>`;
+    const why = pullSource === 'local' ? await emptyListReason('PR', { needsRepo: !globalPullsApi, legacy: !globalPullsApi }) : '该仓库没有符合条件的 PR';
+    renderPullEmpty(why);
     return;
   }
-  tbody.innerHTML = list.map(x => `
+  tbody.innerHTML = list.map(x => {
+    const remote = x.source === 'github' || x.source === 'gitee';
+    const action = remote
+      ? (x.htmlUrl ? `<a class="btn btn-default btn-sm" href="${ghEsc(x.htmlUrl)}" target="_blank">打开</a>` : '')
+      : (!x.merged && x.state === 'open'
+        ? `<button class="btn btn-default btn-sm" onclick="closeGlobalPull('${ghEsc(x.repo?.full_name || '')}',${x.number})">关闭</button>` : '');
+    return `
     <tr>
-      <td><strong>${ghEsc(x.repo?.full_name || '-')}</strong></td>
+      <td>${sourceBadge(x.source)}<strong>${ghEsc(x.repo?.full_name || '-')}</strong></td>
       <td>#${x.number}</td>
       <td>${escapeHtml(x.title)}</td>
       <td>${x.merged ? '<span class="pill ok">已合并</span>'
         : x.state === 'open' ? '<span class="pill ok">开放</span>' : '<span class="pill">已关闭</span>'}</td>
-      <td>${!x.merged && x.state === 'open'
-        ? `<button class="btn btn-default btn-sm" onclick="closeGlobalPull('${ghEsc(x.repo?.full_name || '')}',${x.number})">关闭</button>` : ''}</td>
-    </tr>`).join('');
+      <td>${action}</td>
+    </tr>`;
+  }).join('');
 }
+
+function renderPullEmpty(why) {
+  const tbody = $('globalPullTable');
+  if (tbody) tbody.innerHTML = `<tr><td colspan="5" class="empty">${escapeHtml(why || '没有符合条件的 PR')}</td></tr>`;
+}
+
+/** 切换 PR 来源标签：本地库 / GitHub / Gitee */
+async function setPullSourceTab(source) {
+  pullSource = source;
+  document.querySelectorAll('#pullSourceTabs .gh-tab')
+    .forEach(b => b.classList.toggle('active', b.dataset.source === source));
+  $('pullRepoWrap').style.display = (source === 'local') ? 'none' : 'flex';
+  if (source !== 'local') await fillPullRepoSelect(source);
+  loadGlobalPulls();
+}
+
+/** 填充 PR 的远程仓库下拉 */
+async function fillPullRepoSelect(source) {
+  const sel = $('pullRepo');
+  if (!sel) return;
+  sel.innerHTML = '<option value="">加载中…</option>';
+  let repos = [];
+  try {
+    if (source === 'github') { const r = await window.api.githubRepos({ page: 1, perPage: 100 }); repos = (r && r.ok && r.repos) || []; }
+    else { const r = await window.api.giteeRepos({ page: 1, perPage: 100 }); repos = (r && r.ok && r.repos) || []; }
+  } catch { repos = []; }
+  if (!repos.length) { sel.innerHTML = '<option value="">（未登录或没有仓库）</option>'; return; }
+  sel.innerHTML = repos.map(x => `<option value="${ghEsc(x.fullName)}">${ghEsc(x.fullName)}</option>`).join('');
+}
+
+/** 刷新当前选中的 PR 来源 */
+function reloadPullSource() { loadGlobalPulls(); }
 
 async function closeGlobalPull(fullName, number) {
   if (!fullName) return;

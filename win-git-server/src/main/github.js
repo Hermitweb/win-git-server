@@ -361,6 +361,65 @@ async function createRepo(p = {}) {
   return { ok: true, repo: slimRepo(r.data) };
 }
 
+// ============== Issue / PR（供 Issue/PR 页的 GitHub 分类） ==============
+
+/**
+ * 规范化 GitHub issue / pull item 成 Issue/PR 页统一结构。
+ * GitHub 的 /issues 端点会把 PR 也列出来（带 pull_request 键），调用方按需区分。
+ */
+function normIssue(fullName, x) {
+  return {
+    source: 'github',
+    repo: { full_name: fullName },
+    number: x.number,
+    title: x.title,
+    state: x.state,
+    pull_request: !!x.pull_request,
+    htmlUrl: x.html_url || ''
+  };
+}
+
+function normPull(fullName, x) {
+  return {
+    source: 'github',
+    repo: { full_name: fullName },
+    number: x.number,
+    title: x.title,
+    state: x.state,
+    merged: !!x.merged,
+    htmlUrl: x.html_url || ''
+  };
+}
+
+/**
+ * 列出某个 GitHub 仓库的 Issue（含 PR，带 pull_request 标记，渲染层区分）。
+ * @param {{ fullName?: string, state?: string }} [p] state: open / closed / all
+ */
+async function listIssues(p = {}) {
+  const fullName = String(p.fullName || '').trim();
+  const state = String(p.state || 'all');
+  if (!/^[^/\s]+\/[^/\s]+$/.test(fullName)) return { ok: false, error: '仓库全名格式应为 owner/repo' };
+  const rt = await resolveToken();
+  if (!rt.ok) return { ok: false, error: rt.error };
+  const r = await ghReq(rt.token, `/repos/${fullName}/issues?state=${state}&per_page=50`);
+  if (r.kind === 'network') return { ok: false, error: r.error };
+  if (!r.ok) return { ok: false, error: friendlyError(r.status, r.data) };
+  return { ok: true, issues: (r.data || []).map(x => normIssue(fullName, x)) };
+}
+
+/** 列出某个 GitHub 仓库的 Pull Request。 */
+async function listPulls(p = {}) {
+  const fullName = String(p.fullName || '').trim();
+  const state = String(p.state || 'all');
+  if (!/^[^/\s]+\/[^/\s]+$/.test(fullName)) return { ok: false, error: '仓库全名格式应为 owner/repo' };
+  const rt = await resolveToken();
+  if (!rt.ok) return { ok: false, error: rt.error };
+  const r = await ghReq(rt.token, `/repos/${fullName}/pulls?state=${state}&per_page=50`);
+  if (r.kind === 'network') return { ok: false, error: r.error };
+  if (!r.ok) return { ok: false, error: friendlyError(r.status, r.data) };
+  return { ok: true, pulls: (r.data || []).map(x => normPull(fullName, x)) };
+}
+
 // ============== 镜像（走内网 Gitea，自动带上 GitHub 凭据） ==============
 
 /**
@@ -494,7 +553,7 @@ async function authUrl(rawUrl) {
 
 module.exports = {
   login, status, logout,
-  listRepos, createRepo,
+  listRepos, createRepo, listIssues, listPulls,
   mirrorPull, mirrorPush, authUrl,
   resolveToken, appListInstallations, appSave, appJwt, mintInstallationToken,
   giteaReq,
