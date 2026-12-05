@@ -361,25 +361,6 @@ async function createRepo(p = {}) {
   return { ok: true, repo: slimRepo(r.data) };
 }
 
-/**
- * 删除 GitHub 仓库（危险操作，需要 delete_repo 权限；UI 层负责二次确认）。
- * @param {string} fullName owner/repo
- */
-async function deleteRepo(fullName) {
-  const rt = await resolveToken();
-  if (!rt.ok) return { ok: false, error: rt.error };
-  const token = rt.token;
-  if (!/^[^/\s]+\/[^/\s]+$/.test(fullName)) return { ok: false, error: '仓库全名格式应为 owner/repo' };
-  const r = await ghReq(token, `/repos/${fullName}`, { method: 'DELETE' });
-  if (r.kind === 'network') return { ok: false, error: r.error };
-  if (!r.ok) {
-    // 404 之外的删除失败基本都是权限问题（缺 delete_repo / 非管理员）
-    if (r.status === 403) return { ok: false, error: 'Token 权限不足：删除仓库需要 delete_repo 权限（及仓库管理员身份），请重新生成 Token' };
-    return { ok: false, error: friendlyError(r.status, r.data) };
-  }
-  return { ok: true };
-}
-
 // ============== 镜像（走内网 Gitea，自动带上 GitHub 凭据） ==============
 
 /**
@@ -513,7 +494,7 @@ async function authUrl(rawUrl) {
 
 module.exports = {
   login, status, logout,
-  listRepos, createRepo, deleteRepo,
+  listRepos, createRepo,
   mirrorPull, mirrorPush, authUrl,
   resolveToken, appListInstallations, appSave, appJwt, mintInstallationToken,
   giteaReq,

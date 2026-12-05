@@ -3654,7 +3654,6 @@ function renderGhRepos() {
         <button class="btn btn-default btn-sm" title="备份到内网（含私有仓库，默认每 10 分钟自动同步）" onclick="ghPull('${ghEsc(x.fullName)}', this)">拉取</button>
         <button class="btn btn-default btn-sm" title="内网同名仓库 → GitHub（目标不存在会自动创建，提交后自动同步）" onclick="ghPush('${ghEsc(x.fullName)}', this)">推送</button>
         <button class="btn btn-default btn-sm" title="在浏览器打开" onclick="ghOpenRepo('${ghEsc(x.htmlUrl)}')"><span class="icon i-external"></span></button>
-        <button class="btn btn-danger btn-sm" onclick="ghDelete('${ghEsc(x.fullName)}')">删除</button>
       </div></td>
     </tr>`).join('');
 }
@@ -3699,19 +3698,6 @@ async function ghPush(fullName, btn) {
 
 function ghOpenRepo(url) {
   window.api.githubOpen(url).then(r => { if (r && !r.ok) toast(r.error, false); });
-}
-
-async function ghDelete(fullName) {
-  if (!(await askConfirm({
-    title: '删除 GitHub 仓库',
-    desc: `GitHub 上的 ${fullName} 将被永久删除，此操作不可恢复。`,
-    okText: '永久删除',
-    danger: true,
-    requireText: fullName,
-  }))) return;
-  const r = await window.api.githubDeleteRepo(fullName);
-  if (r.ok) { toast(`已删除 ${fullName}`, true); await ghLoadRepos(1); }
-  else toast('删除失败：' + r.error, false);
 }
 
 function ghToggleCreate() {

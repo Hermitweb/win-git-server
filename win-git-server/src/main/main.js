@@ -1458,7 +1458,6 @@ safeHandle('github:status',        ()             => github.status());
 safeHandle('github:logout',        ()             => github.logout());
 safeHandle('github:repos',         (_e, opts)     => github.listRepos(opts || {}));
 safeHandle('github:repos:create',  (_e, p)        => github.createRepo(p || {}));
-safeHandle('github:repos:delete',  (_e, fullName) => github.deleteRepo(fullName));
 safeHandle('github:mirror:pull',   (_e, p)        => github.mirrorPull(p || {}));
 safeHandle('github:mirror:push',   (_e, p)        => github.mirrorPush(p || {}));
 safeHandle('github:authUrl',       async (_e, url) => ({ ok: true, url: await github.authUrl(url) }));

@@ -159,7 +159,6 @@ const api = {
   githubLogout:     ()         => invoke('github:logout'),
   githubRepos:      (opts)     => invoke('github:repos', opts),
   githubCreateRepo: (p)        => invoke('github:repos:create', p),
-  githubDeleteRepo: (fullName) => invoke('github:repos:delete', fullName),
   githubMirrorPull: (p)        => invoke('github:mirror:pull', p),
   githubMirrorPush: (p)        => invoke('github:mirror:push', p),
   githubAuthUrl:    (url)      => invoke('github:authUrl', url),

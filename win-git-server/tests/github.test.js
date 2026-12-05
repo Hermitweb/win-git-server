@@ -194,29 +194,6 @@ test('github: createRepo 成功路径带 private/description', async () => {
   assert.equal(body.description, 'd');
 });
 
-test('github: deleteRepo 403 → 提示缺 delete_repo 权限；404 → 仓库不存在', async () => {
-  store.set('githubToken', TOKEN);
-  setRoutes([{ match: /\/repos\/octocat\/demo$/, status: 403, body: { message: 'Must have admin rights' } }]);
-  let r = await github.deleteRepo('octocat/demo');
-  assert.equal(r.ok, false);
-  assert.match(r.error, /权限不足|delete_repo/);
-
-  setRoutes([{ match: /\/repos\/octocat\/demo$/, status: 404, body: { message: 'Not Found' } }]);
-  r = await github.deleteRepo('octocat/demo');
-  assert.equal(r.ok, false);
-  assert.match(r.error, /不存在/);
-
-  setRoutes([{ match: /\/repos\/octocat\/demo$/, status: 204, body: {} }]);
-  r = await github.deleteRepo('octocat/demo');
-  assert.equal(r.ok, true);
-});
-
-test('github: deleteRepo 拒绝非 owner/repo 格式', async () => {
-  store.set('githubToken', TOKEN);
-  setRoutes([]);
-  assert.equal((await github.deleteRepo('just-a-name')).ok, false);
-  assert.equal(lastCalls.length, 0);
-});
 
 // ============ 镜像 ============
 test('github: mirrorPull / mirrorPush 在 Gitea 未启动时给出可行动的错误', async () => {
