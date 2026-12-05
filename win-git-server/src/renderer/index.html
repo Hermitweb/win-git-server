@@ -72,6 +72,7 @@
     <button class="nav-item" data-page="permissions"><span class="icon i-shield"></span><span class="nav-label">组织与权限</span></button>
     <div class="nav-group">同步</div>
     <button class="nav-item" data-page="mirror"><span class="icon i-mirror"></span><span class="nav-label">GitHub 镜像</span></button>
+    <button class="nav-item" data-page="gitee"><span class="icon i-mirror"></span><span class="nav-label">Gitee 镜像</span></button>
     <button class="nav-item" data-page="mirrorStatus"><span class="icon i-logs"></span><span class="nav-label">镜像同步</span></button>
     <div class="nav-group">基础设施</div>
     <button class="nav-item" data-page="storage"><span class="icon i-storage"></span><span class="nav-label">存储设置</span></button>
@@ -593,6 +594,123 @@
           </p>
         </details>
         <div id="ghWebhookEvents"><p class="gh-hint">尚未收到事件。</p></div>
+      </div>
+    </div>
+
+    <!-- Gitee 镜像（与 GitHub 镜像对等） -->
+    <div class="page" id="page-gitee">
+      <!-- 账号：OAuth2 授权（主路径）/ PAT Token（兜底） -->
+      <div class="card" id="geAccountCard">
+        <h2><span class="icon i-mirror"></span> Gitee 账号</h2>
+        <div id="geExpiredHint" class="gh-hint gh-hint-warn" style="display:none">Token 已过期或失效，请重新登录。</div>
+
+        <!-- 登录（未登录态整体）：OAuth2 授权（推荐） / Token -->
+        <div id="geLoggedOut">
+
+          <!-- 方式一：Gitee OAuth2 授权（推荐） -->
+          <div class="gh-login-panel gh-login-panel-primary">
+            <div class="gh-login-head">
+              <span class="icon i-mirror gh-login-ic"></span>
+              <div class="gh-login-head-text">
+                <div class="gh-login-title">Gitee OAuth2 授权登录 <span class="pill rec">推荐</span></div>
+                <div class="gh-login-desc">浏览器打开 Gitee 授权页 → 确认授权 → 自动回来完成登录 <span class="pill rec" style="margin-left:6px">无需手动粘贴 Token</span></div>
+              </div>
+            </div>
+            <div class="form-row"><label>Client ID</label><input id="geOauthClientId" placeholder="Gitee OAuth 应用的 Client ID" autocomplete="off" /></div>
+            <div class="form-row"><label>Client Secret</label><input id="geOauthClientSecret" type="password" placeholder="Gitee OAuth 应用的 Client Secret" autocomplete="off" /></div>
+            <p class="gh-hint" style="margin:4px 0 0">在 <a href="https://gitee.com/oauth/applications" target="_blank">gitee.com/oauth/applications</a> 创建应用，回调地址填 <code id="geRedirectUri">http://127.0.0.1:3881/gitee/oauth/callback</code>。<button class="btn btn-ghost btn-sm" onclick="geCopyText(document.getElementById('geRedirectUri').textContent)"><span class="icon i-copy"></span> 复制回调地址</button></p>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px">
+              <button class="btn btn-primary" id="geOauthStartBtn" onclick="geOauthStart()"><span class="icon i-play"></span> 开始授权</button>
+              <button class="btn btn-default btn-sm" id="geOauthCancelBtn" onclick="geOauthCancel()" style="display:none">取消</button>
+            </div>
+            <p class="gh-hint" id="geLoginStatus" style="margin:8px 0 0"></p>
+          </div>
+
+          <!-- 方式二：Personal Access Token -->
+          <div class="gh-login-panel" style="margin-top:14px">
+            <div class="gh-login-head">
+              <span class="icon i-lock gh-login-ic gh-login-ic-alt"></span>
+              <div class="gh-login-head-text">
+                <div class="gh-login-title">私人令牌（PAT）登录 <span class="pill" style="font-size:11px">兜底</span></div>
+                <div class="gh-login-desc">无法使用浏览器授权时的备选：粘贴 Gitee 私人令牌（推荐权限 <code>projects</code>）。</div>
+              </div>
+            </div>
+            <div class="form-row" style="margin-top:12px"><label>Token</label><input id="geToken" type="password" placeholder="粘贴 Gitee 私人令牌" autocomplete="off" /><button class="btn btn-ghost btn-sm" type="button" onclick="togglePwdShow('geToken', this)">显示</button></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="btn btn-primary btn-sm" onclick="geLogin()">登录</button>
+              <button class="btn btn-default btn-sm" onclick="geNewTokenPage()"><span class="icon i-external"></span> 去 Gitee 生成令牌</button>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- 登录成功后的账号条 -->
+        <div id="geLoggedIn" style="display:none">
+          <div class="gh-account">
+            <img id="geAvatar" class="gh-avatar" alt="" />
+            <div class="gh-account-info">
+              <div class="gh-account-name" id="geName"></div>
+              <div class="gh-account-login" id="geLoginName"></div>
+            </div>
+            <span id="geUnverified" class="pill warn" style="display:none" title="当前无法连通 Gitee，显示的是本地缓存的账号信息">未验证（离线）</span>
+            <div style="flex:1"></div>
+            <button class="btn btn-default btn-sm" onclick="geRefresh()"><span class="icon i-restart"></span> 刷新</button>
+            <button class="btn btn-danger btn-sm" onclick="geLogout()">登出</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 仓库管理 -->
+      <div class="card" id="geRepoCard" style="display:none">
+        <h2>Gitee 仓库管理</h2>
+        <div class="gh-toolbar">
+          <div class="search-box grow">
+            <span class="icon i-search"></span>
+            <input id="geFilter" placeholder="按名称筛选…" oninput="renderGeRepos()" />
+            <button class="clear" title="清空筛选" onclick="this.previousElementSibling.value='';renderGeRepos()"><span class="icon i-close"></span></button>
+          </div>
+          <button class="btn btn-default" onclick="geToggleCreate()"><span class="icon i-plus"></span> 新建仓库</button>
+          <button class="btn btn-default" onclick="geLoadRepos(1)"><span class="icon i-restart"></span> 刷新列表</button>
+        </div>
+        <div id="geCreateForm" style="display:none">
+          <div class="form-row"><label>仓库名</label><input id="geNewName" placeholder="例如：my-project" /></div>
+          <div class="form-row"><label>描述（可选）</label><input id="geNewDesc" placeholder="一句话说明" /></div>
+          <div class="gh-checks">
+            <label><input type="checkbox" id="geNewPrivate" checked /> 私有仓库</label>
+            <label><input type="checkbox" id="geNewAutoInit" checked /> 初始化 README</label>
+          </div>
+          <div style="display:flex;gap:8px">
+            <button class="btn btn-primary" onclick="geCreateRepo()">在 Gitee 上创建</button>
+            <button class="btn btn-default" onclick="geToggleCreate()">取消</button>
+          </div>
+        </div>
+        <table><thead><tr><th>仓库</th><th>可见性</th><th>语言</th><th>星标</th><th>最近推送</th><th>操作</th></tr></thead>
+          <tbody id="geRepoTable"><tr><td colspan="6" class="empty">加载中...</td></tr></tbody></table>
+        <div id="geMoreWrap" style="display:none;text-align:center;margin-top:10px">
+          <button class="btn btn-default btn-sm" onclick="geLoadRepos(gePage + 1)">加载更多</button>
+        </div>
+      </div>
+
+      <!-- 手动镜像（任意地址） -->
+      <div class="card">
+        <h2>手动镜像（任意 Git 地址）</h2>
+        <div class="form-row"><label>源仓库地址</label><input id="geMirrorSrc" placeholder="https://gitee.com/owner/repo.git" /></div>
+        <div class="form-row"><label>内网仓库名</label><input id="geMirrorName" placeholder="留空则与原仓库同名" /></div>
+        <button class="btn btn-primary" onclick="gePullMirror()">添加拉取镜像</button>
+        <hr class="gh-sep" />
+        <div class="form-row"><label>内网仓库</label><input id="gePushTarget" placeholder="gitadmin/my-project" /></div>
+        <div class="form-row"><label>目标地址</label><input id="gePushDest" placeholder="https://gitee.com/you/repo.git" /></div>
+        <button class="btn btn-primary" onclick="gePushMirror()">添加推送镜像</button>
+        <hr class="gh-sep" />
+        <div class="form-row">
+          <label>默认同步间隔</label>
+          <input id="cfgGeMirrorPullInt" placeholder="10m" style="width:80px" />
+          <span class="gh-hint" style="margin:0">拉取</span>
+          <input id="cfgGeMirrorPushInt" placeholder="8h" style="width:80px" />
+          <span class="gh-hint" style="margin:0">推送</span>
+          <button class="btn btn-default btn-sm" onclick="saveGeMirrorIntervals()">保存默认间隔</button>
+        </div>
+        <p class="gh-hint" style="margin:4px 0 0">目标为 gitee.com 且已登录时，推送地址会自动附带访问凭据；其他 Git 服务请自行在地址中带凭据。</p>
       </div>
     </div>
 

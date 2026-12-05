@@ -27,6 +27,8 @@ const updater = require('./updater');
 const github = require('./github');
 const githubOauth = require('./github-oauth');
 const githubWebhook = require('./github-webhook');
+const gitee = require('./gitee');
+const giteeOauth = require('./gitee-oauth');
 const storageInfo = require('./storage-info');
 const api = require('../shared/api');
 
@@ -967,6 +969,14 @@ function emitGithubEvent(event, payload) {
 githubOauth.onEvent((event, payload) => emitGithubEvent(event, payload));
 githubWebhook.onEvent((event, payload) => emitGithubEvent(event, payload));
 
+// Gitee 接入事件广播（OAuth 授权进度）
+function emitGiteeEvent(event, payload) {
+  if (win && !win.isDestroyed()) {
+    win.webContents.send('gitee:event', { event, payload });
+  }
+}
+giteeOauth.onEvent((event, payload) => emitGiteeEvent(event, payload));
+
 // ============== 网络 / 防火墙 ==============
 const network = require('./network');
 
@@ -1481,6 +1491,26 @@ safeHandle('github:app:listInstallations', (_e, p) => github.appListInstallation
 safeHandle('github:app:save',     (_e, p)   => github.appSave(p || {}));
 safeHandle('github:webhook:save', (_e, p)   => saveWebhookConfig(p || {}));
 safeHandle('github:webhook:status', ()      => ({ ok: true, ...githubWebhook.status() }));
+
+// ============== Gitee 接入（与 GitHub 对等：PAT / OAuth2 + 双向镜像） ==============
+safeHandle('gitee:login',          (_e, token)    => gitee.login(token));
+safeHandle('gitee:status',         ()             => gitee.status());
+safeHandle('gitee:logout',         ()             => gitee.logout());
+safeHandle('gitee:repos',          (_e, opts)     => gitee.listRepos(opts || {}));
+safeHandle('gitee:repos:create',   (_e, p)        => gitee.createRepo(p || {}));
+safeHandle('gitee:mirror:pull',    (_e, p)        => gitee.mirrorPull(p || {}));
+safeHandle('gitee:mirror:push',    (_e, p)        => gitee.mirrorPush(p || {}));
+safeHandle('gitee:authUrl',        async (_e, url) => ({ ok: true, url: await gitee.authUrl(url) }));
+safeHandle('gitee:open', async (_e, url) => {
+  // 只放行 gitee.com 的页面链接，防任意 URL 外开
+  if (!/^https:\/\/gitee\.com\/[A-Za-z0-9._\-/?=&%]+$/.test(String(url || ''))) {
+    return { ok: false, error: '仅允许打开 gitee.com 链接' };
+  }
+  await shell.openExternal(url);
+  return { ok: true };
+});
+safeHandle('gitee:oauth:start',    ()        => giteeOauth.start());
+safeHandle('gitee:oauth:cancel',   ()        => giteeOauth.cancel());
 
 /** Webhook 配置保存：走 store 直写（Secret 留空 = 不修改）+ 监听器收敛。
  *  监听启动失败（如端口被占）时 ok:false + error，但配置本身已保存。 */

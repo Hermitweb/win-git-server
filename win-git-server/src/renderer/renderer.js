@@ -387,6 +387,7 @@ function gotoPage(p) {
   if (p === 'storage') { checkNas(); loadStorageInfo(); }
   if (p === 'users') loadUsers();
   if (p === 'mirror') loadGithub();
+  if (p === 'gitee') loadGitee();
   if (p === 'ai') loadAiPage();
   if (p === 'backup') loadBackups();
   if (p === 'logs') loadLogs();
@@ -3776,6 +3777,317 @@ async function pushMirror() {
   if (r.ok) toast('推送镜像已添加，提交后自动同步', true);
   else toast('失败：' + ((r.data && r.data.message) || r.error || ''), false);
 }
+
+// ============== Gitee 镜像（与 GitHub 对等） ==============
+let geRepos = [];
+let gePage = 1;
+let geHasMore = false;
+
+function geCopyText(t) {
+  const s = String(t || '').trim();
+  if (!s) return;
+  navigator.clipboard.writeText(s).then(() => toast('已复制：' + s, true)).catch(() => toast('复制失败，请手动选择复制', false));
+}
+
+function geLoginStatusHTML(html) {
+  const st = document.getElementById('geLoginStatus');
+  if (st) st.innerHTML = html;
+}
+
+async function loadGitee() {
+  $('geExpiredHint').style.display = 'none';
+  const pi = $('cfgGeMirrorPullInt'); if (pi && !pi.value) pi.value = config.giteePullMirrorInterval || '10m';
+  const po = $('cfgGeMirrorPushInt'); if (po && !po.value) po.value = config.giteePushMirrorInterval || '8h';
+  const st = await window.api.giteeStatus();
+  if (!st || !st.ok) {
+    $('geLoggedOut').style.display = '';
+    $('geLoggedIn').style.display = 'none';
+    $('geRepoCard').style.display = 'none';
+    return toast('Gitee 状态获取失败：' + ((st && st.error) || ''), false);
+  }
+  if (st.loggedIn) {
+    renderGeAccount(st.user, st.unverified);
+    $('geLoggedOut').style.display = 'none';
+    $('geLoggedIn').style.display = '';
+    $('geRepoCard').style.display = '';
+    await geLoadRepos(1);
+  } else {
+    if (st.expired) $('geExpiredHint').style.display = '';
+    $('geLoggedOut').style.display = '';
+    $('geLoggedIn').style.display = 'none';
+    $('geRepoCard').style.display = 'none';
+  }
+}
+
+/** 保存 Gitee 镜像默认同步间隔 */
+async function saveGeMirrorIntervals() {
+  const pull = $('cfgGeMirrorPullInt').value.trim() || '10m';
+  const push = $('cfgGeMirrorPushInt').value.trim() || '8h';
+  const bad = (v) => !/^(\d+\s*[smhd])+$/i.test(v);
+  if (bad(pull) || bad(push)) return toast('间隔格式：10m / 1h / 8h / 24d 等（数字+单位）', false);
+  const r = await window.api.setConfig({ giteePullMirrorInterval: pull, giteePushMirrorInterval: push });
+  if (r && !r.ok) return toast('保存失败：' + (r.error || '未知错误'), false);
+  config.giteePullMirrorInterval = pull;
+  config.giteePushMirrorInterval = push;
+  toast(`默认间隔已保存：拉取 ${pull} / 推送 ${push}`, true);
+}
+
+function renderGeAccount(user, unverified) {
+  const img = $('geAvatar');
+  if (user && user.avatarData) { img.src = user.avatarData; img.style.visibility = ''; }
+  else { img.removeAttribute('src'); img.style.visibility = 'hidden'; }
+  $('geName').textContent = user ? (user.name || user.login) : '';
+  $('geLoginName').textContent = user ? '@' + user.login : '';
+  $('geUnverified').style.display = unverified ? '' : 'none';
+}
+
+async function geLogin() {
+  const btns = [...document.querySelectorAll('#geLoggedOut .btn')];
+  const token = $('geToken').value.trim();
+  clearFieldErr('geToken');
+  if (!token) { fieldErr('geToken', '请先粘贴 Token'); return; }
+  btns.forEach(b => { b.disabled = true; });
+  const primary = btns[0];
+  if (primary) primary.textContent = '验证中…';
+  toast('正在验证 Token（首次约 1-5 秒）…');
+  let r;
+  try { r = await window.api.giteeLogin(token); }
+  catch (e) { r = { ok: false, error: e.message || String(e) }; }
+  btns.forEach(b => { b.disabled = false; });
+  if (primary) primary.textContent = '登录';
+  if (r.ok) {
+    $('geToken').value = '';
+    toast(`已登录 Gitee：@${r.user.login}`, true);
+    await loadGitee();
+  } else {
+    toast('登录失败：' + (r.error || '未知错误'), false);
+  }
+}
+
+async function geLogout() {
+  if (!(await askConfirm({ title: '退出 Gitee 登录', desc: '本地保存的 Gitee Token 将被清除。', okText: '退出', danger: true }))) return;
+  await window.api.giteeLogout();
+  toast('已退出 Gitee 账号', true);
+  await loadGitee();
+}
+
+async function geRefresh() { await loadGitee(); }
+
+function geNewTokenPage() {
+  window.api.giteeOpen('https://gitee.com/profile/personal_access_tokens');
+}
+
+async function geLoadRepos(page) {
+  const tbody = $('geRepoTable');
+  if (page === 1) tbody.innerHTML = '<tr><td colspan="6" class="empty">加载中...</td></tr>';
+  const r = await window.api.giteeRepos({ page, perPage: 20 });
+  if (!r || !r.ok) { tbody.innerHTML = `<tr><td colspan="6" class="empty">${ghEsc((r && r.error) || '加载失败')}</td></tr>`; return; }
+  geRepos = page === 1 ? r.repos : geRepos.concat(r.repos);
+  gePage = page;
+  geHasMore = !!r.hasMore;
+  renderGeRepos();
+}
+
+function renderGeRepos() {
+  const q = ($('geFilter').value || '').trim().toLowerCase();
+  const list = q ? geRepos.filter(x => x.fullName.toLowerCase().includes(q)) : geRepos;
+  const tbody = $('geRepoTable');
+  $('geMoreWrap').style.display = geHasMore && !q ? '' : 'none';
+  if (!list.length) {
+    tbody.innerHTML = `<tr><td colspan="6" class="empty">${q ? '没有匹配的仓库'
+      : '账号下还没有仓库——点上方「+ 新建仓库」即可创建，或用下方「手动镜像」把任意 Git 地址拉到内网'}</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = list.map(x => `
+    <tr>
+      <td><strong>${ghEsc(x.fullName)}</strong>${x.description ? `<div class="gh-desc">${ghEsc(x.description)}</div>` : ''}</td>
+      <td>${x.private ? '<span class="pill warn">私有</span>' : '<span class="pill ok">公开</span>'}</td>
+      <td>${ghEsc(x.language || '—')}</td>
+      <td>${x.stars}</td>
+      <td>${x.pushedAt ? ghEsc(x.pushedAt.slice(0, 10)) : '—'}</td>
+      <td><div class="gh-actions">
+        <button class="btn btn-default btn-sm" title="备份到内网（含私有仓库，默认每 10 分钟自动同步）" onclick="gePull('${ghEsc(x.fullName)}', this)">拉取</button>
+        <button class="btn btn-default btn-sm" title="内网同名仓库 → Gitee（目标不存在会自动创建，提交后自动同步）" onclick="gePush('${ghEsc(x.fullName)}', this)">推送</button>
+        <button class="btn btn-default btn-sm" title="在浏览器打开" onclick="geOpenRepo('${ghEsc(x.htmlUrl)}')"><span class="icon i-external"></span></button>
+      </div></td>
+    </tr>`).join('');
+}
+
+async function gePull(fullName, btn) {
+  const info = geRepos.find(x => x.fullName === fullName);
+  if (btn) { btn.disabled = true; btn.textContent = '拉取中…'; }
+  toast('正在创建拉取镜像…');
+  try {
+    const r = await window.api.giteeMirrorPull({
+      cloneUrl: info ? info.cloneUrl : `https://gitee.com/${fullName}.git`,
+      name: fullName.split('/')[1],
+      isPrivate: info ? info.private : true
+    });
+    if (r.ok) {
+      toast(`拉取镜像已创建：内网 ${r.repo}（每 10 分钟自动同步）`, true);
+      loadMirrorSync();
+    } else {
+      toast('失败：' + r.error, false);
+    }
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '拉取'; }
+  }
+}
+
+async function gePush(fullName, btn) {
+  if (btn) { btn.disabled = true; btn.textContent = '推送中…'; }
+  toast('正在配置推送镜像…');
+  try {
+    const r = await window.api.giteeMirrorPush({ fullName });
+    if (r.ok) {
+      toast(`推送镜像已就绪：内网 ${r.local} → ${r.remote}（提交后自动同步）`, true);
+      loadMirrorSync();
+    } else {
+      toast('失败：' + r.error, false);
+    }
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '推送'; }
+  }
+}
+
+function geOpenRepo(url) {
+  window.api.giteeOpen(url).then(r => { if (r && !r.ok) toast(r.error, false); });
+}
+
+function geToggleCreate() {
+  const f = $('geCreateForm');
+  f.style.display = f.style.display === 'none' ? '' : 'none';
+}
+
+async function geCreateRepo() {
+  const name = $('geNewName').value.trim();
+  clearFieldErr('geNewName');
+  if (!name) { fieldErr('geNewName', '请填写仓库名'); return; }
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) {
+    fieldErr('geNewName', 'Gitee 仓库名只能用字母 / 数字开头，可含 . _ -');
+    return;
+  }
+  const r = await window.api.giteeCreateRepo({
+    name,
+    isPrivate: $('geNewPrivate').checked,
+    description: $('geNewDesc').value.trim(),
+    autoInit: $('geNewAutoInit').checked
+  });
+  if (r.ok) {
+    toast(`Gitee 仓库 ${r.repo.fullName} 已创建`, true);
+    $('geNewName').value = '';
+    $('geNewDesc').value = '';
+    geToggleCreate();
+    await geLoadRepos(1);
+  } else {
+    toast('创建失败：' + r.error, false);
+  }
+}
+
+// ---- Gitee 手动镜像（任意地址） ----
+async function gePullMirror() {
+  const src = $('geMirrorSrc').value.trim();
+  if (!src) return toast('请填写源仓库地址', false);
+  const interval = $('cfgGeMirrorPullInt').value.trim() || '10m';
+  const m = src.match(/^https:\/\/gitee\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/);
+  if (m) {
+    const r = await window.api.giteeMirrorPull({
+      cloneUrl: src,
+      name: $('geMirrorName').value.trim() || m[2],
+      isPrivate: true,
+      interval
+    });
+    if (r.ok) toast(`拉取镜像已添加：内网 ${r.repo}，${interval} 内首次同步`, true);
+    else toast('失败：' + r.error, false);
+    return;
+  }
+  const r = await window.api.call('POST', '/api/v1/repos/migrate', {
+    clone_addr: src,
+    repo_name: $('geMirrorName').value || undefined,
+    mirror: true, mirror_interval: interval, private: true
+  });
+  if (r.ok) toast(`拉取镜像已添加，${interval} 内自动同步`, true);
+  else toast('失败：' + ((r.data && r.data.message) || r.error || ''), false);
+}
+
+async function gePushMirror() {
+  const [owner, repo] = $('gePushTarget').value.split('/').map(s => s.trim());
+  clearFieldErr('gePushTarget');
+  if (!owner || !repo) {
+    fieldErr('gePushTarget', '请填 owner/repo 格式，例如 myteam/myrepo');
+    return;
+  }
+  const dest = $('gePushDest').value.trim();
+  if (!dest) return toast('请填写目标地址', false);
+  const interval = $('cfgGeMirrorPushInt').value.trim() || '8h';
+  // gitee.com 目标且已登录时，主进程会把凭据嵌进地址（私有仓库也能推）
+  const auth = await window.api.giteeAuthUrl(dest);
+  const url = (auth && auth.ok) ? auth.url : dest;
+  const r = await window.api.call('POST', `/api/v1/repos/${owner}/${repo}/push_mirrors`, {
+    interval, remote_address: url, sync_on_commit: true, push_update: true
+  });
+  if (r.ok) toast('推送镜像已添加，提交后自动同步', true);
+  else toast('失败：' + ((r.data && r.data.message) || r.error || ''), false);
+}
+
+// ---- Gitee OAuth2 授权（授权码流程） ----
+function geOauthStart() {
+  const clientId = $('geOauthClientId').value.trim();
+  const clientSecret = $('geOauthClientSecret').value.trim();
+  clearFieldErr('geOauthClientId'); clearFieldErr('geOauthClientSecret');
+  if (!clientId || !clientSecret) {
+    if (!clientId) fieldErr('geOauthClientId', '请填写 Client ID');
+    if (!clientSecret) fieldErr('geOauthClientSecret', '请填写 Client Secret');
+    return;
+  }
+  // 先把凭据存起来（gitee-oauth.js 从 store 读），再发起授权
+  window.api.setConfig({ giteeOauthClientId: clientId, giteeOauthClientSecret: clientSecret }).then(() => {
+    return window.api.giteeOauthStart();
+  }).then((r) => {
+    if (r && !r.ok) { geLoginStatusHTML(ghEsc(r.error || '发起授权失败')); return; }
+    geOauthWaiting();
+  }).catch((e) => geLoginStatusHTML(ghEsc(e.message || '发起授权失败')));
+}
+
+function geOauthWaiting() {
+  $('geOauthStartBtn').disabled = true;
+  $('geOauthCancelBtn').style.display = '';
+  geLoginStatusHTML('浏览器已打开 Gitee 授权页，确认授权后自动回来完成登录…');
+}
+
+function geOauthCancel() {
+  window.api.giteeOauthCancel();
+  $('geOauthStartBtn').disabled = false;
+  $('geOauthCancelBtn').style.display = 'none';
+  geLoginStatusHTML('已取消授权。');
+}
+
+// Gitee OAuth 事件（waiting / success / error / timeout / cancelled）
+window.api.onGiteeEvent(({ event, payload }) => {
+  switch (event) {
+    case 'waiting':
+      geOauthWaiting();
+      break;
+    case 'success':
+      $('geOauthStartBtn').disabled = false;
+      $('geOauthCancelBtn').style.display = 'none';
+      geLoginStatusHTML('');
+      toast(`Gitee 授权成功：@${payload.user && payload.user.login}`, true);
+      loadGitee();
+      break;
+    case 'error':
+    case 'timeout':
+      $('geOauthStartBtn').disabled = false;
+      $('geOauthCancelBtn').style.display = 'none';
+      geLoginStatusHTML(ghEsc((payload && payload.msg) || '授权失败'));
+      break;
+    case 'cancelled':
+      $('geOauthStartBtn').disabled = false;
+      $('geOauthCancelBtn').style.display = 'none';
+      geLoginStatusHTML('已取消授权。');
+      break;
+  }
+});
 
 // ============== AI 集成 ==============
 async function loadAiPage() {

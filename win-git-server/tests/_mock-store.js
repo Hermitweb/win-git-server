@@ -54,6 +54,12 @@ const schema = {
   githubWebhookPort: { type: 'number', default: 8399 },
   githubWebhookEnabled: { type: 'boolean', default: false },
   githubWebhookAutoSync: { type: 'boolean', default: true },
+  giteePullMirrorInterval: { type: 'string', default: '10m' },
+  giteePushMirrorInterval: { type: 'string', default: '8h' },
+  giteeToken: { type: 'string', default: '' },
+  giteeUser: { type: 'string', default: '' },
+  giteeOauthClientId: { type: 'string', default: '' },
+  giteeOauthClientSecret: { type: 'string', default: '' },
   // 管理员
   adminUser: { type: 'string', default: 'gitadmin' },
   adminPassword: { type: 'string', default: '' },

@@ -181,6 +181,24 @@ const api = {
     return () => ipcRenderer.removeListener('github:event', handler);
   },
 
+  // ===== Gitee 账号（PAT / OAuth2）+ 仓库管理 + 双向镜像 =====
+  giteeLogin:      (token)    => invoke('gitee:login', token),
+  giteeStatus:     ()         => invoke('gitee:status'),
+  giteeLogout:     ()         => invoke('gitee:logout'),
+  giteeRepos:      (opts)     => invoke('gitee:repos', opts),
+  giteeCreateRepo: (p)        => invoke('gitee:repos:create', p),
+  giteeMirrorPull: (p)        => invoke('gitee:mirror:pull', p),
+  giteeMirrorPush: (p)        => invoke('gitee:mirror:push', p),
+  giteeAuthUrl:    (url)      => invoke('gitee:authUrl', url),
+  giteeOpen:       (url)      => invoke('gitee:open', url),
+  giteeOauthStart:  ()        => invoke('gitee:oauth:start'),
+  giteeOauthCancel: ()        => invoke('gitee:oauth:cancel'),
+  onGiteeEvent: (cb) => {
+    const handler = (_e, d) => cb(d);
+    ipcRenderer.on('gitee:event', handler);
+    return () => ipcRenderer.removeListener('gitee:event', handler);
+  },
+
   // ===== MCP 集成 =====
   mcpStatus:  () => invoke('mcp:status'),
   mcpConfig:  () => invoke('mcp:config'),

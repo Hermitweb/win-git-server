@@ -89,6 +89,15 @@ const schema = {
   githubWebhookEnabled:    { type: 'boolean', default: false },
   githubWebhookAutoSync:   { type: 'boolean', default: true },
 
+  // Gitee 镜像（与 GitHub 对等：PAT / OAuth2 + 双向镜像）
+  // 敏感项 giteeToken / giteeOauthClientSecret 在 secret-store SECRET_FIELDS 里加密落盘
+  giteePullMirrorInterval:  { type: 'string', default: '10m' },
+  giteePushMirrorInterval:  { type: 'string', default: '8h' },
+  giteeToken:               { type: 'string', default: '' },
+  giteeUser:                { type: 'string', default: '' },
+  giteeOauthClientId:       { type: 'string', default: '' },
+  giteeOauthClientSecret:   { type: 'string', default: '' },
+
   // 管理员
   // 注意：Gitea 1.22 起 "admin" 是保留用户名，建号会报 name is reserved，
   // 所以默认用 gitadmin（bootstrap 里还有一层保留字兜底）。

@@ -69,9 +69,12 @@ test('SECRET_FIELDS 覆盖全部敏感字段（含 pgSuperPassword / githubToken
   // githubToken = GitHub PAT，等价于账号凭据，同样不能明文
   // githubOauthClientSecret / githubAppPrivateKey / githubAppClientSecret / githubWebhookSecret =
   // OAuth Secret / GitHub App 私钥与 Secret / Webhook 签名密钥，同为账号级凭据
+  // giteeToken = Gitee PAT/OAuth access_token；giteeOauthClientSecret = Gitee OAuth Secret，
+  // 同为账号级凭据，与 githubToken / githubOauthClientSecret 对等，不能明文
   assert.deepEqual(secret.SECRET_FIELDS.sort(),
-    ['adminPassword', 'giteaApiToken', 'githubAppClientSecret', 'githubAppPrivateKey',
-     'githubOauthClientSecret', 'githubToken', 'githubWebhookSecret', 'pgPassword', 'pgSuperPassword']);
+    ['adminPassword', 'giteaApiToken', 'giteeOauthClientSecret', 'giteeToken',
+     'githubAppClientSecret', 'githubAppPrivateKey', 'githubOauthClientSecret',
+     'githubToken', 'githubWebhookSecret', 'pgPassword', 'pgSuperPassword']);
 });
 
 test('isAvailable 在测试环境（无 electron）返回 false', () => {
