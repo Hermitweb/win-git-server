@@ -89,12 +89,22 @@ const apiCalls = extractApiCalls(renderer);
 // 测试
 // ============================================================
 
-test('AUDIT: 9 个 nav 页面（dashboard + repos + users + mirror + storage + giteaCfg + ai + backup + logs + settings）', () => {
-  const expected = ['dashboard', 'repos', 'users', 'mirror', 'storage', 'giteaCfg', 'ai', 'backup', 'logs', 'settings'];
+test('AUDIT: nav 页面齐全（dashboard + repos + mirror + storage + giteaCfg + ai + backup + logs + settings）', () => {
+  const expected = ['dashboard', 'repos', 'mirror', 'storage', 'giteaCfg', 'ai', 'backup', 'logs', 'settings'];
   for (const e of expected) {
     assert.ok(navItems.some(n => n.page === e), `缺少 nav: ${e}`);
   }
-  assert.ok(navItems.length >= 10, `nav 数量不足：${navItems.length}`);
+  assert.ok(navItems.length >= 9, `nav 数量不足：${navItems.length}`);
+});
+
+test('AUDIT: 成员与权限入口已隐藏（users/permissions 不在侧栏，但 page 容器保留）', () => {
+  // 个人内网库场景用不上用户/组织管理，入口从侧栏摘掉；页面 HTML 与 renderer 函数
+  // 保留，需要时把 nav-item 加回即可。这里守住「别误删 page 容器」。
+  assert.ok(!navItems.some(n => n.page === 'users'), 'users 仍在侧栏（应已隐藏）');
+  assert.ok(!navItems.some(n => n.page === 'permissions'), 'permissions 仍在侧栏（应已隐藏）');
+  for (const p of ['users', 'permissions']) {
+    assert.ok(pageIds.includes(p), `page-${p} 容器被误删（隐藏入口不等于删页面）`);
+  }
 });
 
 test('AUDIT: 每个 nav 都有对应 page 容器', () => {

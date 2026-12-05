@@ -881,28 +881,23 @@ async function doGlobalSearch() {
   const host = $('globalSearchResults');
   if (!q) { if (host) host.innerHTML = '<div class="empty" style="padding:14px">输入开始搜索…</div>'; return; }
 
-  // 三路并发：仓库 / 用户 / 开放 Issue（limit 取前 50 就够筛选）
+  // 两路并发：仓库 / 开放 Issue（limit 取前 50 就够筛选）
   // 旧版 Gitea 无全局 /api/v1/issues：先探测再选请求，聚合回退
-  const [reposR, usersR, issuesR] = await Promise.all([
+  // 用户结果已摘（成员与权限入口隐藏，跳 users 页会落到隐藏页），也不再打 /admin/users。
+  const [reposR, issuesR] = await Promise.all([
     window.api.call('GET', '/api/v1/repos/search?q=' + encodeURIComponent(q) + '&limit=20'),
-    window.api.call('GET', '/api/v1/admin/users'),
     (await supportsGlobalIssues())
       ? window.api.call('GET', '/api/v1/issues?state=all&limit=50')
       : { ok: true, data: { data: await listAllIssuesByStates(['open']) } }
   ]);
 
   const repoList = (reposR?.ok ? reposR.data?.data : []) || [];
-  const userList = (usersR?.ok ? usersR.data : []) || [];
   const issueList = (issuesR?.ok ? (issuesR.data?.data || []) : []) || [];
 
   const rows = [];
   repoList.filter(r => (r.full_name || '').toLowerCase().includes(q)).slice(0, 8)
     .forEach(r => rows.push({ kind: 'repo', title: r.full_name, sub: r.description || '',
       go: () => { closeGlobalSearch(); openRepoDetail(r.full_name); } }));
-  userList.filter(u => (u.login || '').toLowerCase().includes(q) || (u.email || '').toLowerCase().includes(q))
-    .slice(0, 5)
-    .forEach(u => rows.push({ kind: 'user', title: u.login, sub: `${u.email || ''}${u.is_admin ? '（管理员）' : ''}`,
-      go: () => { closeGlobalSearch(); gotoPage('users'); } }));
   issueList.filter(i => (i.title || '').toLowerCase().includes(q) || (i.repo?.full_name || '').toLowerCase().includes(q))
     .slice(0, 8)
     .forEach(i => rows.push({ kind: 'issue', title: `#${i.number} ${i.title}`, sub: i.repo?.full_name || '',
@@ -912,7 +907,7 @@ async function doGlobalSearch() {
     host.innerHTML = '<div class="empty" style="padding:14px">没有匹配「' + ghEsc(q) + '」</div>';
     return;
   }
-  const label = { repo: '仓库', user: '用户', issue: 'Issue' };
+  const label = { repo: '仓库', issue: 'Issue' };
   host.innerHTML = rows.map((r, i) =>
     `<div data-i="${i}" style="display:flex;gap:10px;padding:9px 14px;cursor:pointer;border-bottom:1px solid var(--border);font-size:13px">
       <span class="pill" style="min-width:44px;text-align:center">${label[r.kind]}</span>
