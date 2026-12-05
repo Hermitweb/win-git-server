@@ -39,6 +39,8 @@ const schema = {
   // 镜像
   githubPullMirrorInterval: { type: 'string', default: '10m' },
   githubPushMirrorInterval: { type: 'string', default: '8h' },
+  // 出网代理（兜底）：非空时注入 Gitea 进程 env，让内部 git clone 走代理
+  gitProxyUrl: { type: 'string', default: '' },
   // GitHub 接入
   githubToken: { type: 'string', default: '' },
   githubUser: { type: 'string', default: '' },

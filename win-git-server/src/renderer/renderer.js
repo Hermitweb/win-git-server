@@ -3614,6 +3614,7 @@ async function loadGithub() {
   // 默认同步间隔（新建拉取/推送镜像用；可保存为长期默认）
   const pi = $('cfgMirrorPullInt'); if (pi && !pi.value) pi.value = config.githubPullMirrorInterval || '10m';
   const po = $('cfgMirrorPushInt'); if (po && !po.value) po.value = config.githubPushMirrorInterval || '8h';
+  const gp = $('cfgGitProxy'); if (gp && !gp.value) gp.value = config.gitProxyUrl || '';
   const st = await window.api.githubStatus();
   if (!st || !st.ok) {
     $('ghLoggedOut').style.display = '';
@@ -3646,6 +3647,25 @@ async function saveMirrorIntervals() {
   config.githubPullMirrorInterval = pull;
   config.githubPushMirrorInterval = push;
   toast(`默认间隔已保存：拉取 ${pull} / 推送 ${push}`, true);
+}
+
+/**
+ * 保存出网代理（兜底）。GitHub / Gitee 两页共用同一个 gitProxyUrl，
+ * 传入各自的输入框 id。留空 = 直连（清空代理）。
+ * 只在 spawn Gitea 时读取，改完需重启 Gitea 才对镜像拉取生效。
+ */
+async function saveGitProxy(inputId) {
+  const el = $(inputId || 'cfgGitProxy');
+  const url = (el ? el.value : '').trim();
+  if (url && !/^https?:\/\//i.test(url)) {
+    return toast('代理格式应为 http://127.0.0.1:7890（以 http:// 或 https:// 开头）', false);
+  }
+  const r = await window.api.setConfig({ gitProxyUrl: url });
+  if (r && !r.ok) return toast('保存失败：' + (r.error || '未知错误'), false);
+  config.gitProxyUrl = url;
+  // 两页输入框同步成同一值
+  ['cfgGitProxy', 'cfgGeGitProxy'].forEach(id => { const e = $(id); if (e) e.value = url; });
+  toast(url ? `出网代理已保存：${url}（重启 Gitea 后对镜像拉取生效）` : '出网代理已清空（直连，重启 Gitea 生效）', true);
 }
 
 function renderGhAccount(user, unverified, appMode) {
@@ -3910,6 +3930,7 @@ async function loadGitee() {
   $('geExpiredHint').style.display = 'none';
   const pi = $('cfgGeMirrorPullInt'); if (pi && !pi.value) pi.value = config.giteePullMirrorInterval || '10m';
   const po = $('cfgGeMirrorPushInt'); if (po && !po.value) po.value = config.giteePushMirrorInterval || '8h';
+  const gp = $('cfgGeGitProxy'); if (gp && !gp.value) gp.value = config.gitProxyUrl || '';
   const st = await window.api.giteeStatus();
   if (!st || !st.ok) {
     $('geLoggedOut').style.display = '';

@@ -297,6 +297,26 @@ async function killOrphanOnPort(port) {
 }
 
 /**
+ * 构造 Gitea 子进程的 env。
+ * 出网代理兜底：store 里配了 gitProxyUrl 时注入 HTTPS_PROXY/HTTP_PROXY，
+ * 让 Gitea 内部起的 git clone（镜像拉取/迁移）走代理——它不经过 Electron、
+ * 也不读系统代理，直连 GitHub 不通的环境里这是唯一出路。
+ * 本地回环必须进 NO_PROXY，否则 Gitea 访问自己（webhook、本地 API）会绕远甚至失败。
+ */
+function buildGiteaEnv(dataDir) {
+  /** @type {Record<string, string|undefined>} */
+  const env = { ...process.env, GITEA_WORK_DIR: dataDir };
+  const proxy = String(store.get('gitProxyUrl') || '').trim();
+  if (proxy) {
+    env.HTTPS_PROXY = proxy;
+    env.HTTP_PROXY = proxy;
+    env.NO_PROXY = 'localhost,127.0.0.1,::1';
+    console.log(`[gitea] 已注入出网代理（git clone 走 ${proxy}）`);
+  }
+  return env;
+}
+
+/**
  * 启动服务（全链路）：
  *   1. 句柄活着且 API 健康 → 仍跑一遍 prepareBackend 确保 PG 在跑
  *      （Gitea 活着 ≠ 后端活着；PG 挂了光点启动要能自愈），返回「已在运行」
@@ -349,7 +369,7 @@ async function startInner() {
   giteaProcess = spawn(bin, buildStartArgs(iniPath, dataDir), {
     cwd: dataDir,
     windowsHide: true,
-    env: { ...process.env, GITEA_WORK_DIR: dataDir }
+    env: buildGiteaEnv(dataDir)
   });
 
   // 同时输出到 console 与环形缓冲

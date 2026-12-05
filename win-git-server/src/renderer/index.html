@@ -584,7 +584,13 @@
           <span class="gh-hint" style="margin:0">推送</span>
           <button class="btn btn-default btn-sm" onclick="saveMirrorIntervals()">保存默认间隔</button>
         </div>
+        <div class="form-row">
+          <label>出网代理（兜底）</label>
+          <input id="cfgGitProxy" placeholder="http://127.0.0.1:7890（留空 = 直连）" style="flex:1" />
+          <button class="btn btn-default btn-sm" onclick="saveGitProxy()">保存代理</button>
+        </div>
         <p class="gh-hint" style="margin:4px 0 0">目标为 github.com 且已登录时，推送地址会自动附带访问凭据；其他 Git 服务请自行在地址中带凭据。</p>
+        <p class="gh-hint" style="margin:4px 0 0">出网代理非空时，镜像拉取/迁移（Gitea 内部 git clone）会走此代理；留空则直连。保存后需重启 Gitea 生效。直连 GitHub 不通的环境（公司网/科学上网）填这里。</p>
       </div>
 
       <!-- Webhook 事件接收器（与登录方式互补） -->
@@ -726,7 +732,13 @@
           <span class="gh-hint" style="margin:0">推送</span>
           <button class="btn btn-default btn-sm" onclick="saveGeMirrorIntervals()">保存默认间隔</button>
         </div>
+        <div class="form-row">
+          <label>出网代理（兜底）</label>
+          <input id="cfgGeGitProxy" placeholder="http://127.0.0.1:7890（留空 = 直连）" style="flex:1" />
+          <button class="btn btn-default btn-sm" onclick="saveGitProxy('cfgGeGitProxy')">保存代理</button>
+        </div>
         <p class="gh-hint" style="margin:4px 0 0">目标为 gitee.com 且已登录时，推送地址会自动附带访问凭据；其他 Git 服务请自行在地址中带凭据。</p>
+        <p class="gh-hint" style="margin:4px 0 0">与 GitHub 镜像页共用同一个出网代理（Gitea 内部 git clone 走此代理，留空直连，保存后需重启 Gitea）。</p>
       </div>
     </div>
 

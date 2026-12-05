@@ -71,6 +71,11 @@ const schema = {
   githubPullMirrorInterval:  { type: 'string', default: '10m' },
   githubPushMirrorInterval:  { type: 'string', default: '8h' },
 
+  // 出网代理（兜底）：非空时注入 Gitea 进程 env（HTTPS_PROXY/HTTP_PROXY），
+  // 让 Gitea 内部的 git clone（镜像拉取/迁移）走代理。空 = 不注入（直连）。
+  // 改动需重启 Gitea 生效（env 在 spawn 时读取）。
+  gitProxyUrl: { type: 'string', default: '' },
+
   // GitHub 镜像
   githubToken:    { type: 'string', default: '' },
   githubUser:     { type: 'string', default: '' },
