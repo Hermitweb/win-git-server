@@ -721,10 +721,12 @@ code, .mono {
   color: var(--primary);
 }
 
-/* ---- 仓库列表：固定列节奏，克隆地址超宽截断（hover 看全文，复制走菜单） ---- */
-.table-repos th:nth-child(2), .table-repos td:nth-child(2) { white-space: nowrap; }
-.table-repos th:nth-child(4), .table-repos td:nth-child(4) { white-space: nowrap; }
-.table-repos td:nth-child(3) code {
+/* ---- 仓库列表：固定列节奏，克隆地址超宽截断（hover 看全文，复制走菜单） ----
+   注意：首列是批量勾选框（.batch-cell），所以下面 nth-child 相对「名称=2、可见性=3、
+   克隆地址=4、最近更新=5、操作=6」。加勾选列前曾分别是 1/2/3/4 —— 改列结构务必同步这里。 */
+.table-repos th:nth-child(3), .table-repos td:nth-child(3) { white-space: nowrap; }
+.table-repos th:nth-child(5), .table-repos td:nth-child(5) { white-space: nowrap; }
+.table-repos td:nth-child(4) code {
   display: inline-block; vertical-align: bottom;
   /* 1280 窗口下侧栏 + 操作列占去大半，克隆地址按视口自适应截断（hover 看全文，复制走菜单） */
   max-width: clamp(160px, 24vw, 380px);
@@ -735,6 +737,26 @@ code, .mono {
    这里必须叠加 .gh-actions/.gh-user-actions 前缀才能赢 */
 .gh-actions.row-actions, .gh-user-actions.row-actions { flex-wrap: nowrap; }
 .row-actions .btn { flex-shrink: 0; }
+
+/* ============ 批量操作 ============ */
+/* 勾选列：窄列居中，不挤占数据列宽度 */
+.batch-cell { width: 30px; text-align: center; padding: 10px 4px !important; }
+.batch-cell input[type=checkbox] { vertical-align: middle; cursor: pointer; }
+/* 动作条：未运行显示「已选 N 项 + 动作按钮 + 取消」，运行中显示进度（.running） */
+.batch-bar {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 8px 12px; margin-bottom: 10px;
+  border: 1px solid var(--border); border-radius: 8px;
+  background: var(--glass-bg-soft);
+}
+.batch-bar.running { border-color: var(--primary); }
+.batch-count { font-size: 13px; font-weight: 600; color: var(--text); }
+.batch-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.batch-prog-text { font-size: 12px; color: var(--text-mute); }
+.batch-prog-track { flex: 1 1 120px; max-width: 260px; height: 6px; border-radius: 3px; background: var(--hairline-soft); overflow: hidden; }
+.batch-prog-fill { display: block; height: 100%; background: var(--primary); transition: width .2s; }
+.batch-counts { font-size: 12px; color: var(--text-mute); }
+
 
 /* ============ 页面切换 ============ */
 /* 注意：不要给 .page.active / .toast 加 CSS animation。

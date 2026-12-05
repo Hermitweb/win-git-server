@@ -240,8 +240,9 @@
             <button class="clear" title="清空筛选" onclick="this.previousElementSibling.value='';renderRepoTable()"><span class="icon i-close"></span></button>
           </div>
         </div>
-        <table class="table-repos"><thead><tr><th>名称</th><th>可见性</th><th>克隆地址</th><th>最近更新</th><th>操作</th></tr></thead>
-          <tbody id="repoTable"><tr><td colspan="5" class="empty">加载中...</td></tr></tbody></table>
+        <div class="batch-bar" id="repoBatchBar" style="display:none"></div>
+        <table class="table-repos"><thead><tr><th class="batch-cell"><input type="checkbox" id="batchAllRepo" onchange="batchToggleAll('repo', this.checked)" title="全选当前已加载/筛选的仓库" /></th><th>名称</th><th>可见性</th><th>克隆地址</th><th>最近更新</th><th>操作</th></tr></thead>
+          <tbody id="repoTable"><tr><td colspan="6" class="empty">加载中...</td></tr></tbody></table>
 
         <!-- 编辑仓库（改名 / 描述 / 可见性） -->
         <div id="repoEditPanel" style="display:none;margin-top:14px;border:1px solid var(--border);border-radius:8px;padding:14px">
@@ -543,6 +544,7 @@
           </div>
           <button class="btn btn-default" onclick="ghToggleCreate()"><span class="icon i-plus"></span> 新建仓库</button>
           <button class="btn btn-default" onclick="ghLoadRepos(1)"><span class="icon i-restart"></span> 刷新列表</button>
+          <button class="btn btn-default btn-sm" onclick="batchSyncBehind('gh')" title="对本地已拉取、但云端有新提交（落后）的镜像逐个立即同步"><span class="icon i-restart"></span> 同步所有落后的</button>
         </div>
         <div id="ghCreateForm" style="display:none">
           <div class="form-row"><label>仓库名</label><input id="ghNewName" placeholder="例如：my-project" /></div>
@@ -556,8 +558,9 @@
             <button class="btn btn-default" onclick="ghToggleCreate()">取消</button>
           </div>
         </div>
-        <table><thead><tr><th>仓库</th><th>可见性</th><th>语言</th><th>星标</th><th>最近推送</th><th>操作</th></tr></thead>
-          <tbody id="ghRepoTable"><tr><td colspan="6" class="empty">加载中...</td></tr></tbody></table>
+        <div class="batch-bar" id="ghBatchBar" style="display:none"></div>
+        <table><thead><tr><th class="batch-cell"><input type="checkbox" id="batchAllGh" onchange="batchToggleAll('gh', this.checked)" title="全选当前已加载/筛选的仓库" /></th><th>仓库</th><th>可见性</th><th>语言</th><th>星标</th><th>最近推送</th><th>操作</th></tr></thead>
+          <tbody id="ghRepoTable"><tr><td colspan="7" class="empty">加载中...</td></tr></tbody></table>
         <div id="ghMoreWrap" style="display:none;text-align:center;margin-top:10px">
           <button class="btn btn-default btn-sm" onclick="ghLoadRepos(ghPage + 1)">加载更多</button>
         </div>
@@ -691,6 +694,7 @@
           </div>
           <button class="btn btn-default" onclick="geToggleCreate()"><span class="icon i-plus"></span> 新建仓库</button>
           <button class="btn btn-default" onclick="geLoadRepos(1)"><span class="icon i-restart"></span> 刷新列表</button>
+          <button class="btn btn-default btn-sm" onclick="batchSyncBehind('ge')" title="对本地已拉取、但云端有新提交（落后）的镜像逐个立即同步"><span class="icon i-restart"></span> 同步所有落后的</button>
         </div>
         <div id="geCreateForm" style="display:none">
           <div class="form-row"><label>仓库名</label><input id="geNewName" placeholder="例如：my-project" /></div>
@@ -704,8 +708,9 @@
             <button class="btn btn-default" onclick="geToggleCreate()">取消</button>
           </div>
         </div>
-        <table><thead><tr><th>仓库</th><th>可见性</th><th>语言</th><th>星标</th><th>最近推送</th><th>操作</th></tr></thead>
-          <tbody id="geRepoTable"><tr><td colspan="6" class="empty">加载中...</td></tr></tbody></table>
+        <div class="batch-bar" id="geBatchBar" style="display:none"></div>
+        <table><thead><tr><th class="batch-cell"><input type="checkbox" id="batchAllGe" onchange="batchToggleAll('ge', this.checked)" title="全选当前已加载/筛选的仓库" /></th><th>仓库</th><th>可见性</th><th>语言</th><th>星标</th><th>最近推送</th><th>操作</th></tr></thead>
+          <tbody id="geRepoTable"><tr><td colspan="7" class="empty">加载中...</td></tr></tbody></table>
         <div id="geMoreWrap" style="display:none;text-align:center;margin-top:10px">
           <button class="btn btn-default btn-sm" onclick="geLoadRepos(gePage + 1)">加载更多</button>
         </div>

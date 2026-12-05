@@ -795,7 +795,8 @@ test('AUDIT: 表格防塌缩（表头/徽章 nowrap + 克隆地址截断）', ()
     'app.css 缺 .pill nowrap（徽章折行「私/有」回归）');
   assert.ok(/th\s*\{[^}]*white-space\s*:\s*nowrap/.test(css),
     'app.css 缺表头 nowrap（「可见/性」折行回归）');
-  assert.ok(/\.table-repos td:nth-child\(3\)\s+code\s*\{[^}]*text-overflow\s*:\s*ellipsis/.test(css),
+  // 克隆地址截断：首列是批量勾选框，克隆地址是第 4 列（曾为第 3 列，加勾选列后右移）
+  assert.ok(/\.table-repos td:nth-child\(4\)\s+code\s*\{[^}]*text-overflow\s*:\s*ellipsis/.test(css),
     'app.css 缺克隆地址截断规则');
 });
 

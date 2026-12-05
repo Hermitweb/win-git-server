@@ -318,6 +318,187 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && openMenu
 window.addEventListener('scroll', closeMenu, true);
 window.addEventListener('resize', closeMenu);
 
+// ============ 批量操作基础设施（仓库 / GitHub 镜像 / Gitee 镜像 三张表共用） ============
+// 一套声明式批量基建：每张表用 createBatchTable(cfg) 注册，通用层负责选择 Set、
+// 勾选框（事件委托，survive 重绘）、全选、动作条、顺序执行器；各表只提供 config + run(key)。
+// 并发模型：全部顺序执行——批量拉取每个最多 5min（Gitea migrate 同步），并行会让进度失去意义。
+const batchTables = Object.create(null);
+
+/** 注册一张可批量操作的表。getAll(): 当前已加载（可经过滤）的行数组；keyOf(row): 选择键。 */
+function createBatchTable(cfg) {
+  const st = { ...cfg, selected: new Set(), running: false, progress: null };
+  batchTables[cfg.id] = st;
+  return st;
+}
+
+/** 单行勾选切换。只更新 Set + 动作条，不整表重绘（避免丢焦点/抖动）。 */
+function batchToggle(tableId, key, checked) {
+  const st = batchTables[tableId];
+  if (!st || st.running) return;
+  if (checked) st.selected.add(key); else st.selected.delete(key);
+  batchSyncHeader(tableId);
+  renderBatchBar(tableId);
+}
+
+/** 表头全选/取消全选（只作用于当前已加载/筛选的行）。 */
+function batchToggleAll(tableId, checked) {
+  const st = batchTables[tableId];
+  if (!st || st.running) return;
+  const rows = st.getAll();
+  if (checked) rows.forEach(r => st.selected.add(st.keyOf(r)));
+  else rows.forEach(r => st.selected.delete(st.keyOf(r)));
+  batchSyncRowChecks(tableId);
+  batchSyncHeader(tableId);
+  renderBatchBar(tableId);
+}
+
+/** 按当前 Set 同步可见行的勾选框 checked（DOM query，不重写 innerHTML）。 */
+function batchSyncRowChecks(tableId) {
+  const st = batchTables[tableId];
+  document.querySelectorAll(`#${st.tbodyId} input.batch-chk`).forEach(cb => {
+    cb.checked = st.selected.has(cb.dataset.key);
+  });
+}
+
+/** 同步表头全选框：全选 / 半选（indeterminate）/ 未选。 */
+function batchSyncHeader(tableId) {
+  const st = batchTables[tableId];
+  const hd = $(st.headerChkId);
+  if (!hd) return;
+  const keys = st.getAll().map(st.keyOf);
+  const n = keys.filter(k => st.selected.has(k)).length;
+  hd.checked = keys.length > 0 && n === keys.length;
+  hd.indeterminate = n > 0 && n < keys.length;
+}
+
+/** 清空选择（运行中不允许）。 */
+function batchClearSelection(tableId) {
+  const st = batchTables[tableId];
+  if (st.running) return;
+  st.selected.clear();
+  batchSyncRowChecks(tableId);
+  batchSyncHeader(tableId);
+  renderBatchBar(tableId);
+}
+
+/** 渲染动作条：未运行显示「已选 N 项 + 动作按钮 + 取消」；运行中显示进度。 */
+function renderBatchBar(tableId) {
+  const st = batchTables[tableId];
+  const bar = $(st.barId);
+  if (!bar) return;
+  if (st.running) {
+    bar.style.display = '';
+    bar.className = 'batch-bar running';
+    const p = st.progress;
+    const pct = p.total ? (p.done / p.total * 100).toFixed(1) : '0';
+    bar.innerHTML =
+      `<span class="batch-count">批量${ghEsc(st.runningLabel)}中…</span>` +
+      `<span class="batch-prog-text">正在处理 ${p.done + 1}/${p.total}：<b>${ghEsc(p.current)}</b></span>` +
+      `<span class="batch-prog-track"><span class="batch-prog-fill" style="width:${pct}%"></span></span>` +
+      `<span class="batch-counts">成功 ${p.ok} · 失败 ${p.fail}</span>`;
+    return;
+  }
+  const n = st.selected.size;
+  bar.style.display = n ? '' : 'none';
+  bar.className = 'batch-bar';
+  bar.innerHTML = n
+    ? `<span class="batch-count">已选 ${n} 项</span>` +
+      `<span class="batch-actions">${st.actions.map(a =>
+        `<button class="btn btn-sm ${a.cls || 'btn-default'}${a.danger ? ' btn-danger' : ''}" data-act="${a.id}">${ghEsc(a.label)}</button>`
+      ).join('')}</span>` +
+      `<button class="btn btn-ghost btn-sm" data-act="__cancel">取消</button>`
+    : '';
+}
+
+/**
+ * 顺序执行一个批量动作。逐个 await act.run(key)，累计 ok/fail/失败清单，
+ * 每个后跑 afterEach + 重绘动作条，结束清空选择、toast 汇总、跑 afterAll。
+ */
+async function runBatch(tableId, actionId, keysOverride) {
+  const st = batchTables[tableId];
+  const act = st.actions.find(a => a.id === actionId);
+  if (!act) return;
+  const keys = keysOverride || [...st.selected];
+  if (!keys.length) return;
+  // 动作属性名用 gate（而非 confirm）：confirm 会撞「禁用裸 window.confirm」审计的正则
+  if (act.gate && !(await act.gate(keys))) return;
+
+  st.running = true;
+  st.runningLabel = act.label;
+  st.progress = { total: keys.length, done: 0, ok: 0, fail: 0, current: '', failures: [] };
+  renderBatchBar(tableId);
+
+  for (const key of keys) {
+    st.progress.current = key;
+    renderBatchBar(tableId);
+    try {
+      await act.run(key);
+      st.progress.ok++;
+    } catch (err) {
+      st.progress.fail++;
+      st.progress.failures.push({ key, error: (err && (err.error || err.message)) || String(err) });
+    }
+    st.progress.done++;
+    if (act.afterEach) await act.afterEach(key);
+    renderBatchBar(tableId);
+  }
+
+  const { ok, fail, failures } = st.progress;
+  st.running = false;
+  st.selected.clear();
+  batchSyncHeader(tableId);
+  renderBatchBar(tableId);
+  toast(`批量${act.label}完成：成功 ${ok}${fail ? `，失败 ${fail}（${failures.map(f => f.key).join('、')}）` : ''}`,
+    fail ? false : true);
+  if (act.afterAll) await act.afterAll();
+}
+
+/** 用显式 keys 跑一个批量动作（供「同步所有落后的」等数据推导范围使用）。 */
+async function runBatchKeys(tableId, actionId, keys) {
+  const st = batchTables[tableId];
+  const saved = new Set(st.selected);
+  st.selected = new Set(keys);
+  try {
+    await runBatch(tableId, actionId, keys);
+  } finally {
+    st.selected = saved;
+  }
+}
+
+/**
+ * 「同步所有落后的」：收集本地已拉取、但一致性为「落后」的镜像，逐个 mirror-sync。
+ * 忽略勾选（范围是数据推导的「所有落后」，与「按勾选」混在一个按钮里会困惑）。
+ * @param {'gh'|'ge'} provider
+ */
+async function batchSyncBehind(provider) {
+  const src = provider === 'gh' ? ghRepos : geRepos;
+  // 本地已拉取（localMirrorMap 有值）且云端比本地新（mirrorConsistency = 落后）的仓库
+  const keys = src
+    .filter(x => localMirrorMap.get(x.name) && mirrorConsistency(x.pushedAt, localMirrorMap.get(x.name)).text === '落后')
+    .map(x => x.name);
+  if (!keys.length) return toast('没有落后的镜像，全部已同步', true);
+  const ok = await askConfirm({
+    title: '同步所有落后的镜像',
+    desc: `将立即同步 ${keys.length} 个落后的镜像到内网：\n${keys.slice(0, 20).join('、')}${keys.length > 20 ? ` 等共 ${keys.length} 个` : ''}`,
+    okText: '开始同步',
+  });
+  if (!ok) return;
+  // 复用「批量拉取」动作的 runner（mirror-sync 与 migrate 是两条路径，这里改走 mirror-sync）
+  const st = batchTables[provider];
+  const pullAct = st.actions.find(a => a.id === 'pull');
+  // 临时替换 run：落后镜像已存在，走 mirror-sync 而非 migrate
+  const savedRun = pullAct.run;
+  pullAct.run = async (name) => {
+    const r = await window.api.call('POST', `/api/v1/repos/${config.adminUser || 'gitadmin'}/${name}/mirror-sync`);
+    if (!r?.ok) throw (r || new Error('同步失败'));
+  };
+  try {
+    await runBatchKeys(provider, 'pull', keys);
+  } finally {
+    pullAct.run = savedRun;
+  }
+}
+
 function fmtSize(bytes) {
   if (!bytes) return '0 B';
   if (bytes < 1024) return bytes + ' B';
@@ -1784,14 +1965,16 @@ function renderRepoTable() {
   const list = q ? repoCache.filter(x => (x.full_name || '').toLowerCase().includes(q)) : repoCache;
   if (!list.length) {
     tbody.innerHTML = repoLoadError
-      ? '<tr><td colspan="5" class="empty">加载失败（Gitea 服务未启动或接口异常）——点「启动服务」后重试</td></tr>'
+      ? '<tr><td colspan="6" class="empty">加载失败（Gitea 服务未启动或接口异常）——点「启动服务」后重试</td></tr>'
       : (q
-        ? '<tr><td colspan="5" class="empty">没有匹配的仓库</td></tr>'
-        : '<tr><td colspan="5" class="empty">暂无仓库——直接在上方填个名字点「创建」即可</td></tr>');
+        ? '<tr><td colspan="6" class="empty">没有匹配的仓库</td></tr>'
+        : '<tr><td colspan="6" class="empty">暂无仓库——直接在上方填个名字点「创建」即可</td></tr>');
+    batchSyncHeader('repo');
     return;
   }
   tbody.innerHTML = list.map(x => `
     <tr>
+      <td class="batch-cell"><input type="checkbox" class="batch-chk" data-key="${ghEsc(x.full_name)}" ${batchTables.repo && batchTables.repo.selected.has(x.full_name) ? 'checked' : ''} /></td>
       <td><strong>${escapeHtml(x.full_name)}</strong>${x.archived ? ' <span class="pill" style="color:var(--text-mute)">已归档</span>' : ''}${x.description ? `<div class="gh-desc">${escapeHtml(x.description)}</div>` : ''}</td>
       <td>${x.private ? '<span class="pill warn">私有</span>' : '<span class="pill ok">公开</span>'}</td>
       <td class="cell-clone"><code title="${escapeHtml(x.clone_url)}">${escapeHtml(x.clone_url)}</code></td>
@@ -1803,7 +1986,49 @@ function renderRepoTable() {
         <button class="btn btn-danger btn-sm" title="永久删除仓库" onclick="delRepo('${ghEsc(x.full_name)}')">删除</button>
       </div></td>
     </tr>`).join('');
+  batchSyncHeader('repo');
 }
+
+// 批量裸操作：单条（delRepo/saveRepoEdit）与批量共用同一套 URL/body，避免两处漂移
+/** 删除仓库（连带镜像）。 */
+function deleteRepoRaw(full) {
+  return window.api.call('DELETE', `/api/v1/repos/${full}`, { remove_mirror: true, auto_mirror: false });
+}
+/** 改仓库标志（private / archived 等）。 */
+function setRepoFlag(full, patch) {
+  const [owner, repo] = full.split('/');
+  return window.api.call('PATCH', `/api/v1/repos/${owner}/${repo}`, patch);
+}
+
+/** 批量删除确认：danger + 列出清单 + 固定确认词「删除」（复用 askConfirm 的 requireText 减速带）。 */
+async function batchDeleteConfirm(keys) {
+  const shown = keys.slice(0, 20).join('、') + (keys.length > 20 ? ` 等共 ${keys.length} 个` : '');
+  return askConfirm({
+    title: `批量永久删除 ${keys.length} 个仓库`,
+    desc: `以下仓库及其代码、Issue、PR 将一并永久删除，不可恢复：\n${shown}`,
+    okText: `永久删除 ${keys.length} 个`,
+    danger: true,
+    requireText: '删除',
+  });
+}
+
+// 仓库管理表批量配置：可见性 / 归档（可逆，无确认）+ 删除（danger + 确认门禁）
+createBatchTable({
+  id: 'repo', tbodyId: 'repoTable', barId: 'repoBatchBar', headerChkId: 'batchAllRepo',
+  getAll: () => {
+    const q = ($('repoFilter')?.value || '').trim().toLowerCase();
+    return q ? repoCache.filter(x => (x.full_name || '').toLowerCase().includes(q)) : repoCache;
+  },
+  keyOf: x => x.full_name,
+  actions: [
+    { id: 'pub',    label: '设为公开', run: k => setRepoFlag(k, { private: false }), afterAll: loadRepos },
+    { id: 'priv',   label: '设为私有', run: k => setRepoFlag(k, { private: true }),  afterAll: loadRepos },
+    { id: 'arch',   label: '批量归档', run: k => setRepoFlag(k, { archived: true }),  afterAll: loadRepos },
+    { id: 'unarch', label: '取消归档', run: k => setRepoFlag(k, { archived: false }), afterAll: loadRepos },
+    { id: 'del',    label: '批量删除', cls: 'btn-danger', danger: true,
+      gate: batchDeleteConfirm, run: k => deleteRepoRaw(k), afterAll: loadRepos },
+  ],
+});
 
 /** 行内「复制」下拉：HTTP / SSH / 带凭据 HTTPS 三个目标天然成组 */
 function repoCloneMenu(anchor, fullName) {
@@ -1971,8 +2196,7 @@ async function delRepo(full) {
     danger: true,
     requireText: full,
   }))) return;
-  const body = { remove_mirror: true, auto_mirror: false };
-  const r = await window.api.call('DELETE', `/api/v1/repos/${full}`, body);
+  const r = await deleteRepoRaw(full);
   if (r.ok) { toast('已删除', true); await loadRepos(); }
   else toast('删除失败：' + ((r.data && r.data.message) || r.error || ''), false);
 }
@@ -3828,12 +4052,14 @@ function renderGhRepos() {
   const tbody = $('ghRepoTable');
   $('ghMoreWrap').style.display = ghHasMore && !q ? '' : 'none';
   if (!list.length) {
-    tbody.innerHTML = `<tr><td colspan="6" class="empty">${q ? '没有匹配的仓库'
+    tbody.innerHTML = `<tr><td colspan="7" class="empty">${q ? '没有匹配的仓库'
       : '账号下还没有仓库——点上方「+ 新建仓库」即可创建，或用下方「手动镜像」把任意 Git 地址拉到内网'}</td></tr>`;
+    batchSyncHeader('gh');
     return;
   }
   tbody.innerHTML = list.map(x => `
     <tr>
+      <td class="batch-cell"><input type="checkbox" class="batch-chk" data-key="${ghEsc(x.fullName)}" ${batchTables.gh && batchTables.gh.selected.has(x.fullName) ? 'checked' : ''} /></td>
       <td><strong>${ghEsc(x.fullName)}</strong>${x.description ? `<div class="gh-desc">${ghEsc(x.description)}</div>` : ''}${mirrorStatusBadges(x)}</td>
       <td>${x.private ? '<span class="pill warn">私有</span>' : '<span class="pill ok">公开</span>'}</td>
       <td>${ghEsc(x.language || '—')}</td>
@@ -3846,7 +4072,32 @@ function renderGhRepos() {
         <button class="btn btn-default btn-sm" title="打开拉取后在本机的目录" onclick="openRepoLocal('${ghEsc((config.adminUser || 'gitadmin') + '/' + x.name)}')"><span class="icon i-folder"></span></button>
       </div></td>
     </tr>`).join('');
+  batchSyncHeader('gh');
 }
+
+// GitHub 镜像表批量配置：批量拉取（复用 pullWithProgress 阶段进度）/ 批量推送
+createBatchTable({
+  id: 'gh', tbodyId: 'ghRepoTable', barId: 'ghBatchBar', headerChkId: 'batchAllGh',
+  getAll: () => {
+    const q = ($('ghFilter').value || '').trim().toLowerCase();
+    return q ? ghRepos.filter(x => x.fullName.toLowerCase().includes(q)) : ghRepos;
+  },
+  keyOf: x => x.fullName,
+  actions: [
+    { id: 'pull', label: '批量拉取', run: async k => {
+        const info = ghRepos.find(x => x.fullName === k);
+        const r = await pullWithProgress(k, window.api.githubMirrorPull, info, `https://github.com/${k}.git`);
+        if (!r.ok) throw r;
+      },
+      afterEach: () => renderGhRepos(),   // 刷新阶段 / 已拉取徽章
+      afterAll: () => { loadLocalMirrorState(); loadMirrorSync(); } },
+    { id: 'push', label: '批量推送', run: async k => {
+        const r = await window.api.githubMirrorPush({ fullName: k });
+        if (!r.ok) throw r;
+      },
+      afterAll: () => loadMirrorSync() },
+  ],
+});
 
 /**
  * 云端仓库行的「已拉取 / 一致性」徽章（GitHub / Gitee 镜像页共用）。
@@ -4138,12 +4389,14 @@ function renderGeRepos() {
   const tbody = $('geRepoTable');
   $('geMoreWrap').style.display = geHasMore && !q ? '' : 'none';
   if (!list.length) {
-    tbody.innerHTML = `<tr><td colspan="6" class="empty">${q ? '没有匹配的仓库'
+    tbody.innerHTML = `<tr><td colspan="7" class="empty">${q ? '没有匹配的仓库'
       : '账号下还没有仓库——点上方「+ 新建仓库」即可创建，或用下方「手动镜像」把任意 Git 地址拉到内网'}</td></tr>`;
+    batchSyncHeader('ge');
     return;
   }
   tbody.innerHTML = list.map(x => `
     <tr>
+      <td class="batch-cell"><input type="checkbox" class="batch-chk" data-key="${ghEsc(x.fullName)}" ${batchTables.ge && batchTables.ge.selected.has(x.fullName) ? 'checked' : ''} /></td>
       <td><strong>${ghEsc(x.fullName)}</strong>${x.description ? `<div class="gh-desc">${ghEsc(x.description)}</div>` : ''}${mirrorStatusBadges(x)}</td>
       <td>${x.private ? '<span class="pill warn">私有</span>' : '<span class="pill ok">公开</span>'}</td>
       <td>${ghEsc(x.language || '—')}</td>
@@ -4156,7 +4409,32 @@ function renderGeRepos() {
         <button class="btn btn-default btn-sm" title="打开拉取后在本机的目录" onclick="openRepoLocal('${ghEsc((config.adminUser || 'gitadmin') + '/' + x.name)}')"><span class="icon i-folder"></span></button>
       </div></td>
     </tr>`).join('');
+  batchSyncHeader('ge');
 }
+
+// Gitee 镜像表批量配置：与 GitHub 对称
+createBatchTable({
+  id: 'ge', tbodyId: 'geRepoTable', barId: 'geBatchBar', headerChkId: 'batchAllGe',
+  getAll: () => {
+    const q = ($('geFilter').value || '').trim().toLowerCase();
+    return q ? geRepos.filter(x => x.fullName.toLowerCase().includes(q)) : geRepos;
+  },
+  keyOf: x => x.fullName,
+  actions: [
+    { id: 'pull', label: '批量拉取', run: async k => {
+        const info = geRepos.find(x => x.fullName === k);
+        const r = await pullWithProgress(k, window.api.giteeMirrorPull, info, `https://gitee.com/${k}.git`);
+        if (!r.ok) throw r;
+      },
+      afterEach: () => renderGeRepos(),
+      afterAll: () => { loadLocalMirrorState(); loadMirrorSync(); } },
+    { id: 'push', label: '批量推送', run: async k => {
+        const r = await window.api.giteeMirrorPush({ fullName: k });
+        if (!r.ok) throw r;
+      },
+      afterAll: () => loadMirrorSync() },
+  ],
+});
 
 async function gePull(fullName, btn) {
   const info = geRepos.find(x => x.fullName === fullName);
@@ -5813,6 +6091,29 @@ function guardOp(name, fn) {
   'ghCreateRepo', 'pullMirror', 'pushMirror', 'userGenerateToken'
 ].forEach((n) => {
   if (typeof window[n] === 'function') window[n] = guardOp(n, window[n]);
+});
+
+// 批量操作事件委托（挂一次，survive tbody innerHTML 重绘）：
+//   tbody change → 单行勾选切换；动作条 click → 跑对应动作 / 取消。
+// 读 e.target.dataset.key / data-act，不在行模板里写内联 handler。
+['repo', 'gh', 'ge'].forEach(id => {
+  const st = batchTables[id];
+  if (!st) return;
+  const tbody = $(st.tbodyId);
+  if (tbody) {
+    tbody.addEventListener('change', e => {
+      if (e.target.matches('input.batch-chk')) batchToggle(id, e.target.dataset.key, e.target.checked);
+    });
+  }
+  const bar = $(st.barId);
+  if (bar) {
+    bar.addEventListener('click', e => {
+      const b = e.target.closest('button[data-act]');
+      if (!b || st.running) return;
+      if (b.dataset.act === '__cancel') return batchClearSelection(id);
+      runBatch(id, b.dataset.act);
+    });
+  }
 });
 
 (async () => {
