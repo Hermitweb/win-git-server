@@ -117,8 +117,9 @@ const METHOD_WHITELIST = {
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/releases\/\d+(\?.*)?$/,
     /^\/api\/v1\/repos\/[^/]+\/[^/]+\/releases\/\d+\/assets(\?.*)?$/,
     // 代码浏览（contents 的 path 可含 /，用 [^?]* 而非 [^/]+；?ref= 指定分支）
-    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/contents\/[^?]*$/,
-    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/raw\/[^?]*$/,
+    // 根目录是 contents/?ref=main（path 段为空），故 [^?]* 匹配空串后必须再放行 ?query
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/contents\/?[^?]*(\?.*)?$/,
+    /^\/api\/v1\/repos\/[^/]+\/[^/]+\/raw\/?[^?]*(\?.*)?$/,
     // 软件包（owner 作用域：列出某 owner 的包，带 type/limit 查询串）
     /^\/api\/v1\/packages\/[^/]+(\?.*)?$/,
     /^\/api\/v1\/packages\/[^/]+\/[^/]+\/[^/]+\/[^/]+\/files(\?.*)?$/

@@ -2458,7 +2458,14 @@ async function loadRepoDetailTab(tab) {
     const metaR = await window.api.call('GET', `/api/v1/repos/${owner}/${repo}`);
     const defaultBranch = (metaR?.data?.default_branch) || 'main';
     r = await window.api.call('GET', api + 'pulls?state=all&limit=50');
-    if (!r?.ok) { body.innerHTML = '<div class="empty">加载失败</div>'; return; }
+    if (!r?.ok) {
+      // 空仓库 pulls 返回 404「The target couldn't be found」，给友好提示而非「加载失败」
+      const msg = (r?.data?.message) || r?.error || '';
+      body.innerHTML = /couldn't be found|empty/i.test(msg)
+        ? '<div class="empty">空仓库——还没有可发起 PR 的分支</div>'
+        : `<div class="empty">加载失败：${escapeHtml(msg)}</div>`;
+      return;
+    }
     const list = r.data || [];
     const prForm = `
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;max-width:640px">
@@ -2517,7 +2524,14 @@ async function loadRepoDetailTab(tab) {
       : '<div class="empty">该仓库还没有分支</div>');
   } else if (tab === 'commits') {
     r = await window.api.call('GET', api + 'commits?limit=30');
-    if (!r?.ok) { body.innerHTML = '<div class="empty">加载失败</div>'; return; }
+    if (!r?.ok) {
+      // 空仓库 Gitea 返回 409「Git Repository is empty」，给友好提示而非「加载失败」
+      const msg = (r?.data?.message) || r?.error || '';
+      body.innerHTML = /empty/i.test(msg)
+        ? '<div class="empty">空仓库——还没有任何提交</div>'
+        : `<div class="empty">加载失败：${escapeHtml(msg)}</div>`;
+      return;
+    }
     const list = r.data || [];
     body.innerHTML = list.length ? `<table><thead><tr><th>提交</th><th>作者</th><th>时间</th><th>说明</th></tr></thead>
       <tbody>${list.map(x => `
@@ -2646,11 +2660,21 @@ async function loadRepoDetailTab(tab) {
     const encPath = repoFilesPath.split('/').filter(Boolean).map(encodeURIComponent).join('/');
     const r = await window.api.call('GET', `/api/v1/repos/${owner}/${repo}/contents/${encPath}?ref=${encodeURIComponent(ref)}`);
     if (!r?.ok) {
-      body.innerHTML = `<div class="empty">加载失败：${escapeHtml((r?.data?.message) || r?.error || '')}</div>`;
+      // 空仓库 contents 可能返回 409/404（Git Repository is empty / object does not exist）
+      const msg = (r?.data?.message) || r?.error || '';
+      body.innerHTML = /empty|does not exist/i.test(msg)
+        ? '<div class="empty">空仓库——还没有任何文件</div>'
+        : `<div class="empty">加载失败：${escapeHtml(msg)}</div>`;
       return;
     }
     if (!Array.isArray(r.data)) { openFileViewer(full, ref, repoFilesPath, r.data); return; }
     const entries = r.data;
+    if (!entries.length) {
+      // 根目录为空 = 空仓库；子目录为空 = 空目录
+      const isEmptyRepo = !repoFilesPath;
+      body.innerHTML = `<div class="empty">${isEmptyRepo ? '空仓库——还没有任何文件' : '空目录'}</div>`;
+      return;
+    }
     const sorted = entries.slice().sort((a, b) => (a.type === b.type ? String(a.name).localeCompare(String(b.name)) : a.type === 'dir' ? -1 : 1));
     const crumbs = renderFileCrumbs(full, ref, repoFilesPath);
     body.innerHTML = `
