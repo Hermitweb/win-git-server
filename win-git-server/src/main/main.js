@@ -1332,6 +1332,19 @@ safeHandle('storage:openDir', async (_e, key) => {
   return { ok: true };
 });
 
+// 打开仓库在本机的实际目录（Gitea 裸库 {repoRoot}/{owner}/{repo}.git）
+safeHandle('repo:openLocal', async (_e, fullName) => {
+  const fn = String(fullName || '').trim();
+  if (!/^[^/\s]+\/[^/\s]+$/.test(fn)) return { ok: false, error: '仓库全名格式应为 owner/repo' };
+  const [owner, repo] = fn.split('/');
+  const repoRoot = String(store.get('repoRoot') || '').trim();
+  if (!repoRoot) return { ok: false, error: '未配置仓库根目录' };
+  const p = path.join(repoRoot, owner, repo + '.git');
+  if (!fs.existsSync(p)) return { ok: false, error: `本地未找到该仓库目录：${p}` };
+  await shell.showItemInFolder(p);
+  return { ok: true, path: p };
+});
+
 // ============== 窗口控制（无边框模式用 IPC 操作窗口） ==============
 safeHandle('win:minimize', () => { if (win) win.minimize(); return { ok: true }; });
 safeHandle('win:toggleMaximize', () => {

@@ -1742,6 +1742,7 @@ function renderRepoTable() {
       <td>${x.updated_at ? fmtDate(new Date(x.updated_at)) : '—'}</td>
       <td><div class="gh-actions row-actions">
         <button class="btn btn-default btn-sm" title="看 Issue / PR / 分支 / 提交" onclick="openRepoDetail('${ghEsc(x.full_name)}')">详情</button>
+        <button class="btn btn-default btn-sm" title="打开仓库在本机的目录" onclick="openRepoLocal('${ghEsc(x.full_name)}')"><span class="icon i-folder"></span> 本地位置</button>
         <button class="btn btn-default btn-sm" title="复制克隆地址" onclick="repoCloneMenu(this,'${ghEsc(x.full_name)}')"><span class="icon i-copy"></span> 复制<span class="icon i-chevron-down"></span></button>
         <button class="btn btn-default btn-sm" title="更多操作" onclick="repoMoreMenu(this,'${ghEsc(x.full_name)}',${x.archived ? 1 : 0})"><span class="icon i-gear"></span></button>
         <button class="btn btn-danger btn-sm" title="永久删除仓库" onclick="delRepo('${ghEsc(x.full_name)}')">删除</button>
@@ -1897,6 +1898,13 @@ async function createRepo() {
     btn.disabled = false;
     btn.textContent = '创建';
   }
+}
+
+/** 打开仓库在本机的实际目录（Gitea 裸库，资源管理器定位到该仓库） */
+async function openRepoLocal(full) {
+  const r = await window.api.repoOpenLocal(full);
+  if (r && r.ok) toast('已在资源管理器打开：' + r.path, true);
+  else toast((r && r.error) || '打开失败', false);
 }
 
 async function delRepo(full) {
@@ -3758,6 +3766,7 @@ function renderGhRepos() {
         <button class="btn btn-default btn-sm" title="备份到内网（含私有仓库，默认每 10 分钟自动同步）" onclick="ghPull('${ghEsc(x.fullName)}', this)">拉取</button>
         <button class="btn btn-default btn-sm" title="内网同名仓库 → GitHub（目标不存在会自动创建，提交后自动同步）" onclick="ghPush('${ghEsc(x.fullName)}', this)">推送</button>
         <button class="btn btn-default btn-sm" title="在浏览器打开" onclick="ghOpenRepo('${ghEsc(x.htmlUrl)}')"><span class="icon i-external"></span></button>
+        <button class="btn btn-default btn-sm" title="打开拉取后在本机的目录" onclick="openRepoLocal('${ghEsc((config.adminUser || 'gitadmin') + '/' + x.name)}')"><span class="icon i-folder"></span></button>
       </div></td>
     </tr>`).join('');
 }
@@ -4012,6 +4021,7 @@ function renderGeRepos() {
         <button class="btn btn-default btn-sm" title="备份到内网（含私有仓库，默认每 10 分钟自动同步）" onclick="gePull('${ghEsc(x.fullName)}', this)">拉取</button>
         <button class="btn btn-default btn-sm" title="内网同名仓库 → Gitee（目标不存在会自动创建，提交后自动同步）" onclick="gePush('${ghEsc(x.fullName)}', this)">推送</button>
         <button class="btn btn-default btn-sm" title="在浏览器打开" onclick="geOpenRepo('${ghEsc(x.htmlUrl)}')"><span class="icon i-external"></span></button>
+        <button class="btn btn-default btn-sm" title="打开拉取后在本机的目录" onclick="openRepoLocal('${ghEsc((config.adminUser || 'gitadmin') + '/' + x.name)}')"><span class="icon i-folder"></span></button>
       </div></td>
     </tr>`).join('');
 }
@@ -4164,7 +4174,7 @@ function geOauthWaiting(r) {
     ? `<a href="${ghEsc(r.authUrl)}" target="_blank" style="color:var(--primary)">点此打开 Gitee 授权页</a>（或复制到任意浏览器）`
     : '';
   if (r.browserOpened === false) {
-    geLoginStatusHTML(`⚠️ 未能自动打开浏览器${r.browserError ? '：' + ghEsc(r.browserError) : ''}。请${link}完成授权。`);
+    geLoginStatusHTML(`未能自动打开浏览器${r.browserError ? '：' + ghEsc(r.browserError) : ''}。请${link}完成授权。`);
   } else {
     geLoginStatusHTML(`浏览器已打开 Gitee 授权页，确认授权后自动回来完成登录…${link ? '<br>没弹出？' + link : ''}`);
   }

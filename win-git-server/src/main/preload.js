@@ -197,6 +197,7 @@ const api = {
   giteeOpen:       (url)      => invoke('gitee:open', url),
   giteeOauthStart:  ()        => invoke('gitee:oauth:start'),
   giteeOauthCancel: ()        => invoke('gitee:oauth:cancel'),
+  repoOpenLocal:    (fullName) => invoke('repo:openLocal', fullName),
   onGiteeEvent: (cb) => {
     const handler = (_e, d) => cb(d);
     ipcRenderer.on('gitee:event', handler);
