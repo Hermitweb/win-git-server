@@ -152,16 +152,19 @@ async function resolveToken() {
 
 // 压缩成渲染层要用的精简仓库对象
 function slimRepo(r) {
+  const fullName = r.full_name || (r.path_with_namespace || r.name || '');
   return {
-    fullName: r.full_name,
+    fullName,
     name: r.name,
     private: !!r.private,
     description: r.description || '',
     language: r.language || '',
     stars: r.stargazers_count || 0,
     pushedAt: r.pushed_at || r.updated_at || '',
-    htmlUrl: r.html_url,
-    cloneUrl: r.clone_url,
+    htmlUrl: r.html_url || `https://gitee.com/${fullName}`,
+    // Gitee 仓库对象字段名与 GitHub 不同，可能没有 clone_url：
+    // 优先用 clone_url，缺了就用 full_name 构造 HTTPS 克隆地址（否则镜像拉取报「缺少仓库地址」）
+    cloneUrl: r.clone_url || (fullName ? `https://gitee.com/${fullName}.git` : ''),
     permissions: { push: !!(r.permissions && r.permissions.push), admin: !!(r.permissions && r.permissions.admin) }
   };
 }
