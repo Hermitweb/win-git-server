@@ -4,6 +4,21 @@ All notable changes to WinGitServer are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows
 [Semantic Versioning](https://semver.org/).
 
+## [1.3.1] - 2026-12-05
+
+### Fixed —— 升级后首次初始化认证失败（P0，v1.3.0 升级回归）
+
+- **从旧版升级到 v1.3.0 后启动报 `password authentication failed for user "postgres"`**
+  （P0，阻塞所有升级用户）。根因：配置迁移守卫写成「规范位置已有非空配置就跳过」，
+  而升级时规范位置可能已被 electron-store 用 schema 默认值 / 一次失败的首启写成
+  「有 keys 但 `installed=false`」的半成品——守卫据此误判跳过，真实历史配置
+  （`installed=true` + 与既有 pgdata 匹配的凭据）没搬过来；app 误判「从未安装」重新
+  首次初始化，`ensureSecrets` 生成全套新凭据，撞上旧 pgdata 的口令 → 认证失败。
+  改为：只有规范位置有**真实安装证据**（`installed` / `pgInitialized` 为 true）才跳过；
+  否则用完整 legacy 配置覆盖。**自愈**：受影响用户升级到本版后，迁移会把仍未被改动、
+  完好保留的 legacy 配置恢复回来（迁移跳过时从未改名/删除旧文件）。
+- 回归 **398/398 → 399/399**；新增迁移回归用例（半成品 canonical 用真实 legacy 覆盖）。
+
 ## [1.3.0] - 2026-12-04
 
 ### Added —— 应用内更新 / 非交互会话 / 备份诊断

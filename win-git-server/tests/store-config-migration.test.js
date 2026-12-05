@@ -66,7 +66,7 @@ test('迁移：择优选择含 pgPassword + installed 的真实数据，陈旧/�
   assert.equal(fs.existsSync(real), false, '原 legacy 文件已改名（不再被重复扫描）');
 });
 
-test('迁移：规范位置已有非空配置 → 绝不覆盖（幂等）', () => {
+test('迁移：规范位置已真实安装（installed=true）→ 绝不覆盖（幂等）', () => {
   const root = tmp();
   const canonical = path.join(root, 'WinGitServer', NAME);
   writeCfg(path.dirname(canonical), NAME, { pgPassword: 'already-here', installed: true });
@@ -74,10 +74,24 @@ test('迁移：规范位置已有非空配置 → 绝不覆盖（幂等）', () 
 
   const res = migrateConfigFiles({ canonicalFile: canonical, legacyFiles: [{ file: real, priority: 0 }] });
   assert.equal(res.migrated, false);
-  assert.equal(res.reason, 'canonical-exists');
+  assert.equal(res.reason, 'canonical-installed', '已真实安装的 canonical 不被覆盖');
   const kept = JSON.parse(fs.readFileSync(canonical, 'utf8'));
   assert.equal(kept.pgPassword, 'already-here', '已有规范配置未被覆盖');
   assert.equal(fs.existsSync(real), true, 'legacy 原文件未被改动');
+});
+
+test('迁移：canonical 有 keys 但未安装（半成品）→ 用真实 legacy 覆盖（修升级凭据不匹配）', () => {
+  const root = tmp();
+  const canonical = path.join(root, 'WinGitServer', NAME);
+  // 半成品 canonical：有 keys 但 installed 缺失/false（electron-store 默认值或一次失败首启留下）
+  writeCfg(path.dirname(canonical), NAME, { pgPassword: 'regenerated', installed: false });
+  const real = writeCfg(path.join(root, 'win-git-server'), NAME, { pgPassword: 'old', installed: true });
+
+  const res = migrateConfigFiles({ canonicalFile: canonical, legacyFiles: [{ file: real, priority: 0 }] });
+  assert.equal(res.migrated, true, '未安装的半成品 canonical 应被真实 legacy 覆盖');
+  const kept = JSON.parse(fs.readFileSync(canonical, 'utf8'));
+  assert.equal(kept.installed, true, 'installed 从 legacy 恢复为 true');
+  assert.equal(kept.pgPassword, 'old', '凭据恢复为与既有 pgdata 匹配的 legacy 值');
 });
 
 test('迁移：无 legacy 候选 → no-legacy，不建文件', () => {

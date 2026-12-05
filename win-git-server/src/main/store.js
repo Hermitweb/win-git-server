@@ -162,7 +162,9 @@ const LEGACY_CONFIG_DIRS = [
  * 把历史散落配置择优迁移到规范位置。幂等、可回退、绝不覆盖已有真实数据。
  *
  * 策略：
- *   1. 规范位置已存在非空配置 → 直接返回（已迁移/已在使用），不动任何文件。
+ *   1. 规范位置已有「真实安装证据」（installed / pgInitialized 为 true）→ 直接返回
+ *      （已迁移/已在使用），不动任何文件。仅有 keys 但未安装的半成品 canonical 不算，
+ *      会被下面的 legacy 最佳候选覆盖（否则升级时真实配置搬不过来，见守卫处注释）。
  *   2. 在 legacy 候选里「择优」：pgPassword 存在 +2、installed=true +1，同分看目录可信度。
  *   3. 先原子写规范位置（tmp + rename），写成功后再把各 legacy 原文件改名归档
  *      （.migrated-<时间戳>.bak），失败不破坏任何文件；回滚只需把 .bak 改回原名。
@@ -175,12 +177,19 @@ const LEGACY_CONFIG_DIRS = [
 function migrateConfigFiles({ canonicalFile, legacyFiles }) {
   const out = { migrated: false, source: null, keys: 0, backedUp: [], reason: '' };
 
-  // 1) 规范位置已有非空配置 → 绝不覆盖（避免用陈旧/测试数据冲掉真实数据）
+  // 1) 规范位置已有「真实安装证据」（installed / pgInitialized 为 true）→ 绝不覆盖
+  //    （避免用陈旧/测试数据冲掉真实数据）。
+  //    注意：不能只看「canonical 非空就跳过」——升级场景下 canonical 可能已被 electron-store
+  //    用 schema 默认值 / 一次失败的首启写成「有 keys 但 installed 缺失/false」的半成品，
+  //    若据此跳过，真实 legacy 配置（installed=true + 与既有 pgdata 匹配的凭据）就搬不过来，
+  //    app 会误判「从未安装」重新 bootstrap，生成新凭据撞上旧 pgdata → password auth failed。
   if (fs.existsSync(canonicalFile)) {
     let existing = null;
     try { existing = JSON.parse(fs.readFileSync(canonicalFile, 'utf8')); } catch { existing = null; }
-    if (existing && typeof existing === 'object' && Object.keys(existing).length > 0) {
-      out.reason = 'canonical-exists';
+    const reallyInstalled = !!(existing && typeof existing === 'object' &&
+      (existing.installed === true || existing.pgInitialized === true));
+    if (reallyInstalled) {
+      out.reason = 'canonical-installed';
       return out;
     }
   }
