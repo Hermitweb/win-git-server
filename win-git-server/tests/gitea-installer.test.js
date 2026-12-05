@@ -84,7 +84,10 @@ test('useLocalFile: 文件足够大，复制到 gitea 路径', async () => {
   // 这里用 rename 把真实文件挪到临时位置（瞬时，不拷贝 215MB），测完原样放回。
   const giteaPath = installer.getGiteaPath();
   const bakPath = giteaPath + '.bak';
-  const stashDir = path.join(os.tmpdir(), `wgs-gitea-stash-${Date.now()}`);
+  // stash 目录必须与 giteaPath 同卷：os.tmpdir()（通常在 C:）与 resources/（E:）跨卷时，
+  // moveSync 会退化成 copy+delete（moveAcrossDevice），而真实 gitea.exe 常被 AV/进程占用，
+  // delete 抛 EPERM → 测试失败且在 tmp 留下 215MB 孤儿副本。同卷 rename 是原子操作，无此问题。
+  const stashDir = path.join(path.dirname(giteaPath), `.gitea-stash-test-${Date.now()}`);
   const stashed = [];
   fs.ensureDirSync(stashDir);
 
