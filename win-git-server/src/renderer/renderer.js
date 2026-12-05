@@ -1705,6 +1705,67 @@ async function loadIpOptions() {
 let repoCache = [];
 let repoLoadError = false;   // 上次拉取失败：空表文案要区分「真的没有」与「没拉到」
 
+// 本地镜像状态缓存（供 GitHub / Gitee 镜像页做「已拉取」检测 + 一致性比对）。
+// Map：仓库 name → { updated, fullName }。只收 x.mirror === true 的本地仓库。
+// 按 name 匹配（本地拉取镜像固定建在 gitadmin/<云端name>）——跨 owner 同名仓库会
+// 映射到同一个本地仓库，是已接受的启发式局限（tooltip 已标注）。
+let localMirrorMap = new Map();
+// 正在拉取的仓库 name → 阶段文案（创建中/克隆中），驱动行内阶段 pill 与按钮文案
+const pullingStages = new Map();
+
+/** 拉取本地镜像仓库列表，重建 localMirrorMap。页面进入 / 拉取完成后调用。 */
+async function loadLocalMirrorState() {
+  // 与 loadMirrorSync 同款：新版 Gitea 用 admin/repos（全实例），旧版回退 repos/search
+  const adminR = await window.api.call('GET', '/api/v1/admin/repos?limit=100');
+  let repos = adminR?.ok ? (adminR.data?.data || adminR.data || []) : null;
+  if (!repos || !Array.isArray(repos)) {
+    const sr = await window.api.call('GET', '/api/v1/repos/search?limit=100');
+    repos = sr?.ok ? (sr.data?.data || []) : [];
+  }
+  const map = new Map();
+  if (Array.isArray(repos)) {
+    for (const x of repos) {
+      if (x.mirror && x.name) {
+        map.set(x.name, { updated: x.mirror_updated || '', fullName: x.full_name || '' });
+      }
+    }
+  }
+  localMirrorMap = map;
+  // 若 GitHub / Gitee 镜像页正显示，重绘徽章
+  const active = document.querySelector('.page.active')?.id || '';
+  if (active === 'page-mirror') renderGhRepos();
+  else if (active === 'page-gitee') renderGeRepos();
+}
+
+/**
+ * 本地镜像 ↔ 云端一致性比对（纯函数，可单测）。
+ * @param {string} cloudPushedAt 云端最近推送时间（ISO，可能为空）
+ * @param {{updated?: string, fullName?: string}|undefined} local 本地镜像状态（localMirrorMap.get(name)）
+ * @returns {{cls: string, text: string, title: string}} pill 类名 / 文案 / tooltip
+ * 注意：mirror_updated 是 Gitea「上次同步尝试时间」而非上次提交时间，是启发式；
+ * 失败的同步也会刷新它。±2min 容差吸收云端 API 与 Gitea 的时钟偏移。
+ */
+function mirrorConsistency(cloudPushedAt, local) {
+  if (!local) return { cls: '', text: '未拉取', title: '本地还没有这个仓库的拉取镜像（按仓库名匹配）' };
+  const updated = local.updated ? Date.parse(local.updated) : NaN;
+  const pushed = cloudPushedAt ? Date.parse(cloudPushedAt) : NaN;
+  const syncedAt = local.updated ? new Date(local.updated).toLocaleString() : '';
+  const base = `本地镜像 ${local.fullName || ''}${syncedAt ? '，上次同步 ' + syncedAt : '，从未同步'}（按仓库名匹配；mirror_updated 为上次同步尝试时间，启发式）`;
+  if (Number.isNaN(updated)) {
+    // 记录存在但从未同步成功：克隆可能没跑完，或还没到首次同步
+    return { cls: 'warn', text: '同步中/未知', title: base };
+  }
+  if (Number.isNaN(pushed)) {
+    // 云端拿不到推送时间（可能为 null）：无法比对，按已同步处理
+    return { cls: 'ok', text: '已同步', title: base };
+  }
+  const TOL = 2 * 60 * 1000;   // ±2 分钟容差
+  if (pushed > updated + TOL) {
+    return { cls: 'warn', text: '落后', title: base + '；云端比本地新，建议同步' };
+  }
+  return { cls: 'ok', text: '已同步', title: base };
+}
+
 async function loadRepos() {
   const r = await window.api.call('GET', '/api/v1/repos/search?limit=50');
   // 失败不能当空列表：否则服务未启动 / 接口异常时显示「暂无仓库」，
@@ -3623,6 +3684,7 @@ async function loadGithub() {
     $('ghLoggedIn').style.display = '';
     $('ghRepoCard').style.display = '';
     await ghLoadRepos(1);
+    loadLocalMirrorState();   // 拉本地镜像状态刷新「已拉取 / 一致性」徽章（resolve 后重绘，不阻塞首屏）
   } else {
     if (st.expired) $('ghExpiredHint').style.display = '';
     $('ghLoggedOut').style.display = '';
@@ -3772,7 +3834,7 @@ function renderGhRepos() {
   }
   tbody.innerHTML = list.map(x => `
     <tr>
-      <td><strong>${ghEsc(x.fullName)}</strong>${x.description ? `<div class="gh-desc">${ghEsc(x.description)}</div>` : ''}</td>
+      <td><strong>${ghEsc(x.fullName)}</strong>${x.description ? `<div class="gh-desc">${ghEsc(x.description)}</div>` : ''}${mirrorStatusBadges(x)}</td>
       <td>${x.private ? '<span class="pill warn">私有</span>' : '<span class="pill ok">公开</span>'}</td>
       <td>${ghEsc(x.language || '—')}</td>
       <td>${x.stars}</td>
@@ -3786,16 +3848,68 @@ function renderGhRepos() {
     </tr>`).join('');
 }
 
-async function ghPull(fullName, btn) {
-  const info = ghRepos.find(x => x.fullName === fullName);
-  if (btn) { btn.disabled = true; btn.textContent = '拉取中…'; }
-  toast('正在创建拉取镜像…');
+/**
+ * 云端仓库行的「已拉取 / 一致性」徽章（GitHub / Gitee 镜像页共用）。
+ * 优先级：正在拉取 → 阶段 pill；本地有镜像 → 已拉取 + 一致性；否则 → 未拉取。
+ * 内联在 name 单元格里，不动表格列结构。
+ */
+function mirrorStatusBadges(x) {
+  const stage = pullingStages.get(x.name);
+  if (stage) {
+    return ` <span class="pill rec" title="正在从云端拉取镜像到内网">${ghEsc(stage)}</span>`;
+  }
+  const c = mirrorConsistency(x.pushedAt, localMirrorMap.get(x.name));
+  if (!localMirrorMap.get(x.name)) {
+    return ` <span class="pill" title="${ghEsc(c.title)}">${ghEsc(c.text)}</span>`;
+  }
+  return ` <span class="pill ok" title="${ghEsc(c.title)}">已拉取</span> <span class="pill ${c.cls}" title="${ghEsc(c.title)}">${ghEsc(c.text)}</span>`;
+}
+
+/**
+ * 拉取镜像 + 阶段进度。Gitea migrate 是同步的（无逐任务进度端点），
+ * 所以 await 阻塞 invoke 的同时并行轮询本地仓库 mirror_updated 驱动阶段：
+ * 创建中（记录未建）→ 克隆中（记录在、mirror_updated 空）→ 完成/失败。
+ * @param {string} fullName 云端仓库全名 owner/repo
+ * @param {Function} mirrorPullApi window.api.githubMirrorPull / giteeMirrorPull
+ * @param {object|undefined} info 云端仓库信息（ghRepos/geRepos 里那条）
+ * @param {string} fallbackCloneUrl info 缺失时的兜底克隆地址
+ * @returns {{ok:boolean, repo?:string, error?:string}} invoke 结果
+ */
+async function pullWithProgress(fullName, mirrorPullApi, info, fallbackCloneUrl) {
+  const admin = config.adminUser || 'gitadmin';
+  const name = fullName.split('/')[1];
+  const t0 = Date.now();
+  pullingStages.set(name, '创建中');
+  // 并行轮询：每 3s 探一次本地仓库状态，更新阶段文案；满 5min 自终止
+  const timer = setInterval(async () => {
+    if (Date.now() - t0 > 300000) { clearInterval(timer); pullingStages.delete(name); return; }
+    try {
+      const r = await window.api.call('GET', `/api/v1/repos/${admin}/${name}`);
+      if (r?.ok && r.data?.mirror) {
+        pullingStages.set(name, r.data.mirror_updated ? '完成' : '克隆中');
+      } else {
+        pullingStages.set(name, '创建中');
+      }
+    } catch { /* 服务未就绪：保持当前阶段 */ }
+  }, 3000);
   try {
-    const r = await window.api.githubMirrorPull({
-      cloneUrl: info ? info.cloneUrl : `https://github.com/${fullName}.git`,
-      name: fullName.split('/')[1],
+    return await mirrorPullApi({
+      cloneUrl: info ? info.cloneUrl : fallbackCloneUrl,
+      name,
       isPrivate: info ? info.private : true
     });
+  } finally {
+    clearInterval(timer);
+    pullingStages.delete(name);
+  }
+}
+
+async function ghPull(fullName, btn) {
+  const info = ghRepos.find(x => x.fullName === fullName);
+  if (btn) { btn.disabled = true; btn.textContent = '创建中…'; }
+  toast('正在创建拉取镜像…');
+  try {
+    const r = await pullWithProgress(fullName, window.api.githubMirrorPull, info, `https://github.com/${fullName}.git`);
     if (r.ok) {
       toast(`拉取镜像已创建：内网 ${r.repo}（每 10 分钟自动同步）`, true);
       // 让「镜像同步」页与仓库详情的下一次加载拿到最新状态
@@ -3805,6 +3919,7 @@ async function ghPull(fullName, btn) {
     }
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = '拉取'; }
+    await loadLocalMirrorState();   // 刷新「已拉取 / 一致性」徽章
   }
 }
 
@@ -3939,6 +4054,7 @@ async function loadGitee() {
     $('geLoggedIn').style.display = '';
     $('geRepoCard').style.display = '';
     await geLoadRepos(1);
+    loadLocalMirrorState();   // 拉本地镜像状态刷新「已拉取 / 一致性」徽章（resolve 后重绘，不阻塞首屏）
   } else {
     if (st.expired) $('geExpiredHint').style.display = '';
     $('geLoggedOut').style.display = '';
@@ -4028,7 +4144,7 @@ function renderGeRepos() {
   }
   tbody.innerHTML = list.map(x => `
     <tr>
-      <td><strong>${ghEsc(x.fullName)}</strong>${x.description ? `<div class="gh-desc">${ghEsc(x.description)}</div>` : ''}</td>
+      <td><strong>${ghEsc(x.fullName)}</strong>${x.description ? `<div class="gh-desc">${ghEsc(x.description)}</div>` : ''}${mirrorStatusBadges(x)}</td>
       <td>${x.private ? '<span class="pill warn">私有</span>' : '<span class="pill ok">公开</span>'}</td>
       <td>${ghEsc(x.language || '—')}</td>
       <td>${x.stars}</td>
@@ -4044,14 +4160,10 @@ function renderGeRepos() {
 
 async function gePull(fullName, btn) {
   const info = geRepos.find(x => x.fullName === fullName);
-  if (btn) { btn.disabled = true; btn.textContent = '拉取中…'; }
+  if (btn) { btn.disabled = true; btn.textContent = '创建中…'; }
   toast('正在创建拉取镜像…');
   try {
-    const r = await window.api.giteeMirrorPull({
-      cloneUrl: info ? info.cloneUrl : `https://gitee.com/${fullName}.git`,
-      name: fullName.split('/')[1],
-      isPrivate: info ? info.private : true
-    });
+    const r = await pullWithProgress(fullName, window.api.giteeMirrorPull, info, `https://gitee.com/${fullName}.git`);
     if (r.ok) {
       toast(`拉取镜像已创建：内网 ${r.repo}（每 10 分钟自动同步）`, true);
       loadMirrorSync();
@@ -4060,6 +4172,7 @@ async function gePull(fullName, btn) {
     }
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = '拉取'; }
+    await loadLocalMirrorState();   // 刷新「已拉取 / 一致性」徽章
   }
 }
 
