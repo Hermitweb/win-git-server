@@ -3754,7 +3754,7 @@ function renderGhRepos() {
       <td>${ghEsc(x.language || '—')}</td>
       <td>${x.stars}</td>
       <td>${x.pushedAt ? ghEsc(x.pushedAt.slice(0, 10)) : '—'}</td>
-      <td><div class="gh-actions">
+      <td><div class="gh-actions row-actions">
         <button class="btn btn-default btn-sm" title="备份到内网（含私有仓库，默认每 10 分钟自动同步）" onclick="ghPull('${ghEsc(x.fullName)}', this)">拉取</button>
         <button class="btn btn-default btn-sm" title="内网同名仓库 → GitHub（目标不存在会自动创建，提交后自动同步）" onclick="ghPush('${ghEsc(x.fullName)}', this)">推送</button>
         <button class="btn btn-default btn-sm" title="在浏览器打开" onclick="ghOpenRepo('${ghEsc(x.htmlUrl)}')"><span class="icon i-external"></span></button>
@@ -4008,7 +4008,7 @@ function renderGeRepos() {
       <td>${ghEsc(x.language || '—')}</td>
       <td>${x.stars}</td>
       <td>${x.pushedAt ? ghEsc(x.pushedAt.slice(0, 10)) : '—'}</td>
-      <td><div class="gh-actions">
+      <td><div class="gh-actions row-actions">
         <button class="btn btn-default btn-sm" title="备份到内网（含私有仓库，默认每 10 分钟自动同步）" onclick="gePull('${ghEsc(x.fullName)}', this)">拉取</button>
         <button class="btn btn-default btn-sm" title="内网同名仓库 → Gitee（目标不存在会自动创建，提交后自动同步）" onclick="gePush('${ghEsc(x.fullName)}', this)">推送</button>
         <button class="btn btn-default btn-sm" title="在浏览器打开" onclick="geOpenRepo('${ghEsc(x.htmlUrl)}')"><span class="icon i-external"></span></button>
@@ -4137,6 +4137,7 @@ async function gePushMirror() {
 function geOauthStart() {
   const clientId = $('geOauthClientId').value.trim();
   const clientSecret = $('geOauthClientSecret').value.trim();
+  console.log('[gitee-oauth] 点击开始授权：clientId长度=' + clientId.length + ' secret长度=' + clientSecret.length);
   clearFieldErr('geOauthClientId'); clearFieldErr('geOauthClientSecret');
   if (!clientId || !clientSecret) {
     if (!clientId) fieldErr('geOauthClientId', '请填写 Client ID');
@@ -4145,17 +4146,28 @@ function geOauthStart() {
   }
   // 先把凭据存起来（gitee-oauth.js 从 store 读），再发起授权
   window.api.setConfig({ giteeOauthClientId: clientId, giteeOauthClientSecret: clientSecret }).then(() => {
+    console.log('[gitee-oauth] 凭据已存，发起 giteeOauthStart…');
     return window.api.giteeOauthStart();
   }).then((r) => {
+    console.log('[gitee-oauth] giteeOauthStart 返回:', JSON.stringify(r));
     if (r && !r.ok) { geLoginStatusHTML(ghEsc(r.error || '发起授权失败')); return; }
-    geOauthWaiting();
-  }).catch((e) => geLoginStatusHTML(ghEsc(e.message || '发起授权失败')));
+    geOauthWaiting(r);
+  }).catch((e) => { console.error('[gitee-oauth] 异常:', e); geLoginStatusHTML(ghEsc(e.message || '发起授权失败')); });
 }
 
-function geOauthWaiting() {
+function geOauthWaiting(r) {
+  r = r || {};
   $('geOauthStartBtn').disabled = true;
   $('geOauthCancelBtn').style.display = '';
-  geLoginStatusHTML('浏览器已打开 Gitee 授权页，确认授权后自动回来完成登录…');
+  // 浏览器没自动弹出（无默认浏览器 / 远程无 GUI）时，给出可手动点击/复制的授权链接
+  const link = r.authUrl
+    ? `<a href="${ghEsc(r.authUrl)}" target="_blank" style="color:var(--primary)">点此打开 Gitee 授权页</a>（或复制到任意浏览器）`
+    : '';
+  if (r.browserOpened === false) {
+    geLoginStatusHTML(`⚠️ 未能自动打开浏览器${r.browserError ? '：' + ghEsc(r.browserError) : ''}。请${link}完成授权。`);
+  } else {
+    geLoginStatusHTML(`浏览器已打开 Gitee 授权页，确认授权后自动回来完成登录…${link ? '<br>没弹出？' + link : ''}`);
+  }
 }
 
 function geOauthCancel() {
@@ -4169,7 +4181,7 @@ function geOauthCancel() {
 window.api.onGiteeEvent(({ event, payload }) => {
   switch (event) {
     case 'waiting':
-      geOauthWaiting();
+      geOauthWaiting(payload);
       break;
     case 'success':
       $('geOauthStartBtn').disabled = false;

@@ -29,10 +29,17 @@ const TIMEOUT_MS = 15000;
 
 // 测试注入点：假 fetch + 假浏览器打开
 let _fetch = require('./proxy-fetch');
-let _openBrowser = (url) => {
+// shell.openExternal 返回 Promise：失败（无默认浏览器 / 被策略拦截）会 reject，
+// 用 try/catch 只能捕同步异常、捕不到异步 rejection → 浏览器没弹出却无任何提示。
+// 改成 async + await，把成功/失败如实回传给调用方。
+let _openBrowser = async (url) => {
   try {
-    require('electron').shell.openExternal(url);
-  } catch { /* 测试 / shell 不可用：仅影响打开浏览器这一步 */ }
+    await require('electron').shell.openExternal(url);
+    return true;
+  } catch (e) {
+    console.warn('[gitee-oauth] 打开浏览器失败：', e.message || e);
+    return false;
+  }
 };
 function _setFetch(f) { _fetch = f; }
 function _setOpenBrowser(f) { _openBrowser = f; }
@@ -74,10 +81,17 @@ async function start() {
     `&response_type=code` +
     `&scope=${encodeURIComponent(SCOPE)}` +
     `&state=${state}`;
-  try { _openBrowser(authUrl); } catch { /* 打不开也继续等，用户可手动粘贴地址 */ }
+  // 浏览器打不开（无默认浏览器 / 远程无 GUI）不再静默吞掉：把错误带回渲染层，
+  // 让用户能手动复制 authUrl 到任意浏览器完成授权，而不是卡在「等待」上无解。
+  let browserOpened = true;
+  let browserError = '';
+  try {
+    browserOpened = await _openBrowser(authUrl);
+    if (!browserOpened) browserError = '系统未能打开默认浏览器';
+  } catch (e) { browserOpened = false; browserError = e.message || String(e); }
 
-  emit('waiting', { redirectUri: REDIRECT_URI, authUrl });
-  return { ok: true, redirectUri: REDIRECT_URI };
+  emit('waiting', { redirectUri: REDIRECT_URI, authUrl, browserOpened, browserError });
+  return { ok: true, redirectUri: REDIRECT_URI, authUrl, browserOpened, browserError };
 }
 
 /** 用户主动取消等待 */
