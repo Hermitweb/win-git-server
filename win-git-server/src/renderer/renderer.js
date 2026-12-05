@@ -1737,7 +1737,6 @@ function renderRepoTable() {
       <td>${x.updated_at ? fmtDate(new Date(x.updated_at)) : '—'}</td>
       <td><div class="gh-actions row-actions">
         <button class="btn btn-default btn-sm" title="看 Issue / PR / 分支 / 提交" onclick="openRepoDetail('${ghEsc(x.full_name)}')">详情</button>
-        <button class="btn btn-default btn-sm" title="打开仓库在本机的目录" onclick="openRepoLocal('${ghEsc(x.full_name)}')"><span class="icon i-folder"></span></button>
         <button class="btn btn-default btn-sm" title="复制克隆地址" onclick="repoCloneMenu(this,'${ghEsc(x.full_name)}')"><span class="icon i-copy"></span> 复制<span class="icon i-chevron-down"></span></button>
         <button class="btn btn-default btn-sm" title="更多操作" onclick="repoMoreMenu(this,'${ghEsc(x.full_name)}',${x.archived ? 1 : 0})"><span class="icon i-gear"></span></button>
         <button class="btn btn-danger btn-sm" title="永久删除仓库" onclick="delRepo('${ghEsc(x.full_name)}')">删除</button>
@@ -1757,6 +1756,7 @@ function repoCloneMenu(anchor, fullName) {
 /** 行内「更多」菜单：低频操作收进来，行内只留高频动作 */
 function repoMoreMenu(anchor, fullName, archived) {
   openMenu(anchor, [
+    { label: '打开本机目录', icon: 'i-folder', title: '定位到该仓库在本机的实际目录', onClick: () => openRepoLocal(fullName) },
     { label: '在 Gitea Web 打开', icon: 'i-external', onClick: () => openRepoWeb(fullName) },
     { label: archived ? '取消归档恢复读写' : '编辑（名称 / 描述 / 可见性）', icon: 'i-gear', onClick: () => editRepo(fullName) },
   ]);
