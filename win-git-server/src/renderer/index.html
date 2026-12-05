@@ -66,7 +66,9 @@
     <div class="nav-group">工作台</div>
     <button class="nav-item active" data-page="dashboard"><span class="icon i-dashboard"></span><span class="nav-label">仪表盘</span></button>
     <button class="nav-item" data-page="repos"><span class="icon i-repo"></span><span class="nav-label">仓库管理</span></button>
-    <button class="nav-item" data-page="packages"><span class="icon i-storage"></span><span class="nav-label">软件包</span></button>
+    <!-- 软件包（Packages）入口已隐藏：包是 owner 级资源、需主动往 Gitea 发布包才有内容，
+         个人内网库（源码备份）场景用不上。页面 HTML 与 renderer 函数保留，需要时把下面
+         这个 nav-item 加回即可：<button class="nav-item" data-page="packages">…软件包</button> -->
     <button class="nav-item" data-page="issues"><span class="icon i-logs"></span><span class="nav-label">Issue / PR</span></button>
     <!-- 成员与权限（用户管理 / 组织与权限）入口已隐藏：个人内网库场景用不上，
          页面 HTML 与 renderer 函数保留，需要时把下面两个 nav-item 加回即可。 -->
