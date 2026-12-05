@@ -275,10 +275,15 @@ async function listPulls(p = {}) {
 /**
  * Gitea 本地 API 调用（服务没起时返回 kind:'gitea-down'，不抛）。
  */
-async function giteaReq(method, path, body) {
+// migrate（拉取镜像）会在 Gitea 侧同步做首次克隆（从 Gitee 拉全量对象），轻松超过 15s，
+// 必须给更长超时——否则 AbortSignal 提前掐断，用户看到「内网请求失败：… timeout」。
+const MIRROR_TIMEOUT_MS = 300000;   // 5 分钟
+
+async function giteaReq(method, path, body, opts = {}) {
   if (!gitea.isRunning()) {
     return { ok: false, status: 0, data: null, kind: 'gitea-down', error: '内网 Gitea 未启动，请先在仪表盘启动服务' };
   }
+  const timeoutMs = opts.timeoutMs || TIMEOUT_MS;
   let res;
   try {
     res = await _fetch(`http://127.0.0.1:${store.get('giteaPort')}${path}`, {
@@ -288,10 +293,13 @@ async function giteaReq(method, path, body) {
         'Authorization': `token ${store.get('giteaApiToken')}`
       },
       body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(TIMEOUT_MS)
+      signal: AbortSignal.timeout(timeoutMs)
     });
   } catch (e) {
-    return { ok: false, status: 0, data: null, kind: 'network', error: `内网请求失败：${e.message}` };
+    const detail = e.name === 'TimeoutError'
+      ? `内网 Gitea 请求超时（${Math.round(timeoutMs / 1000)}s）`
+      : `内网请求失败：${e.message}`;
+    return { ok: false, status: 0, data: null, kind: 'network', error: detail };
   }
   let data = null;
   try { data = await res.json(); } catch { /* 忽略非 JSON */ }
@@ -320,7 +328,7 @@ async function mirrorPull(p = {}) {
   const rt = await resolveToken();
   const token = rt.ok ? rt.token : '';
   if (token) body.auth_token = token;   // 私有仓库必须带凭据
-  const r = await giteaReq('POST', '/api/v1/repos/migrate', body);
+  const r = await giteaReq('POST', '/api/v1/repos/migrate', body, { timeoutMs: MIRROR_TIMEOUT_MS });
   if (!r.ok) return giteaFail(r);
   return { ok: true, repo: r.data && r.data.full_name };
 }
