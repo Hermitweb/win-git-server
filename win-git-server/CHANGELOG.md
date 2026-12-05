@@ -4,6 +4,40 @@ All notable changes to WinGitServer are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows
 [Semantic Versioning](https://semver.org/).
 
+## [1.4.0] - 2026-12-05
+
+### Added —— Gitea 能力扩展 / 批量操作 / 镜像增强
+
+- **Release 管理**（仓库详情新 tab）：列表 + 新建/编辑/删除 + 附件下载。附件走独立 IPC
+  （`api:call` 是纯 JSON 通道带不了二进制），主进程改写为回环地址后交系统浏览器。
+- **代码浏览**（仓库详情新 tab「文件」）：目录导航 + 面包屑 + 分支切换 + 目录内过滤 +
+  文本文件查看；二进制/超大文件兜底；拒 `..` 防目录穿越。只用 `contents`（`git/trees` 500 不可靠）。
+- **软件包（Packages）**：owner 作用域包浏览 + 删除（后按场景隐藏入口，函数保留）。
+- **Actions 轻量开关**：`[actions] ENABLEED` 配置项 + 说明卡（act_runner + 容器运行时依赖如实标注）。
+- **批量操作**：仓库管理 / GitHub 镜像 / Gitee 镜像三表勾选 + 动作条 + 顺序执行器
+  （批量删除/改可见性/归档、批量拉取/推送），批量删除固定确认词防误删。
+- **镜像增强**：云端镜像页本地镜像检测 + 本地↔云端一致性比对 + 拉取阶段进度
+  （Gitea migrate 同步无进度端点，做阶段式轮询）。
+- **出网代理兜底**：`gitProxyUrl` 配置，非空时注入 Gitea 进程 env，让内部 git clone 走代理。
+- **Gitee 镜像板块**：与 GitHub 对等（PAT/OAuth2 + 双向镜像）。
+- **Issue/PR 页三分类**：本地库 / GitHub / Gitee。
+- 仓库表格「本地位置」一键打开所在目录（Gitea 裸库 `repo:openLocal`）。
+
+### Changed
+
+- 隐藏「成员与权限」「软件包」入口（页面与函数保留，个人内网库场景用不上）。
+- GitHub 镜像板块禁止删除项目（防误删云端源）。
+- 仓库操作列「本地位置」收进「更多」菜单（修操作列溢出/边距）。
+
+### Fixed
+
+- **代码浏览白名单拒绝**：`contents/?ref=` 不被白名单匹配（`[^?]*$` 被 `?ref=` 挡住），
+  改为 `contents\/?[^?]*(\?.*)?`；空仓库给友好提示而非「加载失败」。
+- **镜像拉取超时**：migrate 请求 15s → 5min（同步克隆易超），不再误报 timeout。
+- **Gitee slimRepo**：缺失 `clone_url`/`html_url` 时用 `full_name` 回退构造（修镜像拉取报缺地址）。
+- **Gitee OAuth**：浏览器未弹出时不再静默卡死。
+- **useLocalFile**：跨卷 `moveSync` 导致的 EPERM（stash 目录改到与目标同卷）。
+
 ## [1.3.1] - 2026-12-05
 
 ### Fixed —— 升级后首次初始化认证失败（P0，v1.3.0 升级回归）
