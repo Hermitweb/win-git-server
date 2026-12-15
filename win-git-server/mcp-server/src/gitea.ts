@@ -138,15 +138,28 @@ export const api = {
       permission
     }),
 
-  // GitHub 镜像
-  listMirrors: (owner: string, repo: string) =>
-    giteaFetch("GET", `/api/v1/repos/${owner}/${repo}/mirrors`),
-  addPushMirror: (owner: string, repo: string, address: string) =>
-    giteaFetch("POST", `/api/v1/repos/${owner}/${repo}/mirrors`, {
+  // 镜像
+  // 注意：Gitea 的推送镜像端点路径为 push_mirrors；旧代码用错了端点（返回 404）。
+  listPushMirrors: (owner: string, repo: string) =>
+    giteaFetch("GET", `/api/v1/repos/${owner}/${repo}/push_mirrors`),
+  addPushMirror: (
+    owner: string,
+    repo: string,
+    address: string,
+    opts: { interval?: string; sync_on_commit?: boolean; remote_username?: string; remote_password?: string } = {}
+  ) =>
+    giteaFetch("POST", `/api/v1/repos/${owner}/${repo}/push_mirrors`, {
       remote_address: address,
-      interval: "8h",
-      push: true
+      interval: opts.interval || "8h",
+      sync_on_commit: opts.sync_on_commit ?? true,
+      remote_username: opts.remote_username,
+      remote_password: opts.remote_password
     }),
+  deletePushMirror: (owner: string, repo: string, name: string) =>
+    giteaFetch("DELETE", `/api/v1/repos/${owner}/${repo}/push_mirrors/${encodeURIComponent(name)}`),
+  /** 立即触发一次拉取镜像同步（仓库必须是拉取镜像，否则 Gitea 返回 400） */
+  mirrorSync: (owner: string, repo: string) =>
+    giteaFetch("POST", `/api/v1/repos/${owner}/${repo}/mirror-sync`),
 
   // ---- 管理员：用户 ----
   createUser: (body: { username: string; email: string; password: string; must_change_password?: boolean; full_name?: string }) =>
@@ -213,5 +226,32 @@ export const api = {
       auth_username: body.auth_username,
       auth_password: body.auth_password,
       private: body.private ?? true
+    }),
+
+  // ---- 搜索 ----
+  searchRepos: (q: string, page = 1, limit = 30) =>
+    giteaFetch(
+      "GET",
+      `/api/v1/repos/search?q=${encodeURIComponent(q)}&page=${page}&limit=${limit}`
+    ),
+
+  // ---- Release ----
+  listReleases: (owner: string, repo: string, page = 1, limit = 30) =>
+    giteaFetch("GET", `/api/v1/repos/${owner}/${repo}/releases?page=${page}&limit=${limit}`),
+  createRelease: (
+    owner: string,
+    repo: string,
+    body: { tag_name: string; name?: string; body?: string; draft?: boolean; prerelease?: boolean; target_commitish?: string }
+  ) =>
+    giteaFetch("POST", `/api/v1/repos/${owner}/${repo}/releases`, {
+      tag_name: body.tag_name,
+      name: body.name || body.tag_name,
+      body: body.body || "",
+      draft: !!body.draft,
+      prerelease: !!body.prerelease,
+      target_commitish: body.target_commitish
     })
 };
+
+
+

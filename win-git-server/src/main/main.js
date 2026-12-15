@@ -1482,6 +1482,20 @@ ipcMain.handle('mcp:customList', () => ({ ok: true, clients: mcp.listCustomClien
 safeHandle('mcp:customSave', (_e, opts) => mcp.saveCustomClient(opts || {}));
 safeHandle('mcp:customRemove', (_e, name) => mcp.removeCustomClient(name));
 
+// MCP 调用审计（给 AI 用：可追溯每次工具调用）。读取 jsonl 尾部 N 条。
+ipcMain.handle('mcp:audit:tail', async (_e, limit) => {
+  const n = Math.max(1, Math.min(Number(limit) || 100, 500));
+  const p = path.join(gitea.getDataDir(), 'logs', 'mcp-audit.jsonl');
+  try {
+    if (!fs.existsSync(p)) return { ok: true, items: [], path: p };
+    const lines = (await fs.readFile(p, 'utf8')).trim().split(/\\r?\\n/).filter(Boolean).slice(-n);
+    const items = lines.map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+    return { ok: true, items, path: p };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+// MCP 只读模式开关：写入后，新启动的 MCP 客户端会以只读模式运行
+safeHandle('mcp:setReadOnly', (_e, on) => { store.set('mcpReadOnly', !!on); return { ok: true, readonly: !!on }; });
+
 // 备份
 safeHandle('backup:create', () => backup.createBackup());
 ipcMain.handle('backup:list', () => ({ ok: true, items: backup.listBackups(), dir: backup.backupDir() }));

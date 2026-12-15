@@ -992,6 +992,23 @@
         <div id="mcpInstallResult" style="margin-top:12px;font-size:13px;color:var(--text-soft)"></div>
       </div>
       <div class="card">
+        <h2><span class="icon i-check"></span> AI 安全与可观测</h2>
+        <div class="gh-checks" style="margin-bottom:10px">
+          <label title="开启后，内置 gitea-mcp 的所有写操作（建仓 / 写文件 / 删库 / 启停服务等）都会被拒绝，只保留查询类工具。建议先开只读跑通再关闭。修改后需重启 MCP 客户端（Claude / Cursor / Codex 等）生效">
+            <input type="checkbox" id="mcpReadOnlyChk" onchange="setMcpReadOnly(this.checked)" /> 只读模式（禁止 AI 执行写操作）
+          </label>
+        </div>
+
+        <div class="gh-toolbar" style="margin-bottom:8px">
+          <button class="btn btn-default btn-sm" onclick="loadMcpAudit()"><span class="icon i-restart"></span> 刷新调用记录</button>
+          <span id="mcpAuditMeta" style="font-size:12px;color:var(--text-soft)"></span>
+        </div>
+        <table>
+          <thead><tr><th>时间</th><th>工具</th><th>结果</th><th>参数</th></tr></thead>
+          <tbody id="mcpAuditTable"><tr><td colspan="4" class="empty">还没有调用记录（客户端接入并调用工具后出现）</td></tr></tbody>
+        </table>
+      </div>
+      <div class="card">
         <h2><span class="icon i-plus"></span> 其他工具（通用接入）</h2>
         <p class="gh-hint" style="margin:0 0 12px">任何 MCP 客户端都能接；写入时保留已有 server，只合并 WinGitServer 的两个 MCP。</p>
         <div class="form-row"><label>工具名</label><input id="customMcpName" placeholder="如 openwebui / my-ide，用于识别" style="width:220px" /></div>
@@ -1407,3 +1424,4 @@
 <script src="renderer.js"></script>
 </body>
 </html>
+

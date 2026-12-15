@@ -154,7 +154,7 @@ const api = {
     avatarPath: 'C:\\Users\\Admin\\AppData\\Roaming\\WinGitServer\\data\\avatars',
     autoBackupEnabled: true, autoBackupPreset: 'weekly', autoBackupKeep: 10,
     startSshServer: true, autoStartOnLaunch: true, autoOpenBrowser: true,
-    lastAutoBackupAt: new Date(Date.now() - 86400000 * 2).toISOString(), lastAutoBackupOk: true
+    lastAutoBackupAt: new Date(Date.now() - 86400000 * 2).toISOString(), lastAutoBackupOk: true, mcpReadOnly: false
   }),
   setConfig: async () => ({ ok: true }),
   // 走查桩必须覆盖设置页/日志页/GitHub 页启动路径会用到的全部 API ——
@@ -391,6 +391,15 @@ const api = {
   updaterDownload: async () => ({ ok: true }),
   updaterInstall: async () => ({ ok: true }),
   onUpdaterEvent: () => () => {},
+  onBackupEvent: () => () => {},
+  onGiteeEvent: () => () => {},
+  onGithubEvent: () => () => {},
+  mcpAuditTail: async () => ({ ok: true, path: 'C:\\Users\\Admin\\AppData\\Roaming\\WinGitServer\\logs\\mcp-audit.jsonl', items: [
+    { at: new Date(Date.now() - 60000).toISOString(), tool: 'list_repositories', ok: true, args: {} },
+    { at: new Date(Date.now() - 120000).toISOString(), tool: 'create_repository', ok: false, readonly: true, args: { name: 'demo', private: true }, error: '[READONLY] 只读模式已开启' },
+    { at: new Date(Date.now() - 180000).toISOString(), tool: 'list_pull_mirrors', ok: true, args: {} }
+  ] }),
+  mcpSetReadOnly: async (on) => ({ ok: true, readonly: !!on }),
 
   // ===== 托盘 =====
   trayHide: async () => ({ ok: true }),
@@ -457,3 +466,4 @@ const api = {
 
 contextBridge.exposeInMainWorld('api', api);
 void noop; void empty;
+

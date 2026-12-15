@@ -3,6 +3,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { api } from "./gitea.js";
+import fs from "node:fs";
+import path from "node:path";
 
 const server = new McpServer({
   name: "gitea-mcp",
@@ -16,6 +18,78 @@ const ERR = (e: unknown) => ({
   isError: true,
   content: [{ type: "text" as const, text: e instanceof Error ? e.message : String(e) }]
 });
+
+// ============ 只读安全模式 + 调用审计（给 AI 用：可控、可追溯） ============
+//
+// WGS_MCP_READONLY=1 时，所有写 / 破坏性工具直接拒绝，只放行只读查询。
+// 适合「把 MCP 接给 AI，但先只让它读」的场景；主界面「AI 集成」页有开关。
+const READONLY = /^(1|true|yes|on)$/i.test(String(process.env.WGS_MCP_READONLY || ""));
+const DESTRUCTIVE = new Set<string>([
+  "create_repository", "delete_repository", "update_repository",
+  "write_file", "create_branch", "delete_branch",
+  "create_pull_request", "merge_pull_request", "review_pull_request",
+  "edit_pull_request", "create_issue", "comment_issue", "edit_issue",
+  "create_user", "update_user", "delete_user",
+  "add_collaborator", "remove_collaborator",
+  "create_organization", "update_organization", "delete_organization",
+  "add_org_member", "remove_org_member",
+  "create_pull_mirror", "add_push_mirror", "remove_push_mirror", "sync_mirror_now",
+  "service_start", "service_stop", "service_restart",
+  "create_backup", "create_release"
+]);
+
+// 审计日志：追加写 JSONL，供主界面「AI 集成 → MCP 调用审计」展示。
+// 路径与 Gitea 日志同目录；写失败绝不影响工具执行。
+const AUDIT_DIR = process.env.WGS_DATA_DIR
+  ? path.join(process.env.WGS_DATA_DIR, "logs")
+  : path.join(process.env.APPDATA || process.env.USERPROFILE || ".", "WinGitServer", "logs");
+const AUDIT_FILE = path.join(AUDIT_DIR, "mcp-audit.jsonl");
+const SECRET_KEYS = /^(password|token|auth_token|remote_password|github_token|access_token)$/i;
+
+function redactArgs(v: any): any {
+  if (!v || typeof v !== "object") return v;
+  const out: any = Array.isArray(v) ? [] : {};
+  for (const k of Object.keys(v)) {
+    out[k] = SECRET_KEYS.test(k) ? "***" : (typeof v[k] === "object" ? redactArgs(v[k]) : v[k]);
+  }
+  return out;
+}
+
+function audit(tool: string, args: unknown, ok: boolean, error?: string) {
+  try {
+    fs.mkdirSync(AUDIT_DIR, { recursive: true });
+    fs.appendFileSync(AUDIT_FILE, JSON.stringify({
+      at: new Date().toISOString(),
+      tool,
+      ok,
+      readonly: READONLY || undefined,
+      error: error || undefined,
+      args: redactArgs(args)
+    }) + "\n");
+  } catch { /* 审计失败不影响工具执行 */ }
+}
+
+// 包一层 server.tool：统一做只读拦截与调用审计，无需改动每个工具注册点
+const _origTool = server.tool.bind(server);
+(server as any).tool = function (name: string, description: string, paramsSchema: any, cb: any) {
+  const guarded = async (...args: any[]) => {
+    if (READONLY && DESTRUCTIVE.has(name)) {
+      const msg = `[READONLY] 只读模式已开启：${name} 是写操作，已拒绝。如需写入，请在 WinGitServer「AI 集成」页关闭只读模式后重启客户端。`;
+      audit(name, args[0], false, msg);
+      return { isError: true, content: [{ type: "text" as const, text: msg }] };
+    }
+    try {
+      const res = await cb(...args);
+      const isErr = !!(res && res.isError);
+      audit(name, args[0], !isErr, isErr ? String(res?.content?.[0]?.text || "").slice(0, 500) : "");
+      return res;
+    } catch (e) {
+      audit(name, args[0], false, e instanceof Error ? e.message : String(e));
+      throw e;
+    }
+  };
+  return _origTool(name, description, paramsSchema, guarded);
+};
 
 // ============ 仓库 ============
 server.tool(
@@ -302,31 +376,154 @@ server.tool(
   }
 );
 
-// ============ GitHub 镜像 ============
+// ============ 镜像 ============
 server.tool(
-  "list_mirrors",
-  "查看仓库的镜像配置（pull/push 到 GitHub）。",
+  "list_push_mirrors",
+  "查看仓库的推送镜像（push mirror）配置：远端地址、间隔、上次同步时间与错误。",
   { owner: z.string(), repo: z.string() },
   async ({ owner, repo }) => {
-    try { return OK(await api.listMirrors(owner, repo)); }
+    try { return OK(await api.listPushMirrors(owner, repo)); }
     catch (e) { return ERR(e); }
+  }
+);
+
+// 兼容旧名：list_mirrors 是既有工具名，保留别名指向正确端点（旧实现调错了端点，返回 404）
+server.tool(
+  "list_mirrors",
+  "（兼容别名）同 list_push_mirrors：查看仓库的推送镜像配置。",
+  { owner: z.string(), repo: z.string() },
+  async ({ owner, repo }) => {
+    try { return OK(await api.listPushMirrors(owner, repo)); }
+    catch (e) { return ERR(e); }
+  }
+);
+
+server.tool(
+  "list_pull_mirrors",
+  "列出所有「拉取镜像」（mirror=true）仓库及其同步状态：original_url、mirror_updated（上次同步时间）、empty（是否从未克隆成功）。用于排查拉取镜像为何没同步。",
+  {
+    page: z.number().default(1),
+    limit: z.number().default(50).describe("每页数量，最多 50")
+  },
+  async ({ page, limit }) => {
+    try {
+      const r: any = await api.listRepos(page, Math.min(limit, 50));
+      const repos: any[] = (r && r.data) || [];
+      const mirrors = repos.filter(x => x && x.mirror).map(x => ({
+        full_name: x.full_name,
+        original_url: x.original_url || "",
+        mirror_updated: x.mirror_updated || "",
+        empty: !!x.empty,
+        size: x.size || 0,
+        synced: !!(x.mirror_updated && !String(x.mirror_updated).startsWith("0001"))
+      }));
+      return OK({ total: mirrors.length, pull_mirrors: mirrors });
+    } catch (e) { return ERR(e); }
+  }
+);
+
+server.tool(
+  "sync_mirror_now",
+  "立即触发一次拉取镜像同步（不必等 cron）。仓库必须是拉取镜像，否则 Gitea 返回 400「Repository is not a mirror」——先用 list_pull_mirrors 确认。",
+  {
+    owner: z.string(),
+    repo: z.string().describe("本地仓库名（镜像）")
+  },
+  async ({ owner, repo }) => {
+    try {
+      await api.mirrorSync(owner, repo);
+      return OK({ ok: true, owner, repo, message: "已触发同步，稍后用 get_repository 查看 mirror_updated 确认" });
+    } catch (e) { return ERR(e); }
   }
 );
 
 server.tool(
   "add_push_mirror",
-  "给仓库添加一个 push 镜像目标（通常指向 GitHub）。",
+  "给仓库添加一个推送镜像目标（push mirror）。本地提交后自动推送（sync_on_commit 默认开启）。",
   {
     owner: z.string(),
     repo: z.string(),
-    github_url: z.string().describe("GitHub 仓库克隆地址，如 https://github.com/you/repo.git")
+    remote_url: z.string().describe("目标仓库克隆地址，如 https://github.com/you/repo.git"),
+    interval: z.string().default("8h").describe("兜底同步间隔，如 10m / 1h / 8h / 24d"),
+    sync_on_commit: z.boolean().default(true).describe("本地提交后立即推送"),
+    remote_username: z.string().optional().describe("远端认证用户名（私库推送用；也可把 token 嵌进 URL）"),
+    remote_password: z.string().optional().describe("远端认证密码 / Token")
   },
-  async ({ owner, repo, github_url }) => {
-    try { return OK(await api.addPushMirror(owner, repo, github_url)); }
+  async ({ owner, repo, remote_url, interval, sync_on_commit, remote_username, remote_password }) => {
+    try {
+      return OK(await api.addPushMirror(owner, repo, remote_url, {
+        interval, sync_on_commit, remote_username, remote_password
+      }));
+    } catch (e) { return ERR(e); }
+  }
+);
+
+server.tool(
+  "remove_push_mirror",
+  "删除仓库的一个推送镜像配置（只解除同步关系，不删除任何仓库）。",
+  {
+    owner: z.string(),
+    repo: z.string(),
+    name: z.string().describe("推送镜像名，取自 list_push_mirrors 返回项的 remote_address 或 name")
+  },
+  async ({ owner, repo, name }) => {
+    try {
+      await api.deletePushMirror(owner, repo, name);
+      return OK({ ok: true, removed: name });
+    } catch (e) { return ERR(e); }
+  }
+);
+
+// ============ 搜索 ============
+server.tool(
+  "search_repositories",
+  "按关键词搜索仓库（名称 / 描述匹配）。返回 full_name、private、description、default_branch。",
+  {
+    q: z.string().describe("搜索关键词"),
+    page: z.number().default(1),
+    limit: z.number().default(30)
+  },
+  async ({ q, page, limit }) => {
+    try { return OK(await api.searchRepos(q, page, limit)); }
     catch (e) { return ERR(e); }
   }
 );
 
+// ============ Release ============
+server.tool(
+  "list_releases",
+  "列出仓库的 Release（版本发布）：tag_name、name、draft、prerelease、发布时间。",
+  {
+    owner: z.string(),
+    repo: z.string(),
+    page: z.number().default(1),
+    limit: z.number().default(30)
+  },
+  async ({ owner, repo, page, limit }) => {
+    try { return OK(await api.listReleases(owner, repo, page, limit)); }
+    catch (e) { return ERR(e); }
+  }
+);
+
+server.tool(
+  "create_release",
+  "在仓库上创建一个 Release（会同时打 tag）。tag 已存在时 Gitea 会报错。",
+  {
+    owner: z.string(),
+    repo: z.string(),
+    tag_name: z.string().describe("版本号 tag，如 v1.2.3"),
+    name: z.string().optional().describe("Release 标题，默认同 tag"),
+    body: z.string().optional().describe("发布说明（Markdown）"),
+    draft: z.boolean().default(false),
+    prerelease: z.boolean().default(false),
+    target_commitish: z.string().optional().describe("目标分支或提交，默认仓库默认分支")
+  },
+  async ({ owner, repo, tag_name, name, body, draft, prerelease, target_commitish }) => {
+    try {
+      return OK(await api.createRelease(owner, repo, { tag_name, name, body, draft, prerelease, target_commitish }));
+    } catch (e) { return ERR(e); }
+  }
+);
 // ============ 管理员：用户 ============
 server.tool(
   "create_user",
@@ -630,7 +827,58 @@ server.tool(
   async () => { try { return controlReady() ? OK(await control("GET", "/storage/paths")) : CTRL_OFF; } catch (e) { return ERR(e); } }
 );
 
+// ============ MCP 资源（让 AI 免调工具即可读上下文） ============
+// 资源是 MCP 的只读上下文通道：客户端可列出并读取，不需要逐个调工具。
+server.registerResource(
+  "repositories",
+  "wgs://repos",
+  { title: "仓库清单", description: "WinGitServer 上全部仓库的简要清单（名称 / 私有 / 描述 / 默认分支）", mimeType: "application/json" },
+  async (uri: URL) => {
+    try {
+      const r: any = await api.listRepos(1, 50);
+      const repos: any[] = (r && r.data) || [];
+      const brief = repos.map(x => ({
+        full_name: x.full_name, private: !!x.private, description: x.description || "",
+        default_branch: x.default_branch, mirror: !!x.mirror, empty: !!x.empty
+      }));
+      return { contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(brief, null, 2) }] };
+    } catch (e) {
+      return { contents: [{ uri: uri.href, mimeType: "text/plain", text: "读取仓库清单失败：" + (e instanceof Error ? e.message : String(e)) }] };
+    }
+  }
+);
+
+server.registerResource(
+  "service-status",
+  "wgs://status",
+  { title: "服务状态", description: "Gitea / PostgreSQL 是否在运行、端口；只读模式是否开启", mimeType: "application/json" },
+  async (uri: URL) => {
+    const info: any = { readonly: READONLY, controlApi: !!process.env.WGS_CONTROL_URL };
+    try {
+      if (process.env.WGS_CONTROL_URL) {
+        const res = await fetch(`${process.env.WGS_CONTROL_URL}/status`, {
+          headers: { Authorization: `Bearer ${process.env.WGS_CONTROL_TOKEN || ""}` },
+          signal: AbortSignal.timeout(5000)
+        });
+        info.control = res.ok ? await res.json() : { ok: false, status: res.status };
+      } else {
+        const res = await fetch(`${(process.env.GITEA_URL || "http://127.0.0.1:3000").replace(/\/$/, "")}/api/healthz`, { signal: AbortSignal.timeout(5000) });
+        info.giteaHealth = res.status;
+      }
+    } catch (e) {
+      info.error = e instanceof Error ? e.message : String(e);
+    }
+    return { contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(info, null, 2) }] };
+  }
+);
+
 // ============ 启动 ============
 const transport = new StdioServerTransport();
 await server.connect(transport);
-console.error("[gitea-mcp] started, connecting to", process.env.GITEA_URL || "http://127.0.0.1:3000");
+console.error("[gitea-mcp] started, connecting to", process.env.GITEA_URL || "http://127.0.0.1:3000", READONLY ? "(READONLY)" : "");
+
+
+
+
+
+

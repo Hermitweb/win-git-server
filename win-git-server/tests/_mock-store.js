@@ -69,6 +69,7 @@ const schema = {
   // 其他集成
   tavilyKey: { type: 'string', default: '' },
   mcpCustomClients: { type: 'object', default: {} },
+  mcpReadOnly: { type: 'boolean', default: false },
   // 自动备份
   autoBackupEnabled: { type: 'boolean', default: false },
   autoBackupPreset: { type: 'string', default: 'weekly' },

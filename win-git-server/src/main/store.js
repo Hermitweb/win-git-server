@@ -117,6 +117,8 @@ const schema = {
 
   // 自定义 MCP 客户端（名字 → {label, filePath, format, serverKey}）
   mcpCustomClients: { type: 'object', default: {} },
+  // MCP 只读模式：开启后内置 gitea-mcp 的写操作工具一律拒绝（给 AI 用时的安全开关）
+  mcpReadOnly: { type: 'boolean', default: false },
 
   // 自动备份
   autoBackupEnabled: { type: 'boolean', default: false },
@@ -310,3 +312,4 @@ module.exports = {
   // 暴露给单测：给定路径做迁移，不依赖真实 userData
   migrateConfigFiles
 };
+

@@ -4940,6 +4940,9 @@ window.api.onGiteeEvent(({ event, payload }) => {
 async function loadAiPage() {
   $('cfgTavily').value = config.tavilyKey || '';
   $('tavilyTestResult').textContent = '';
+  // 只读模式 + 调用审计（AI 安全与可观测）
+  const ro = $('mcpReadOnlyChk'); if (ro) ro.checked = !!config.mcpReadOnly;
+  loadMcpAudit();
   // 1) 两个内置 MCP 的服务状态 + 工具清单（真实解析 bundle，不再写死 21 / 4）
   const st = await window.api.mcpStatus();
   const tools = await window.api.mcpTools();
@@ -4972,6 +4975,40 @@ function renderToolList(elId, tools) {
         tools.map(t => `<div><code>${ghEsc(t.name)}</code>　<span style="color:var(--text-mute)">${escapeHtml(t.desc)}</span></div>`).join('') +
       '</div>'
     : '<div class="empty">无法解析工具清单（MCP 未构建或文件缺失）</div>';
+}
+
+/** 切换 MCP 只读模式：写进 store，MCP 客户端下次启动时读取 WGS_MCP_READONLY */
+async function setMcpReadOnly(on) {
+  const r = await window.api.mcpSetReadOnly(!!on);
+  if (!r || !r.ok) { toast("切换只读模式失败", false); return; }
+  config.mcpReadOnly = !!on;
+  toast(on ? "已开启只读模式：AI 只能查询，写操作会被拒绝。请重启 MCP 客户端生效" : "已关闭只读模式：AI 可执行写操作。请重启 MCP 客户端生效", true);
+}
+
+/** 读取并渲染 MCP 调用审计（最近 100 条，倒序） */
+async function loadMcpAudit() {
+  const tbody = $("mcpAuditTable");
+  const meta = $("mcpAuditMeta");
+  const r = await window.api.mcpAuditTail(100);
+  if (!r || !r.ok) {
+    if (tbody) tbody.innerHTML = `<tr><td colspan="4" class="empty">读取失败：${ghEsc((r && r.error) || "未知错误")}</td></tr>`;
+    return;
+  }
+  const items = (r.items || []).slice().reverse();
+  if (meta) meta.textContent = items.length ? `共 ${items.length} 条（最近 ${items.length} 次调用）` : "";
+  if (!tbody) return;
+  if (!items.length) {
+    tbody.innerHTML = `<tr><td colspan="4" class="empty">还没有调用记录（客户端接入并调用工具后出现）</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = items.map(e => {
+    const t = e.at ? new Date(e.at).toLocaleString() : "-";
+    const args = JSON.stringify(e.args || {});
+    const result = e.ok
+      ? `<span class="pill ok">成功</span>${e.readonly ? " <span class=\"pill warn\">只读</span>" : ""}`
+      : `<span class="pill err" title="${ghEsc(e.error || "")}">失败</span>`;
+    return `<tr><td style="white-space:nowrap">${ghEsc(t)}</td><td><code>${ghEsc(e.tool || "")}</code></td><td>${result}</td><td style="max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${ghEsc(args)}"><code style="font-size:11px">${ghEsc(args)}</code></td></tr>`;
+  }).join("");
 }
 
 function toggleMcpTools(name, btn) {

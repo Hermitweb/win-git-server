@@ -67,7 +67,9 @@ function buildConfig() {
         env: {
           ...RUN_AS_NODE, GITEA_URL: env.GITEA_URL, GITEA_TOKEN: env.GITEA_TOKEN,
           WGS_CONTROL_URL: env.WGS_CONTROL_URL, WGS_CONTROL_TOKEN: env.WGS_CONTROL_TOKEN,
-          WGS_DATA_DIR: env.WGS_DATA_DIR
+          WGS_DATA_DIR: env.WGS_DATA_DIR,
+          // 只读模式：开启后内置 MCP 拒绝一切写操作（AI 安全开关，见「AI 集成」页）
+          ...(store.get('mcpReadOnly') ? { WGS_MCP_READONLY: '1' } : {})
         }
       },
       toolbox: {
@@ -623,3 +625,4 @@ module.exports = {
   buildConfig, installTo, installToCustom, status, clientConfigPath, listTools, clientStatus, listClients, testTavily,
   saveCustomClient, removeCustomClient, getCustomClient, installCustomByName, listCustomClients
 };
+
