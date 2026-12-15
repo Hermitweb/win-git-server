@@ -4267,6 +4267,12 @@ function renderGhAccount(user, unverified, appMode) {
   }
 }
 
+// GitHub PAT 面板的独立状态行
+function ghPatLoginStatus(html) {
+  const st = document.getElementById('ghPatLoginStatus');
+  if (st) st.innerHTML = html;
+}
+
 async function ghLogin() {
   const btns = [...document.querySelectorAll('#ghLoggedOut .btn')];
   const token = $('ghToken').value.trim();
@@ -4284,7 +4290,7 @@ async function ghLogin() {
   btns.forEach(b => { b.disabled = true; });
   const primary = btns[0];
   if (primary) primary.textContent = '验证中…';
-  toast('正在验证 Token（首次约 1-5 秒）…');
+  ghPatLoginStatus('正在验证 Token（首次约 1-5 秒）…');
   let r;
   try {
     r = await window.api.githubLogin(token);
@@ -4294,11 +4300,13 @@ async function ghLogin() {
   btns.forEach(b => { b.disabled = false; });
   if (primary) primary.textContent = '登录';
   if (r.ok) {
+    ghPatLoginStatus('');
     $('ghToken').value = '';
     toast(`已登录 GitHub：@${r.user.login}`, true);
     await loadGithub();
   } else {
     // 没登录成功就留在输入框里，方便直接改
+    ghPatLoginStatus('登录失败：' + ghEsc(r.error || '未知错误'));
     toast('登录失败：' + (r.error || '未知错误'), false);
   }
 }
@@ -4581,6 +4589,12 @@ function geLoginStatusHTML(html) {
   if (st) st.innerHTML = html;
 }
 
+// PAT 面板的独立状态行（OAuth 折叠区默认收起，PAT 主路径的状态要单独可见）
+function gePatLoginStatus(html) {
+  const st = document.getElementById('gePatLoginStatus');
+  if (st) st.innerHTML = html;
+}
+
 async function loadGitee() {
   $('geExpiredHint').style.display = 'none';
   const pi = $('cfgGeMirrorPullInt'); if (pi && !pi.value) pi.value = config.giteePullMirrorInterval || '10m';
@@ -4631,24 +4645,30 @@ function renderGeAccount(user, unverified) {
 }
 
 async function geLogin() {
-  const btns = [...document.querySelectorAll('#geLoggedOut .btn')];
   const token = $('geToken').value.trim();
+  const btn = document.querySelector('#geLoggedOut .btn.btn-primary');
   clearFieldErr('geToken');
-  if (!token) { fieldErr('geToken', '请先粘贴 Token'); return; }
-  btns.forEach(b => { b.disabled = true; });
-  const primary = btns[0];
-  if (primary) primary.textContent = '验证中…';
-  toast('正在验证 Token（首次约 1-5 秒）…');
+  if (!token) { fieldErr('geToken', '请先粘贴 Gitee 私人令牌'); return; }
+  // 宽松格式校验：Gitee 私人令牌通常以纯字母数字开头；只拦截明显不像令牌的输入（含空格/明显过短），
+  // 不写死前缀（Gitee 令牌格式历史上变过），避免误拦有效令牌。
+  if (/\s/.test(token) || token.length < 16) {
+    fieldErr('geToken', '不像有效令牌：应为连续 16 位以上的字符、不含空格。可点下方「去 Gitee 生成令牌」');
+    return;
+  }
+  btn.disabled = true; btn.textContent = '验证中…';
+  gePatLoginStatus('正在验证令牌（首次约 1-5 秒）…');
   let r;
   try { r = await window.api.giteeLogin(token); }
   catch (e) { r = { ok: false, error: e.message || String(e) }; }
-  btns.forEach(b => { b.disabled = false; });
-  if (primary) primary.textContent = '登录';
+  btn.disabled = false; btn.textContent = '登录';
   if (r.ok) {
+    gePatLoginStatus('');
     $('geToken').value = '';
     toast(`已登录 Gitee：@${r.user.login}`, true);
     await loadGitee();
   } else {
+    // 没登录成功就留在输入框里，方便直接改；状态行给出原因
+    gePatLoginStatus('登录失败：' + ghEsc(r.error || '未知错误'));
     toast('登录失败：' + (r.error || '未知错误'), false);
   }
 }
@@ -4663,6 +4683,7 @@ async function geLogout() {
 async function geRefresh() { await loadGitee(); }
 
 function geNewTokenPage() {
+  toast('已打开 Gitee 令牌页：生成时请勾选「projects」权限（读写仓库），生成后复制粘贴到上方输入框');
   window.api.giteeOpen('https://gitee.com/profile/personal_access_tokens');
 }
 
