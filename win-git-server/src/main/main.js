@@ -209,9 +209,10 @@ async function runSetupInit() {
 // ============== 本机控制 API（仅回环 + Bearer Token，给内置 MCP 的本机特权工具用） ==============
 // 只暴露：状态 / 服务启停 / 备份创建与校验 / 存储路径只读。
 // 恢复 / 删除 / 配置写入等破坏性操作刻意不开放——那些必须留人在面板里做。
-const CONTROL_PORT = 3875;
-const CONTROL_PORT_FALLBACKS = [3876, 3877, 3878, 3879, 3880];
+// 端口常量与体检探测（health.js → control-addr.probe）共用同一份，避免绑定顺序与探测顺序漂移
 const controlAddr = require('./control-addr');
+const CONTROL_PORT = controlAddr.CONTROL_PORT;
+const CONTROL_PORT_FALLBACKS = controlAddr.CONTROL_PORT_FALLBACKS;
 
 /**
  * 绑定本机控制 API。端口被占用时往后回退几个，并把真实地址回写给 mcp 配置生成器
@@ -1708,6 +1709,7 @@ app.on('window-all-closed', () => {
 });
 
 app.on('will-quit', () => {
+  updater.stop();       // 清自动更新周期检查定时器（quitAndInstall 触发的安装不受影响）
   scheduler.stop();
   gitea.stop();
   if (tray) { try { tray.destroy(); } catch {} }

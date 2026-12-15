@@ -12,6 +12,9 @@ let autoUpdater = null;
 let listeners = [];
 // 更新器真实状态：供 status() 暴露给渲染层，界面刷新/重开后可据此恢复按钮态
 let lastState = { available: null, downloaded: null, checking: false };
+// 周期检查定时器句柄：will-quit 时清理，避免退出后仍持有事件循环（也让单测能干净结束）
+let periodicTimer = null;
+let initialCheckTimer = null;
 // 独立标记：此构建是否支持应用内更新（缺 app-update.yml 时为 true）。
 // 不放进 lastState——后者在 available/not-available/install 时会被整体重赋值。
 let unsupportedBuild = false;
@@ -66,9 +69,9 @@ function init() {
       if (c.unsupported) unsupportedBuild = true;
       emit('error', { message: c.message, unsupported: c.unsupported });
     });
-    setInterval(periodic, 6 * 60 * 60 * 1000);
+    periodicTimer = setInterval(periodic, 6 * 60 * 60 * 1000);
     // 启动即检查一次（错开启动高峰，避免与首屏加载争 IO/网络）
-    setTimeout(periodic, 15 * 1000);
+    initialCheckTimer = setTimeout(periodic, 15 * 1000);
   } catch (e) {
     console.error('[updater] 初始化失败:', e.message);
   }
@@ -103,8 +106,11 @@ function install() {
   if (!isEnabled() || !autoUpdater) {
     return { ok: false, error: '开发模式或未初始化' };
   }
-  // 退出并安装：isForceRunAfter 是 electron-updater 5.x 的 API
-  setImmediate(() => autoUpdater.quitAndInstall(false, true));
+  // 退出并静默安装，安装完自动拉起应用。
+  // 第一个参数 isSilent 必须为 true：否则 electron-updater 不会给 NSIS 安装器加 /S，
+  // 而本项目 nsis.oneClick=false（可改安装目录），非静默就会弹出交互式安装向导——
+  // 这正是「应用内更新后又要点一遍安装流程」的根源。
+  setImmediate(() => autoUpdater.quitAndInstall(true, true));
   lastState = { available: null, downloaded: null, checking: false };
   return { ok: true };
 }
@@ -132,4 +138,12 @@ function onUpdate(cb) {
   return () => { listeners = listeners.filter(x => x !== cb); };
 }
 
-module.exports = { init, checkNow, download, install, status, onUpdate };
+/** 清理周期检查定时器（will-quit / 单测收尾用；重复调用安全） */
+function stop() {
+  if (periodicTimer) { clearInterval(periodicTimer); periodicTimer = null; }
+  if (initialCheckTimer) { clearTimeout(initialCheckTimer); initialCheckTimer = null; }
+}
+
+module.exports = { init, checkNow, download, install, status, onUpdate, stop };
+
+

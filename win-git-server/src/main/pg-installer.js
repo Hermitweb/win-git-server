@@ -298,6 +298,24 @@ function getDataDir() {
   const appData = process.env.APPDATA || process.env.USERPROFILE || os.tmpdir();
   return path.join(appData, 'WinGitServer', 'pgdata');
 }
+// 清理残留的 postmaster.pid：PG 被强杀/崩溃后 pid 文件会留下，pg_ctl start
+// 看到它会报 "another server might be running" 并拒绝启动。第一行是 pid，
+// 若该进程已不存在即为 stale，删除它让 pg_ctl 能正常拉起。端口未开时才调用。
+function clearStalePidFile(dataDir) {
+  const pidFile = path.join(dataDir, 'postmaster.pid');
+  if (!fs.existsSync(pidFile)) return false;
+  let pid = 0;
+  try {
+    const first = fs.readFileSync(pidFile, 'utf8').split(/\r?\n/)[0].trim();
+    pid = parseInt(first, 10);
+  } catch { /* 读不到就当 stale，交给下方删除 */ }
+  let alive = false;
+  if (pid > 0) {
+    try { process.kill(pid, 0); alive = true; } catch { alive = false; }
+  }
+  if (alive) return false; // 真在跑：不动，避免误删正在服务的 pid 文件
+  try { fs.unlinkSync(pidFile); return true; } catch { return false; }
+}
 
 function getBinDir() { return path.join(getPgDir(), 'bin'); }
 function getInitDb() { return path.join(getBinDir(), 'initdb.exe'); }
@@ -502,13 +520,19 @@ async function initDataAndStart() {
     }
   }
 
+
   // 2) 启动 PG
   if (!await isPortOpen(host, port, 500)) {
     emit('warn', { msg: '正在启动 PG 服务...' });
     const logFile = path.join(getDataDir(), 'pglog.log');
-    const r = await runExe(getPgCtl(),
-      ['-D', getDataDir(), '-l', logFile, '-o', `"-p ${port}"`, '-w', 'start'],
-      { env: { ...process.env, PGDATA: getDataDir() } });
+    // 启动 PG；若 pg_ctl 因残留 stale postmaster.pid 报「another server might be running」
+    // 而失败，清理 stale pid 后重试一次（端口未开时才清，避免误删正在服务的 pid 文件）。
+    const pgCtlArgs = ['-D', getDataDir(), '-l', logFile, '-o', `"-p ${port}"`, '-w', 'start'];
+    const pgCtlOpts = { env: { ...process.env, PGDATA: getDataDir() } };
+    let r = await runExe(getPgCtl(), pgCtlArgs, pgCtlOpts);
+    if (r.code !== 0 && clearStalePidFile(getDataDir()) && !await isPortOpen(host, port, 500)) {
+      r = await runExe(getPgCtl(), pgCtlArgs, pgCtlOpts);
+    }
     if (r.code !== 0) {
       let logTail = '';
       try { logTail = fs.readFileSync(logFile, 'utf8').trim().split('\n').slice(-5).join('\n'); } catch {}
@@ -651,3 +675,4 @@ module.exports = {
   isPortOpen,
   onEvent
 };
+

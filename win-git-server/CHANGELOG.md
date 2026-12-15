@@ -4,6 +4,40 @@ All notable changes to WinGitServer are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows
 [Semantic Versioning](https://semver.org/).
 
+## [1.4.1] - 2026-12-15
+
+### Fixed —— 应用内更新 / 健康体检 / PG 自启
+
+- **应用内更新改为静默安装**：`updater.install()` 原先调 `quitAndInstall(false, true)`，
+  第一个参数 `isSilent=false` 使 electron-updater 不给 NSIS 安装器加 `/S`；而本项目
+  `nsis.oneClick=false`（允许改安装目录），非静默安装会弹出交互式向导，用户下载完更新
+  还得再走一遍安装流程。改为 `quitAndInstall(true, true)`：静默安装 + 安装完自动拉起，
+  `--updated` 模式下 NSIS 沿用注册表里的原安装目录。
+- **控制 API 体检假警报**：健康页第 9 项原先只看 `control-addr.get()`（进程内变量），
+  体检跑在独立进程/诊断子进程时恒为空，把「控制 API 正常在服务」误报成「未就绪」。
+  新增 `control-addr.probe(token)`：先验本进程地址，失败再按 `CONTROL_PORT + fallbacks`
+  扫描 `/status`，只认 HTTP 200 且 JSON `ok:true`；仍能如实区分真不可用（超时/401）。
+- **PG 残留 postmaster.pid 导致无法自启**：PG 被强杀/崩溃后 `pgdata` 残留
+  `postmaster.pid`，`pg_ctl start` 报 `another server might be running` 拒绝启动，
+  自动备份因此永久失败（健康页长期「上次备份失败」）。新增 `clearStalePidFile()`：
+  读 pid 文件首行 PID 用 `process.kill(pid,0)` 探测存活，已死即删除；活进程保留。
+  `pg_ctl start` 失败后清 stale pid 再重试一次。
+- **内置 MCP 打包缺依赖**：`extraResources` 原先只复制 `mcp-server/build` 与
+  `toolbox-mcp/build`，打包后 `resources/mcp/*/index.js` 找不到 `package.json` 的
+  `type: module`（ESM 报 `Cannot use import statement outside a module`），也解析不到
+  `@modelcontextprotocol/sdk` / `zod`，内置 MCP 无法启动。改为按整个子目录复制并
+  filter `build/**`、`package.json`、`node_modules/**`。
+
+### Changed —— 生命周期清理
+
+- `updater.init()` 的 6h 周期检查与启动检查定时器改为持有句柄，新增 `updater.stop()`，
+  在 `will-quit` 时清理（也修复了单测因定时器未清而挂住进程）。
+
+### 核验
+
+- 全量回归 **348 tests / 347 passed / 1 skipped / 0 failed**。
+- 端到端体检（独立进程）9 项全绿：`OVERALL=ok`。
+- 内置 MCP 经 stdio 实测：建仓 / 写文件 / 建分支 / 开 PR / 评审 / 合并 / Issue 全链路通过。
 ## [1.4.0] - 2026-12-05
 
 ### Added —— Gitea 能力扩展 / 批量操作 / 镜像增强
@@ -936,3 +970,4 @@ AI 页从「三个按钮 + 一段说明」扩展成可核查、可自测的接�
 - pg-installer（7 项：版本、镜像、状态、路径）
 - version-check（5 项：semver 比较 + GitHub API）
 - audit 扩展：PG IPC 挂载 + 升级能力 + About 卡 + freeze bug 修复验证
+

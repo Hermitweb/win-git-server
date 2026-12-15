@@ -1,6 +1,6 @@
 {
   "name": "win-git-server",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Windows 原生图形化代码仓库（Gitea 后端 + PG + NAS + GitHub 镜像 + 内置 MCP）",
   "main": "src/main/main.js",
   "author": "Your Team",
@@ -82,12 +82,22 @@
         "to": "pgsql/"
       },
       {
-        "from": "mcp-server/build",
-        "to": "mcp/gitea-mcp"
+        "from": "mcp-server",
+        "to": "mcp/gitea-mcp",
+        "filter": [
+          "build/**/*",
+          "package.json",
+          "node_modules/**/*"
+        ]
       },
       {
-        "from": "toolbox-mcp/build",
-        "to": "mcp/toolbox-mcp"
+        "from": "toolbox-mcp",
+        "to": "mcp/toolbox-mcp",
+        "filter": [
+          "build/**/*",
+          "package.json",
+          "node_modules/**/*"
+        ]
       }
     ],
     "publish": [

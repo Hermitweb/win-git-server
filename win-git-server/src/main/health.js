@@ -148,12 +148,21 @@ async function runChecks() {
   } catch { /* 备份目录不可读不影响其它项 */ }
 
   // 9) 本机控制 API（内置 MCP 的特权工具：状态 / 启停 / 备份都走它）
-  const controlUrl = require('./control-addr').get();
-  const ctrlItem = {
+  //    不能只看 control-addr.get()：那是进程内变量，体检跑在别的进程（诊断导出 / 子进程）
+  //    里时永远为空，会把「正常在服务」误报成「未就绪」。改为真实探测 /status。
+  let ctrlItem = {
     key: 'controlApi', label: '本机控制 API',
-    status: controlUrl ? 'ok' : 'warn',
-    detail: controlUrl ? `已就绪（${controlUrl}）` : '未就绪——内置 MCP 的本机特权工具不可用，见日志页'
+    status: 'warn', detail: '未就绪——内置 MCP 的本机特权工具不可用，见日志页'
   };
+  try {
+    const cp = await require('./control-addr').probe(store.get('giteaApiToken') || '');
+    if (cp.ok) {
+      ctrlItem = { key: 'controlApi', label: '本机控制 API', status: 'ok', detail: `已就绪（${cp.url}）` };
+    } else {
+      ctrlItem = { key: 'controlApi', label: '本机控制 API', status: 'warn',
+        detail: `未就绪（${cp.error || '未找到监听的控制 API'}）——内置 MCP 的本机特权工具不可用，见日志页` };
+    }
+  } catch (e) { /* 探测异常不抛，保留默认 warn 文案 */ }
 
   // 10) Gitea 进程资源（团队大仓多时 PG/Gitea 吃内存是常见故障，看得见才好查）
   // 内存句柄只在「本次应用亲手拉起」时存在；应用被强杀 / 崩溃后 Gitea 会变成
@@ -249,3 +258,4 @@ function giteaProcStats() {
 }
 
 module.exports = { runChecks, summarize, pingGitea, probePort, findPidByPort, giteaProcStats };
+
