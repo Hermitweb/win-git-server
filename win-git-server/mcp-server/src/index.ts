@@ -734,16 +734,16 @@ server.tool(
 // ============ Pull 镜像（从任意 Git 地址建镜像仓库） ============
 server.tool(
   "create_pull_mirror",
-  "从外部 Git 地址（如 GitHub 私有仓库）创建一个自动同步的拉取镜像仓库。",
+  "从外部 Git 地址（如 GitHub 私有仓库）创建一个自动同步的拉取镜像仓库。大仓库首次克隆可能需要数分钟，期间调用会一直等待，属正常现象；镜像创建后由 Gitea cron 按间隔自动同步。",
   {
     owner: z.string().describe("镜像仓库归属（用户或组织名）"),
     clone_addr: z.string().describe("源仓库克隆地址，如 https://github.com/you/repo.git"),
     repo_name: z.string().describe("镜像仓库名"),
-    auth_token: z.string().optional().describe("源仓库访问 Token（私有仓库必填，如 GitHub PAT）"),
+    auth_token: z.string().optional().describe("源仓库访问 Token（私有仓库必填；过期会导致 401 Bad credentials）"),
     auth_username: z.string().optional(),
     auth_password: z.string().optional(),
     private: z.boolean().default(true).describe("镜像仓库是否私有"),
-    mirror_interval: z.string().default("8h").describe("同步间隔，如 8h / 30m")
+    mirror_interval: z.string().default("10m").describe("同步间隔，如 10m / 1h / 8h")
   },
   async ({ owner, clone_addr, repo_name, auth_token, auth_username, auth_password, private: priv, mirror_interval }) => {
     try {
@@ -751,8 +751,19 @@ server.tool(
         clone_addr, repo_name, auth_token, auth_username, auth_password,
         private: priv, mirror_interval
       }));
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      // 克隆超时 / 连接中断：镜像仓库可能已建好但内容为空。给出可操作的下一步，
+      // 而不是让 AI 只看到 "fetch failed"。
+      if (/fetch failed|ECONNRESET|ETIMEDOUT|socket hang up/i.test(msg)) {
+        return ERR(new Error(
+          `${msg} —— 迁移请求在网络层中断（常见于大仓库克隆超时或网络抖动）。` +
+          `镜像仓库可能已创建但尚未克隆完成：先用 list_pull_mirrors 检查该仓库 empty 字段，` +
+          `再视情况用 sync_mirror_now 重试，或稍等 Gitea cron 自动重试。`
+        ));
+      }
+      return ERR(e);
     }
-    catch (e) { return ERR(e); }
   }
 );
 
@@ -876,6 +887,7 @@ server.registerResource(
 const transport = new StdioServerTransport();
 await server.connect(transport);
 console.error("[gitea-mcp] started, connecting to", process.env.GITEA_URL || "http://127.0.0.1:3000", READONLY ? "(READONLY)" : "");
+
 
 
 

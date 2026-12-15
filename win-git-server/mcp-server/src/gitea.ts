@@ -217,11 +217,11 @@ export const api = {
 
   // ---- Pull 镜像（Gitea 迁移 API，可带 GitHub Token 建私有镜像） ----
   createPullMirror: (owner: string, body: { clone_addr: string; repo_name: string; auth_token?: string; auth_username?: string; auth_password?: string; private?: boolean; mirror_interval?: string }) =>
-    giteaFetch("POST", `/api/v1/repos/${owner}/migrate`, {
+    giteaFetch("POST", "/api/v1/repos/migrate", {
       clone_addr: body.clone_addr,
       repo_name: body.repo_name,
       mirror: true,
-      mirror_interval: body.mirror_interval || "8h",
+      mirror_interval: body.mirror_interval || "10m",
       auth_token: body.auth_token,
       auth_username: body.auth_username,
       auth_password: body.auth_password,
@@ -252,6 +252,8 @@ export const api = {
       target_commitish: body.target_commitish
     })
 };
+
+
 
 
 
