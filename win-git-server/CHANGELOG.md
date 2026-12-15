@@ -4,6 +4,44 @@ All notable changes to WinGitServer are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows
 [Semantic Versioning](https://semver.org/).
 
+## [1.4.2] - 2026-12-16
+
+### Added —— AI 与人工双视角完善
+
+**内置 MCP（gitea-mcp）44 → 51 工具 + 2 资源**
+- 新增镜像工具：`list_push_mirrors`、`list_pull_mirrors`（含 synced 判定，能看出
+  「从未克隆成功」的镜像）、`sync_mirror_now`（立即同步）、`remove_push_mirror`；
+  `add_push_mirror` 支持 interval / sync_on_commit / 远端认证。
+- 新增 Release 工具：`list_releases`、`create_release`。
+- 新增 `search_repositories`。
+- **只读安全模式**：`WGS_MCP_READONLY=1` 时拦截全部写/破坏性工具（31 个），
+  返回可操作提示——适合「先给 AI 只读」的场景。
+- **MCP 资源**：`wgs://repos`、`wgs://status`，AI 免调工具直接读取上下文。
+- **调用审计**：每次工具调用追加写 `logs/mcp-audit.jsonl`（password / token 自动脱敏）。
+
+**AI 集成页**
+- 新增「AI 安全与可观测」卡片：只读模式开关 + 最近 100 次 MCP 调用记录表。
+
+### Fixed —— MCP 镜像工具（实测修复）
+- `list_mirrors` / `add_push_mirror` 调用了不存在的 `/mirrors` 端点（Gitea 返回 404），
+  改为 `/push_mirrors`；`list_mirrors` 保留为兼容别名。
+- `create_pull_mirror` 调用 `/api/v1/repos/{owner}/migrate`（405），
+  改为 `/api/v1/repos/migrate`。
+- 克隆在网络层中断时（大仓库超时 / 网络抖动），错误信息现在给出可操作下一步：
+  先用 `list_pull_mirrors` 看 `empty`，再 `sync_mirror_now` 重试或等 cron 自动重试。
+- `create_pull_mirror` 的 `mirror_interval` 默认值对齐产品默认 10m（原 8h）。
+
+### Changed —— 登录体验
+- Gitee：私人令牌（PAT）提为「推荐」主面板（零配置，粘贴即登录）；
+  OAuth2 降为「高级」并折叠，展开后才见 Client ID/Secret 与回调地址，并补充端口 3881 占用提示。
+- Gitee：PAT 登录改为行内状态行 + 按钮加载态；宽松格式校验（拦截含空格/过短），
+  生成令牌时提示勾选 `projects` 权限。
+- GitHub：PAT 面板同样新增行内状态行，与 Gitee 对齐。
+
+### 核验
+- 全量回归 **354 tests / 353 passed / 1 skipped**；audit 60 + undef + html-assign + contrast 全过。
+- MCP 协议实测：51 工具 / 2 资源 / 只读拦截生效 / 审计落盘。
+- 应用内更新实测：v1.4.1 安装版通过「检查更新 → 下载 → 安装并重启」静默升级到 v1.4.2。
 ## [1.4.1] - 2026-12-15
 
 ### Fixed —— 应用内更新 / 健康体检 / PG 自启
@@ -970,4 +1008,5 @@ AI 页从「三个按钮 + 一段说明」扩展成可核查、可自测的接�
 - pg-installer（7 项：版本、镜像、状态、路径）
 - version-check（5 项：semver 比较 + GitHub API）
 - audit 扩展：PG IPC 挂载 + 升级能力 + About 卡 + freeze bug 修复验证
+
 
