@@ -106,6 +106,13 @@ function install() {
   if (!isEnabled() || !autoUpdater) {
     return { ok: false, error: '开发模式或未初始化' };
   }
+  // 静默安装要装回「当前所在目录」：electron-builder 24.x 的 NSIS 不写卸载注册表
+  // InstallLocation，electron-updater 也不会自动传 /D，--updated 模式会回退到默认目录
+  // ——自定义安装目录的用户会因此出现新旧两份并存。显式传当前 exe 目录兜底。
+  try {
+    const { app } = require('electron');
+    autoUpdater.installDirectory = path.dirname(app.getPath('exe'));
+  } catch { /* 老版本 electron-updater 无该字段：退回默认行为 */ }
   // 退出并静默安装，安装完自动拉起应用。
   // 第一个参数 isSilent 必须为 true：否则 electron-updater 不会给 NSIS 安装器加 /S，
   // 而本项目 nsis.oneClick=false（可改安装目录），非静默就会弹出交互式安装向导——
@@ -145,5 +152,8 @@ function stop() {
 }
 
 module.exports = { init, checkNow, download, install, status, onUpdate, stop };
+
+
+
 
 

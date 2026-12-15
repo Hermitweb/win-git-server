@@ -1,6 +1,7 @@
 // tests/updater.test.js
 // updater 契约：开发模式行为 / status 字段 / 事件广播隔离
 'use strict';
+require('./_setup');   // 离线桩：electron / electron-store 等（本文件测试 install() 需要 require('electron') 命中桩）
 
 const test = require('node:test');
 const assert = require('node:assert');
@@ -64,6 +65,12 @@ test('install() 以静默模式调用 quitAndInstall（isSilent=true），避免
     return origResolve.call(this, request, ...rest);
   };
   require.cache['electron-updater'] = { id: 'electron-updater', filename: 'electron-updater', loaded: true, exports: { autoUpdater: fakeUpdater } };
+  // electron.app.getPath('exe')：install() 用它兜底 installDirectory（自定义安装目录不被回退到默认目录）
+  const origElectron = require.cache['electron'];
+  require.cache['electron'] = {
+    id: 'electron', filename: 'electron', loaded: true,
+    exports: { app: { getPath: (k) => (k === 'exe' ? 'D:\\MyApps\\WinGitServer\\WinGitServer.exe' : '') } }
+  };
 
   // 清掉 updater 模块缓存，让它在「非开发模式 + 假 autoUpdater」下重新初始化
   delete require.cache[require.resolve('../src/main/updater')];
@@ -80,13 +87,19 @@ test('install() 以静默模式调用 quitAndInstall（isSilent=true），避免
     if (fresh && typeof fresh.stop === 'function') fresh.stop();
     process.defaultApp = wasDefault;
     Module._resolveFilename = origResolve;
+    if (origElectron) require.cache['electron'] = origElectron;
     delete require.cache['electron-updater'];
     delete require.cache[require.resolve('../src/main/updater')];
   }
   // quitAndInstall 是 setImmediate 调度，等一拍
   return new Promise((resolve) => setTimeout(() => {
     assert.deepStrictEqual(captured[0], [true, true], 'quitAndInstall 必须 (isSilent=true, isForceRunAfter=true)');
+    assert.strictEqual(fakeUpdater.installDirectory, 'D:\\MyApps\\WinGitServer', '必须把当前 exe 目录作为 installDirectory（NSIS /D）传给安装器');
     resolve();
   }, 30));
 });
+
+
+
+
 
