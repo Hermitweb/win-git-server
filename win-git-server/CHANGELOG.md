@@ -4,6 +4,21 @@ All notable changes to WinGitServer are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows
 [Semantic Versioning](https://semver.org/).
 
+## [1.4.5] - 2026-12-16
+
+### Fixed —— TOML 客户端重复接入产生重复表头（严重）
+
+- **问题**：`mergeTomlServers` 只把 `[mcp_servers.gitea]` / `[mcp_servers.toolbox]`
+  当作「本应用写入的段」替换，漏掉了子表 `[mcp_servers.gitea.env]` /
+  `[mcp_servers.toolbox.env]`。对 Codex CLI 等 TOML 客户端**重复点「一键接入」**
+  会残留旧 env 段并与新段叠加，产生重复表头 —— TOML 非法，客户端整份配置解析失败。
+- **修复**：用 `/^(gitea|toolbox)(\.|$)/` 匹配，主表与全部子表一并替换；
+  其他 server 段保持不动。
+- **回归测试**：`tests/mcp-config.test.js` 新增「连续接入两次不得产生重复表头」
+  （已验证该用例在旧实现下必然失败）。
+
+### 核验
+- 全量回归 **359 tests / 358 passed / 1 skipped**；audit 60 全过。
 ## [1.4.4] - 2026-12-16
 
 ### Fixed —— 失效配置检测（1.4.3 的补充）
@@ -1038,6 +1053,7 @@ AI 页从「三个按钮 + 一段说明」扩展成可核查、可自测的接�
 - pg-installer（7 项：版本、镜像、状态、路径）
 - version-check（5 项：semver 比较 + GitHub API）
 - audit 扩展：PG IPC 挂载 + 升级能力 + About 卡 + freeze bug 修复验证
+
 
 
 

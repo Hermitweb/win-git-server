@@ -225,8 +225,11 @@ function mergeTomlServers(existing, newSection, serverKey = 'mcp_servers') {
     const m = l.match(headerRe);
     if (m) {
       const sub = m[1];
-      dropping = sub === undefined || sub === 'gitea' || sub === 'toolbox';
-      if (dropping) continue;          // 裸 [serverKey] 块与 gitea/toolbox 段被新段取代
+      // 注意：子表（gitea.env / toolbox.env）也必须一并替换。
+      // 只匹配 sub === 'gitea' 会漏掉 [mcp_servers.gitea.env]，重装时残留旧 env 段，
+      // 与新段叠加成重复表头 —— TOML 非法，客户端整份配置解析失败。
+      dropping = sub === undefined || /^(gitea|toolbox)(\.|$)/.test(sub);
+      if (dropping) continue;          // 裸 [serverKey] 块与 gitea/toolbox（含子表）被新段取代
       kept.push(l);
       continue;
     }
@@ -651,9 +654,13 @@ async function testTavily() {
 module.exports = {
   // 测试用：失效配置检测（生产由 clientStatus 内部调用）
   _stalePathsIn: stalePathsIn,
+  // 测试用：TOML 合并（生产由 installTo → writeServersFile 调用）
+  _mergeTomlServers: mergeTomlServers,
   buildConfig, installTo, installToCustom, status, clientConfigPath, listTools, clientStatus, listClients, testTavily,
   saveCustomClient, removeCustomClient, getCustomClient, installCustomByName, listCustomClients
 };
+
+
 
 
 

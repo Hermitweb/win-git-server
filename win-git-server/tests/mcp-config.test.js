@@ -67,3 +67,33 @@ test('打包模式下 MCP 路径指向 resources/mcp/...', () => {
 test('installTo 拒绝未知 client', () => {
   assert.throws(() => mcp.installTo('unknown-client'), /unknown client/);
 });
+
+test('TOML 重复接入：gitea/toolbox 的子表（.env）一并替换，不产生重复表头', () => {
+  const section = [
+    '[mcp_servers.gitea]',
+    'command = "x.exe"',
+    'args = ["a.js"]',
+    '',
+    '[mcp_servers.gitea.env]',
+    'ELECTRON_RUN_AS_NODE = "1"',
+    '',
+    '[mcp_servers.toolbox]',
+    'command = "x.exe"',
+    'args = ["b.js"]',
+    '',
+    '[mcp_servers.toolbox.env]',
+    'TAVILY_API_KEY = ""'
+  ].join('\n');
+  const other = '[mcp_servers.other]\nurl = "http://x"\n';
+  let cfg = other + '\n' + section + '\n';
+  // 连续接入两次（用户点两次「一键接入」）
+  cfg = mcp._mergeTomlServers(cfg, section);
+  cfg = mcp._mergeTomlServers(cfg, section);
+  const headers = cfg.split(/\r?\n/).filter(l => /^\s*\[mcp_servers\./.test(l));
+  const count = (h) => headers.filter(x => x.trim() === h).length;
+  assert.equal(count('[mcp_servers.gitea]'), 1, headers.join(' | '));
+  assert.equal(count('[mcp_servers.gitea.env]'), 1, headers.join(' | '));
+  assert.equal(count('[mcp_servers.toolbox]'), 1, headers.join(' | '));
+  assert.equal(count('[mcp_servers.toolbox.env]'), 1, headers.join(' | '));
+  assert.ok(cfg.includes('[mcp_servers.other]'), '不得丢掉其他 server');
+});
