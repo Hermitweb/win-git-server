@@ -134,3 +134,45 @@ test('giteaWorkPath 可配置：app.ini 写到新工作目录（数据目录迁�
 });
 
 test('cleanup', () => { fs.removeSync(tmpRoot); });
+
+test('LFS_START_SERVER 写进 [server]，并从 [lfs] 迁移旧值 / 清除残留键', () => {
+  seedStore();
+  fs.ensureDirSync(dataDir);
+  // 模拟 1.4.5 及更早写出的 app.ini：开关被错放在 [lfs]（Gitea 不读 → LFS 404）
+  fs.writeFileSync(iniPath, [
+    '[server]',
+    'DOMAIN = old.example',
+    'HTTP_PORT = 3000',
+    '',
+    '[lfs]',
+    'PATH = C:/repos/lfs',
+    'START_SERVER = false',
+    ''
+  ].join('\n'));
+
+  gitea.writeAppIni();
+  const txt = fs.readFileSync(iniPath, 'utf8');
+
+  // 取某键所在的 section 与值
+  const find = (section, key) => {
+    let cur = null;
+    for (const line of txt.split(/\r?\n/)) {
+      const m = line.trim().match(/^\[([^\]]+)\]$/);
+      if (m) { cur = m[1].trim(); continue; }
+      const kv = line.trim().match(/^([^=]+?)\s*=\s*(.*)$/);
+      if (kv && cur === section && kv[1].trim() === key) return kv[2].trim();
+    }
+    return undefined;
+  };
+
+  assert.equal(find('server', 'LFS_START_SERVER'), 'false', '[server].LFS_START_SERVER 应迁移旧值 false');
+  assert.equal(find('lfs', 'START_SERVER'), undefined, '[lfs] 段里的 START_SERVER 必须被清除');
+});
+
+test('布尔字符串不丢：startSshServer=false 必须写成 false（曾因 "false" 为真值写成 true）', () => {
+  seedStore({ startSshServer: false });
+  fs.removeSync(iniPath);
+  gitea.writeAppIni();
+  const txt = fs.readFileSync(iniPath, 'utf8');
+  assert.match(txt, /^START_SSH_SERVER = false$/m, '关闭 SSH 后 app.ini 必须是 false');
+});

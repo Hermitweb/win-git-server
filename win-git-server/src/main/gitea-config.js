@@ -31,6 +31,7 @@ const SCHEMA = {
     SSH_LISTEN_PORT: { type: 'int', label: 'SSH 监听端口', default: 22, min: 1, max: 65535, desc: '与 SSH 端口保持一致（此处保存会同步两者）' },
     DISABLE_SSH: { type: 'bool', label: '禁用 SSH', default: false, desc: '完全关闭 SSH 协议' },
     START_SSH_SERVER: { type: 'bool', label: '启动 SSH 服务', default: true, desc: '与「系统设置」的 SSH 开关联动' },
+    LFS_START_SERVER: { type: 'bool', label: '启用 LFS 服务', default: true, desc: 'Git Large File Storage。注意：Gitea 只从 [server] 读取本键（[lfs] 段里的同名键会被忽略，LFS 端点会 404）' },
     OFFLINE_MODE: { type: 'bool', label: '离线模式', default: false, desc: '禁用外部 CDN / Gravatar 等' },
   },
   repository: {
@@ -71,7 +72,7 @@ const SCHEMA = {
   },
   lfs: {
     PATH: { type: 'string', label: 'LFS 存储路径', default: '', desc: '与「存储设置」联动' },
-    START_SERVER: { type: 'bool', label: '启用 LFS 服务', default: true, desc: 'Git Large File Storage' },
+
     MAX_FILE_SIZE: { type: 'int', label: 'LFS 单文件上限 (MB)', default: 1024, min: 1, max: 102400 },
     LOCKS_PERSISTENT_POLLING: { type: 'bool', label: 'LFS 锁持久轮询', default: false },
   },
@@ -148,8 +149,12 @@ function coerceValue(value, type) {
 function formatValue(value, type) {
   if (value === undefined || value === null || value === '') return '';
   switch (type) {
-    case 'bool':
-      return value ? 'true' : 'false';
+    case 'bool': {
+      // 字符串 'false' 是真值：直接 value ? ... 会把它写成 true。
+      // writeAppIni 的 forced 里就有 `cond ? 'true' : 'false'` 这种写法。
+      const v = typeof value === 'string' ? value.trim().toLowerCase() : value;
+      return (v === true || v === 'true' || v === '1' || v === 'yes') ? 'true' : 'false';
+    }
     case 'int':
     case 'float':
       return String(value);
@@ -330,6 +335,30 @@ function applyIniFill(content, updates) {
   return applyIni(content, updates, { fillOnly: true });
 }
 
+/**
+ * 从指定 section 删除若干键（保留其余行与注释）。
+ * 用于迁移「写错段」的键——例如历史上把 LFS_START_SERVER 写进 [lfs]，
+ * 而 Gitea 只从 [server] 读取，残留键不会生效还容易误导排查。
+ * @param {string} content app.ini 内容
+ * @param {string} section 段名（不含方括号）
+ * @param {string[]} keys 要删除的键
+ */
+function removeIniKeys(content, section, keys) {
+  const set = new Set(keys);
+  const out = [];
+  let current = null;
+  for (const line of String(content || '').split(/\r?\n/)) {
+    const secMatch = line.trim().match(/^\[([^\]]+)\]$/);
+    if (secMatch) { current = secMatch[1].trim(); out.push(line); continue; }
+    if (current === section) {
+      const kv = line.trim().match(/^([^=]+?)\s*=/);
+      if (kv && set.has(kv[1].trim())) continue;   // 命中即丢弃该行
+    }
+    out.push(line);
+  }
+  return out.join('\n');
+}
+
 function getMeta(section, key) {
   return (SCHEMA[section] && SCHEMA[section][key]) || { type: 'string' };
 }
@@ -493,6 +522,7 @@ module.exports = {
   parseIni,
   applyIni,
   applyIniFill,
+  removeIniKeys,
   readConfig,
   writeConfig,
   buildDefaults,
@@ -504,3 +534,5 @@ module.exports = {
   STORE_KEY_SYNC,
   extractStoreSync,
 };
+
+

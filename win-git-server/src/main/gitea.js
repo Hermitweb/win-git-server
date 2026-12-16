@@ -117,11 +117,17 @@ function writeAppIni() {
     log: { ROOT_PATH: path.join(dataDir, 'logs').replace(/\\/g, '/') }
   };
 
+  // 历史坑：LFS_START_SERVER 曾被写进 [lfs]，但 Gitea 只从 [server] 读取，
+  // 结果 LFS 端点一直 404。这里把旧值迁到 [server]，并从 [lfs] 删掉残留键。
+  const parsedExisting = giteaConfig.parseIni(existing);
+  const legacyLfsStart = parsedExisting.lfs && parsedExisting.lfs.START_SERVER;
+  const lfsStart = legacyLfsStart !== undefined ? String(legacyLfsStart) : 'true';
+
   // 仅当键不存在时写默认值（用户配置过的键一律不动）
   const fill = {
     app: shell ? { SCRIPT_TYPE: shell } : {},
     repository: { DEFAULT_BRANCH: 'main' },
-    lfs: { START_SERVER: 'true' },
+    server: { LFS_START_SERVER: lfsStart },
     attachment: { ENABLED: 'true' },
     picture: { DISABLE_GRAVATAR: 'true' },
     service: { DISABLE_REGISTRATION: 'true', ENABLE_CACHE_AVATAR: 'true' },
@@ -131,7 +137,9 @@ function writeAppIni() {
   };
 
   const merged = giteaConfig.applyIni(existing, forced);
-  const final = giteaConfig.applyIniFill(merged, fill);
+  const filled = giteaConfig.applyIniFill(merged, fill);
+  // 清掉 [lfs] 段里的 START_SERVER（Gitea 不读它，留着只会误导排查）
+  const final = giteaConfig.removeIniKeys(filled, 'lfs', ['START_SERVER']);
   // 先写同目录临时文件再 rename：直接覆盖写遇上断电 / 磁盘满会把 app.ini 截断，
   // Gitea 起来就是配置损坏。rename 在同盘是原子的。
   const tmp = iniPath + '.tmp';
@@ -562,3 +570,4 @@ function truncateFileLog(name, keepLines = 2000) {
 }
 
 module.exports = { start, stop, stopAll, restart, isRunning, processRef, killOrphanOnPort, findPidByPort, getProcName, probeHealthz, writeAppIni, getDataDir, getLogs, clearLogs, getLogFiles, getFileLog, truncateFileLog, buildStartArgs, detectShell };
+

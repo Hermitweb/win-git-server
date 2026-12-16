@@ -350,9 +350,10 @@ test('store 驱动键双向联动：可编辑且在 STORE_KEY_SYNC 反向同步�
   // security 两项可编辑（配置页受保护交互）
   assert.ok(!giteaConfig.SCHEMA.security.INSTALL_LOCK.readOnly, 'INSTALL_LOCK 应可编辑');
   assert.ok(!giteaConfig.SCHEMA.security.SECRET_KEY.readOnly, 'SECRET_KEY 应可编辑');
-  // LFS 键归位到 [lfs] 节（Gitea 实际读取位置）
-  assert.ok(giteaConfig.SCHEMA.lfs.START_SERVER, 'LFS_START_SERVER 应迁到 [lfs].START_SERVER');
-  assert.ok(!giteaConfig.SCHEMA.server.LFS_START_SERVER, '[server] 下不应再有 LFS_START_SERVER');
+  // LFS 开关必须归 [server]：Gitea 只从 [server] 读 LFS_START_SERVER，
+  // 写进 [lfs] 会被忽略、LFS 端点一直 404（1.4.6 修复）
+  assert.ok(giteaConfig.SCHEMA.server.LFS_START_SERVER, '[server].LFS_START_SERVER 必须存在');
+  assert.ok(!giteaConfig.SCHEMA.lfs.START_SERVER, '[lfs] 下不应再有 START_SERVER（Gitea 不读）');
 });
 
 test('extractStoreSync：抽出 store 补丁 + SSH 端口一致性 / 端口范围校验', () => {

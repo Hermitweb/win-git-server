@@ -805,7 +805,7 @@ server.tool(
 
 server.tool(
   "service_restart",
-  "重启全部服务。",
+  "重启全部服务（Gitea + PostgreSQL）。立即受理并返回 accepted —— 重启在后台执行，可能持续数分钟（停 PG ≤30s + Gitea 健康检查最长 120s），请用 service_status 轮询是否恢复，不要重复调用。",
   {},
   async () => { try { return controlReady() ? OK(await control("POST", "/service/restart")) : CTRL_OFF; } catch (e) { return ERR(e); } }
 );
@@ -887,6 +887,7 @@ server.registerResource(
 const transport = new StdioServerTransport();
 await server.connect(transport);
 console.error("[gitea-mcp] started, connecting to", process.env.GITEA_URL || "http://127.0.0.1:3000", READONLY ? "(READONLY)" : "");
+
 
 
 

@@ -4,6 +4,25 @@ All notable changes to WinGitServer are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows
 [Semantic Versioning](https://semver.org/).
 
+## [1.4.6] - 2026-12-16
+
+### Fixed —— LFS 404 / 服务重启卡死 / 布尔值写反
+
+- **LFS 端点一直 404**：`LFS_START_SERVER` 被写在 `[lfs]` 段，而 Gitea 只从
+  `[server]` 读取（与 `INTERNAL_TOKEN` 同类的「放错段就静默失效」坑）。
+  - 配置 schema 改为 `server.LFS_START_SERVER`，配置页归到「服务器」组；
+  - `writeAppIni` 把旧值从 `[lfs] START_SERVER` 迁移到 `[server]` 并删除残留键；
+  - 修正一条把错误位置锁死的旧测试。
+- **布尔字符串写反**：`formatValue` 对字符串 `'false'` 按真值处理，会写成 `true`。
+  `writeAppIni` 的 `START_SSH_SERVER` 正是用 `cond ? 'true' : 'false'` 传字符串——
+  关闭 SSH 后 app.ini 仍写 `true`。现已按 `true/1/yes` 判定。
+- **`service_restart` 卡死 300s**：控制 API 同步等待「停 PG + 起 Gitea + 健康检查」
+  （最长 120s）才响应，MCP 工具一直挂起。现改为**受理即返回** `202 accepted`，
+  重启在后台执行并带 180s 看门狗；调用方用 `service_status` 轮询。并发重启只跑一次。
+
+### 核验
+- 全量回归 **361 tests / 360 passed / 1 skipped**；audit 60 + undef + MCP 契约全过。
+- 新增用例：`[server] LFS_START_SERVER` 迁移与 `[lfs]` 残留清除、`startSshServer=false` 落盘为 false。
 ## [1.4.5] - 2026-12-16
 
 ### Fixed —— TOML 客户端重复接入产生重复表头（严重）
@@ -1053,6 +1072,7 @@ AI 页从「三个按钮 + 一段说明」扩展成可核查、可自测的接�
 - pg-installer（7 项：版本、镜像、状态、路径）
 - version-check（5 项：semver 比较 + GitHub API）
 - audit 扩展：PG IPC 挂载 + 升级能力 + About 卡 + freeze bug 修复验证
+
 
 
 

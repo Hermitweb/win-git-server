@@ -242,6 +242,9 @@ function startControlApi() {
   attempt(0);
 }
 
+// 后台重启状态：防止并发触发，同时让 /service/restart 立即返回
+let restarting = false;
+
 async function handleControl(req, res) {
   const token = store.get('giteaApiToken') || '';
   const auth = String(req.headers.authorization || '');
@@ -273,9 +276,31 @@ async function handleControl(req, res) {
       return;
     }
     case 'POST /service/restart': {
-      await gitea.stopAll();
-      await pgInstaller.stopPgServer();
-      json(200, await startService({ auto: false }));
+      // 重启是长操作：停 PG（≤30s）+ 起 Gitea（健康检查最长 120s）+ 引导，最坏能到数分钟。
+      // 同步等会让控制 API / MCP 工具一直挂起（实测 300s 无响应），这里改为受理即返回，
+      // 调用方轮询 GET /status 获取结果；并发重启只跑一次。
+      if (restarting) {
+        json(202, { ok: true, accepted: true, alreadyRunning: true, message: '重启已在进行中' });
+        return;
+      }
+      restarting = true;
+      json(202, { ok: true, accepted: true, message: '重启已开始，请用 /status 轮询结果' });
+      const watchdog = setTimeout(() => {
+        console.error('[control-api] 重启超过 180s 仍在后台执行（不阻塞接口，可用 /status 观察）');
+      }, 180_000);
+      (async () => {
+        try {
+          await gitea.stopAll();
+          await pgInstaller.stopPgServer();
+          const r = await startService({ auto: false });
+          console.log('[control-api] 重启完成:', r && r.ok ? 'ok' : 'failed');
+        } catch (e) {
+          console.error('[control-api] 重启失败:', (e && e.message) || e);
+        } finally {
+          clearTimeout(watchdog);
+          restarting = false;
+        }
+      })();
       return;
     }
     case 'GET /backups':
