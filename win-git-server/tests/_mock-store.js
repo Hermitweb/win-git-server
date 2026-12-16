@@ -33,6 +33,8 @@ const schema = {
   appName: { type: 'string', default: 'WinGitServer' },
   backupDir: { type: 'string', default: '' },
   autoBackupCron: { type: 'string', default: '' },
+  backupEncrypt: { type: 'boolean', default: false },
+  backupPassphrase: { type: 'string', default: '' },
   pgDumpPath: { type: 'string', default: '' },
   giteaWorkPath: { type: 'string', default: '' },
   pgDataDir: { type: 'string', default: '' },
@@ -103,3 +105,4 @@ module.exports = {
   store: data,
   schema
 };
+

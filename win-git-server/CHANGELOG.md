@@ -4,6 +4,26 @@ All notable changes to WinGitServer are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows
 [Semantic Versioning](https://semver.org/).
 
+## [1.4.7] - 2026-12-16
+
+### Added —— 备份加密 / 敏感提示 / 轮换清单
+
+- **加密备份（AES-256-GCM）**：`backupEncrypt` 开启后，新备份用口令加密为
+  `*.tar.gz.enc`（scrypt 派生密钥 + GCM 认证加密），明文原文件删除；
+  恢复 / 校验时输入同一口令，口令错误或文件被篡改会明确失败且不产出半截明文。
+  口令存 secret-store（safeStorage 加密落盘），不随备份导出。
+- **敏感内容提示**：`create_backup` 返回 `sensitive=true`，UI 提示
+  「备份含凭据（app.ini 口令 / SECRET_KEY / 数据库内容），请加密存放或开启加密备份」。
+- **密钥轮换清单**：「备份恢复」页新增可一键复制的轮换清单
+  （PAT / Gitea Token / PG 口令 / SSH 私钥 / cloudflared / .env / OAuth Secret）。
+- **MCP**：`create_backup` 说明补充 sensitive/encrypted；`verify_backup` 新增
+  `passphrase` 参数，未传且备份加密时返回 `needsPassphrase=true`。
+- **运维脚本**：`docs/ops/acl-tighten.ps1` —— 收紧共享存储 ACL（默认演练，
+  `-Apply` 才执行，执行前自动备份当前 ACL）。
+
+### 核验
+- 全量回归 **365 tests / 364 passed / 1 skipped**；audit 60 + undef 全过。
+- 新增 `tests/backup-crypto.test.js`：加密往返、错误口令、篡改检测、空口令拒绝。
 ## [1.4.6] - 2026-12-16
 
 ### Fixed —— LFS 404 / 服务重启卡死 / 布尔值写反
@@ -1072,6 +1092,7 @@ AI 页从「三个按钮 + 一段说明」扩展成可核查、可自测的接�
 - pg-installer（7 项：版本、镜像、状态、路径）
 - version-check（5 项：semver 比较 + GitHub API）
 - audit 扩展：PG IPC 挂载 + 升级能力 + About 卡 + freeze bug 修复验证
+
 
 
 

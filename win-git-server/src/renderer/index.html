@@ -1060,6 +1060,38 @@
         <div class="gh-hint" id="backupProgress" style="margin:8px 0 0"></div>
       </div>
       <div class="card">
+        <h2><span class="icon i-lock"></span> 备份加密</h2>
+        <div class="gh-checks" style="margin-bottom:10px">
+          <label title="开启后新备份用 AES-256-GCM 加密（.tar.gz.enc），明文原文件删除。备份含 app.ini 口令 / SECRET_KEY / 数据库内容，离开本机前建议一律加密">
+            <input type="checkbox" id="cfgBackupEncrypt" /> 加密新备份（AES-256-GCM）
+          </label>
+        </div>
+        <div class="form-row">
+          <label>备份口令</label>
+          <input id="cfgBackupPass" type="password" placeholder="至少 8 位；恢复时必须输入同一口令" autocomplete="off" />
+          <button class="btn btn-ghost btn-sm" type="button" onclick="togglePwdShow('cfgBackupPass', this)">显示</button>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <button class="btn btn-primary btn-sm" onclick="saveBackupEncryption()">保存</button>
+          <span id="backupEncMsg" style="font-size:12px;color:var(--text-soft)"></span>
+        </div>
+        <p style="font-size:12px;color:var(--text-soft);margin:8px 0 0;line-height:1.7">口令不随备份导出；<b>口令丢失 = 备份无法恢复</b>。请单独保管（如密码管理器），不要与备份放在一起。</p>
+      </div>
+      <div class="card">
+        <h2><span class="icon i-lock"></span> 密钥轮换清单</h2>
+        <p style="font-size:12px;color:var(--text-soft);margin:0 0 10px;line-height:1.7">一旦怀疑 Gitea / 存储被攻破，按此清单轮换——备份内含以下全部凭据。</p>
+        <ol id="rotationChecklist" style="font-size:12px;color:var(--text-soft);line-height:1.9;margin:0 0 10px;padding-left:20px">
+          <li>GitHub / Gitee 个人访问令牌（PAT）：吊销旧 Token 后重新生成</li>
+          <li>Gitea 管理员密码 + Gitea API Token（系统设置 → 重新生成）</li>
+          <li>PostgreSQL 业务账号与超级用户口令</li>
+          <li>SSH 私钥（服务器与客户端双侧）</li>
+          <li>cloudflared / 反代隧道凭据（重新创建 Tunnel）</li>
+          <li>应用 .env 与第三方 API Key（邮件 / 搜索 / 云存储）</li>
+          <li>GitHub / Gitee OAuth 应用 Client Secret（重新生成）</li>
+        </ol>
+        <button class="btn btn-default btn-sm" onclick="copyRotationChecklist()"><span class="icon i-copy"></span> 复制清单</button>
+      </div>
+      <div class="card">
         <h2><span class="icon i-logs"></span> 备份历史 <span class="hint"><button class="btn btn-ghost btn-sm" onclick="loadBackups()"><span class="icon i-restart"></span> 刷新</button></span></h2>
         <table>
           <thead><tr><th>文件名</th><th>大小</th><th>时间</th><th>完整性</th><th>操作</th></tr></thead>

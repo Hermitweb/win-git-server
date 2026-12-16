@@ -72,7 +72,7 @@ test('SECRET_FIELDS 覆盖全部敏感字段（含 pgSuperPassword / githubToken
   // giteeToken = Gitee PAT/OAuth access_token；giteeOauthClientSecret = Gitee OAuth Secret，
   // 同为账号级凭据，与 githubToken / githubOauthClientSecret 对等，不能明文
   assert.deepEqual(secret.SECRET_FIELDS.sort(),
-    ['adminPassword', 'giteaApiToken', 'giteeOauthClientSecret', 'giteeToken',
+    ['adminPassword', 'backupPassphrase', 'giteaApiToken', 'giteeOauthClientSecret', 'giteeToken',
      'githubAppClientSecret', 'githubAppPrivateKey', 'githubOauthClientSecret',
      'githubToken', 'githubWebhookSecret', 'pgPassword', 'pgSuperPassword']);
 });
@@ -211,3 +211,4 @@ test('unpackIn：单个字段解密失败不拖垮整个 store，只把该字段
     require.cache['electron'] = { id: 'electron', filename: 'electron', loaded: true, exports: {} };
   }
 });
+

@@ -58,6 +58,10 @@ const schema = {
   backupDir:      { type: 'string', default: '' },
   // 备份目录 cron（5 段表达式）；非空时优先于 autoBackupPreset（scheduler.resolveExpr）
   autoBackupCron: { type: 'string', default: '' },
+  // 加密备份：开启后新备份用口令做 AES-256-GCM 加密（.tar.gz.enc），
+  // 口令存 secret-store（safeStorage 加密落盘）；恢复 / 校验时需输入同一口令
+  backupEncrypt:    { type: 'boolean', default: false },
+  backupPassphrase: { type: 'string', default: '' },
   // pg_dump.exe 绝对路径覆盖；空 = 按 pgBinPath → 内置 → Program Files 顺序探测
   pgDumpPath:     { type: 'string', default: '' },
 

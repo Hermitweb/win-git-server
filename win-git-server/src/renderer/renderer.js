@@ -194,6 +194,27 @@ document.addEventListener('keydown', (e) => {
 // 返回 Promise<boolean>（Esc / 取消 → false）；danger 变体确认按钮为红色；
 // requireText 用于高危操作（输入完整名称才能点确认，防误触）。
 let confirmResolve = null;
+let secretResolve = null;
+/** 口令输入：复用确认弹窗，输入框切为 password 类型；取消返回 null */
+async function askSecret(opts = {}) {
+  const box = $('confirmAsk');
+  if (!box) return askText({ title: opts.title || '请输入口令', desc: opts.desc || '' });
+  $('confirmAskTitle').textContent = opts.title || '请输入口令';
+  $('confirmAskDesc').textContent = opts.desc || '';
+  const okBtn = $('confirmAskOk');
+  okBtn.textContent = opts.okText || '确定';
+  okBtn.classList.remove('btn-danger');
+  okBtn.classList.add('btn-primary');
+  okBtn.disabled = false;
+  const input = $('confirmAskInput');
+  input.type = 'password';
+  input.style.display = '';
+  input.value = '';
+  input.placeholder = opts.placeholder || '备份口令';
+  delete input.dataset.require;
+  showModal(box, input);
+  return new Promise((resolve) => { secretResolve = (v) => { secretResolve = null; resolve(v); }; });
+}
 async function askConfirm(opts = {}) {
   const box = $('confirmAsk');
   if (!box) return Boolean(window.confirm(opts.desc || '确认？'));  // 节点缺失兜底，不阻塞流程
@@ -204,6 +225,7 @@ async function askConfirm(opts = {}) {
   okBtn.classList.toggle('btn-danger', !!opts.danger);
   okBtn.classList.toggle('btn-primary', !opts.danger);
   const input = $('confirmAskInput');
+  input.type = 'text';   // askSecret 可能切成 password，这里恢复
   if (opts.requireText) {
     input.style.display = '';
     input.value = '';
@@ -221,12 +243,22 @@ async function askConfirm(opts = {}) {
   return new Promise((resolve) => { confirmResolve = (v) => { confirmResolve = null; resolve(v); }; });
 }
 function closeConfirmAsk() {
+  if (secretResolve) { secretResolve(null); }
   if (confirmResolve) confirmResolve(false);
   const box = $('confirmAsk');
   if (box) hideModal(box);
 }
 function submitConfirmAsk() {
   const input = $('confirmAskInput');
+  // 口令输入模式：把值交还 askSecret（不做 requireText 校验）
+  if (secretResolve) {
+    const v = input.value;
+    const r = secretResolve;
+    secretResolve = null;
+    r(v);
+    const bx = $('confirmAsk'); if (bx) hideModal(bx);
+    return;
+  }
   const req = input?.dataset.require;
   if (req && input.value.trim() !== req) return;  // 名称不一致：确认按钮本就禁用，兜底再拦一道
   if (confirmResolve) confirmResolve(true);
@@ -5176,6 +5208,7 @@ async function loadBackups() {
   if (!r) return;
   $('backupDir').textContent = r.dir || '-';
   const bd = $('cfgBackupDir'); if (bd && document.activeElement !== bd) bd.value = config.backupDir || '';
+  loadBackupEncryption();
   $('cfgAutoEnabled').value = String(!!config.autoBackupEnabled);
   const preset = $('cfgAutoPreset');
   // 自定义 cron 非空 → 下拉切到「自定义」并展开表达式输入框
@@ -5223,7 +5256,12 @@ async function loadBackups() {
 async function verifyBackupOne(name, path) {
   const cell = $('bakCheck_' + name);
   if (cell) cell.textContent = '校验中…';
-  const r = await window.api.backupVerify(path);
+  let r = await window.api.backupVerify(path);
+  if (r && r.needsPassphrase) {
+    const pass = await askSecret({ title: '输入备份口令', desc: '该备份已加密，请输入创建时设置的口令', okText: '解密校验' });
+    if (pass == null) { if (cell) cell.textContent = '已取消'; return; }
+    r = await window.api.backupVerify(path, pass);
+  }
   if (!r || !r.ok) {
     if (cell) { cell.innerHTML = '<span class="pill err">损坏</span>'; cell.title = r?.error || ''; }
     return toast(`校验失败：${r?.error || '未知'}`, false);
@@ -5242,7 +5280,13 @@ async function doRestore(path, btn) {
     okText: '开始恢复',
     danger: true,
   }))) return;
-  const v = await window.api.backupVerify(path);
+  let pass = '';
+  let v = await window.api.backupVerify(path);
+  if (v && v.needsPassphrase) {
+    pass = await askSecret({ title: '输入备份口令', desc: '该备份已加密，请输入创建时设置的口令', okText: '解密' });
+    if (pass == null) return;
+    v = await window.api.backupVerify(path, pass);
+  }
   if (v && !v.ok) {
     toast('恢复中断：备份不完整（' + (v.error || '未知原因') + '），请换一份或重新备份', false);
     return;
@@ -5255,7 +5299,7 @@ async function doRestore(path, btn) {
   svcBusy = true;   // 服务状态轮询期间不覆盖空闲摘要
   if (prog) prog.textContent = '正在恢复备份…';
   try {
-    const r = await window.api.backupRestore(path);
+    const r = await window.api.backupRestore(path, pass);
     if (r.ok) {
       const sr = await runServiceStart(true);
       const ok = !!(sr && sr.ok);
@@ -5290,8 +5334,14 @@ async function verifyAllBackups() {
   if (!items.length) return toast('没有可校验的备份', false);
   toast(`正在校验 ${items.length} 份备份…`);
   let bad = 0;
+  let pass = '';
   for (const b of items) {
-    const rv = await window.api.backupVerify(b.path);
+    let rv = await window.api.backupVerify(b.path, pass);
+    if (rv && rv.needsPassphrase) {
+      pass = await askSecret({ title: '输入备份口令', desc: '存在加密备份，请输入创建时设置的口令', okText: '解密校验' }) || '';
+      if (!pass) return;
+      rv = await window.api.backupVerify(b.path, pass);
+    }
     const cell = $('bakCheck_' + b.name);
     if (rv?.ok) { if (cell) cell.innerHTML = '<span class="pill ok">完整</span>'; }
     else { bad++; if (cell) { cell.innerHTML = '<span class="pill err">损坏</span>'; cell.title = rv?.error || ''; } }
@@ -5334,6 +5384,8 @@ async function doBackup() {
     if (r.ok) {
       let msg = `备份成功：${fmtSize(r.size)}`;
       if (r.nasCopy) msg += `（已复制到 NAS）`;
+      if (r.sensitive && !r.encrypted) msg += '。注意：备份含凭据（app.ini 口令 / 数据库内容），请加密存放或开启「加密备份」';
+      else if (r.encrypted) msg += '（已加密）';
       toast(msg, true);
     } else {
       toast('备份失败：' + (r.error || ''), false);
@@ -5415,6 +5467,39 @@ async function saveBackupDir() {
   await loadBackups();
 }
 
+
+/** 备份加密设置：口令不回填，只提示是否已设置 */
+function loadBackupEncryption() {
+  const chk = $('cfgBackupEncrypt');
+  if (chk) chk.checked = !!config.backupEncrypt;
+  const pass = $('cfgBackupPass');
+  if (pass) { pass.value = ''; pass.placeholder = config.backupPassphrase ? '已设置（留空保持不变）' : '至少 8 位；恢复时必须输入同一口令'; }
+  const msg = $('backupEncMsg');
+  if (msg) msg.textContent = config.backupEncrypt ? (config.backupPassphrase ? '已开启加密备份（新备份加密）' : '已开启加密但未设口令——备份会失败') : '未开启：备份为明文 tar.gz';
+}
+
+async function saveBackupEncryption() {
+  const on = !!$('cfgBackupEncrypt')?.checked;
+  const pass = ($('cfgBackupPass')?.value || '').trim();
+  if (on && !pass && !config.backupPassphrase) return toast('开启加密备份前请先设置口令（至少 8 位）', false);
+  if (pass && pass.length < 8) return toast('口令至少 8 位', false);
+  const patch = { backupEncrypt: on };
+  if (pass) patch.backupPassphrase = pass;
+  const r = await window.api.setConfig(patch);
+  if (!r || !r.ok) return toast('保存失败：' + ((r && r.error) || '未知错误'), false);
+  config.backupEncrypt = on;
+  if (pass) config.backupPassphrase = pass;
+  $('cfgBackupPass').value = '';
+  loadBackupEncryption();
+  toast(on ? '已开启加密备份：新备份将加密' : '已关闭加密备份：新备份为明文', true);
+}
+
+async function copyRotationChecklist() {
+  const el = $('rotationChecklist');
+  const text = el ? el.innerText.trim() : '';
+  try { await navigator.clipboard.writeText(text); toast('轮换清单已复制', true); }
+  catch { toast('复制失败，请手动选择复制', false); }
+}
 /** 在资源管理器打开当前备份目录 */
 async function openBackupDir() {
   const r = await window.api.backupOpenDir();
@@ -6502,3 +6587,6 @@ function guardOp(name, fn) {
     if (!document.hidden && document.getElementById('page-dashboard')?.classList.contains('active')) checkLanIpChange();
   }, 60_000);
 })();
+
+
+

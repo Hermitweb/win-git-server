@@ -314,7 +314,7 @@ async function handleControl(req, res) {
       if (!isInsideBackupDir(body.file)) {
         return json(400, { ok: false, error: 'file 必须是备份目录内的文件名' });
       }
-      json(200, await backup.verifyBackup(path.resolve(String(body.file))));
+      json(200, await backup.verifyBackup(path.resolve(String(body.file)), String(body.passphrase || '')));
       return;
     }
     case 'GET /storage/paths':
@@ -1531,17 +1531,17 @@ function isInsideBackupDir(p) {
   const abs = path.resolve(String(p || ''));
   return abs === dir || abs.startsWith(dir + path.sep);
 }
-safeHandle('backup:restore', (_e, filePath) => {
+safeHandle('backup:restore', (_e, filePath, passphrase) => {
   if (!isInsideBackupDir(filePath)) return { ok: false, error: 'file 必须是备份目录内的文件名' };
-  return backup.restoreBackup(filePath);
+  return backup.restoreBackup(filePath, String(passphrase || ''));
 });
 safeHandle('backup:delete', (_e, filePath) => {
   if (!isInsideBackupDir(filePath)) return { ok: false, error: 'file 必须是备份目录内的文件名' };
   return backup.deleteBackup(filePath);
 });
-safeHandle('backup:verify',  (_e, filePath) => {
+safeHandle('backup:verify',  (_e, filePath, passphrase) => {
   if (!isInsideBackupDir(filePath)) return { ok: false, error: 'file 必须是备份目录内的文件名' };
-  return backup.verifyBackup(filePath);
+  return backup.verifyBackup(filePath, String(passphrase || ''));
 });
 safeHandle('backup:cleanup',  (_e, opts) => backup.cleanupBackups(opts || {}));
 safeHandle('backup:openDir', async () => {
@@ -1760,3 +1760,4 @@ ipcMain.handle('tray:show', () => { showWindow(); return { ok: true }; });
 ipcMain.handle('tray:rebuild', () => { rebuildTrayMenu(); return { ok: true }; });
 ipcMain.handle('tray:isVisible', () => ({ visible: win && !win.isDestroyed() && win.isVisible() }));
 ipcMain.handle('tray:quit', () => { isQuitting = true; app.quit(); return { ok: true }; });
+

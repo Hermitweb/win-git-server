@@ -222,6 +222,19 @@ async function _createBackupInner(file) {
   await new Promise(r => output.on('close', r));
   fs.removeSync(sqlFile);
 
+  // 备份里含 app.ini 口令 / SECRET_KEY / INTERNAL_TOKEN 与数据库内容，
+  // 明文离开本机等同泄露全部凭据：开启加密时用口令加密，原文件删除。
+  let encrypted = false;
+  if (store.get('backupEncrypt')) {
+    const pass = String(store.get('backupPassphrase') || '');
+    if (!pass) throw new Error('已开启加密备份但未设置备份口令，请在「备份恢复」页设置口令');
+    emitStep('正在加密备份…');
+    const encFile = file + '.enc';
+    await require('./backup-crypto').encryptFile(file, encFile, pass);
+    fs.removeSync(file);
+    file = encFile;
+    encrypted = true;
+  }
   const stat = fs.statSync(file);
 
   // 异地副本：复制一份到 NAS 另一个目录（失败不影响主备份成功）
@@ -235,7 +248,8 @@ async function _createBackupInner(file) {
     }
   }
 
-  return { file, size: stat.size, createdAt: manifest.createdAt, nasCopy };
+  // sensitive: 备份天然含凭据（app.ini 口令 / SECRET_KEY / 数据库内容）——UI 据此提示「请加密存放」
+  return { file, size: stat.size, createdAt: manifest.createdAt, nasCopy, encrypted, sensitive: true };
 }
 
 /**
@@ -251,7 +265,7 @@ function copyToNas(localFile) {
   // 清理 NAS 端旧副本
   const keep = store.get('backupCopyKeep') || 12;
   const files = fs.readdirSync(nasDir)
-    .filter(f => f.endsWith('.tar.gz'))
+    .filter(f => f.endsWith('.tar.gz') || f.endsWith('.tar.gz.enc'))
     .map(f => ({ p: path.join(nasDir, f), mtime: fs.statSync(path.join(nasDir, f)).mtime }))
     .sort((a, b) => b.mtime - a.mtime);
   files.slice(keep).forEach(f => { try { fs.removeSync(f.p); } catch {} });
@@ -265,7 +279,7 @@ function copyToNas(localFile) {
 function listBackups() {
   const dir = backupDir();
   return fs.readdirSync(dir)
-    .filter(f => f.endsWith('.tar.gz'))
+    .filter(f => f.endsWith('.tar.gz') || f.endsWith('.tar.gz.enc'))
     .map(f => {
       const p = path.join(dir, f);
       const stat = fs.statSync(p);
@@ -346,8 +360,17 @@ async function importBackup(backupFile, tmpDir) {
  *  4. 失败时用第 2 步的快照反向回滚，用户不该面对「库被清空且服务停摆」
  *  5. 不恢复 wingitserver-config.json（避免覆盖当前连接信息）
  */
-async function _restoreBackup(backupFile) {
+async function _restoreBackup(backupFile, passphrase) {
   if (!fs.existsSync(backupFile)) throw new Error('备份文件不存在');
+  const cryptoBk = require('./backup-crypto');
+  if (cryptoBk.isEncrypted(backupFile)) {
+    // 加密备份：先解密到临时文件，再走同一条恢复路径（复用全部校验与回滚逻辑）
+    if (!passphrase) throw new Error('该备份已加密，请输入备份口令');
+    const tmp = path.join(os.tmpdir(), `gitea-restore-dec-${Date.now()}.tar.gz`);
+    await cryptoBk.decryptFile(backupFile, tmp, passphrase);
+    try { return await _restoreBackup(tmp, ''); }
+    finally { try { fs.removeSync(tmp); } catch { /* 忽略 */ } }
+  }
 
   // PG 必须在跑才能重建数据库；服务整体停止时自动拉起（失败则不动 Gitea，原样返回）
   await ensurePgRunning();
@@ -422,8 +445,22 @@ function deleteBackup(filePath) {
  *  3. 必须包含 gitea-db.sql（数据库本体，缺了等于没备份）
  * @returns {{ok:boolean, members:string[], missing:string[], manifest?:object, error?:string}}
  */
-async function verifyBackup(backupFile) {
+async function verifyBackup(backupFile, passphrase) {
   if (!fs.existsSync(backupFile)) return { ok: false, error: '备份文件不存在' };
+  const cryptoBk = require('./backup-crypto');
+  if (cryptoBk.isEncrypted(backupFile)) {
+    if (!passphrase) return { ok: false, needsPassphrase: true, encrypted: true, error: '该备份已加密，请输入备份口令' };
+    const tmp = path.join(os.tmpdir(), `wgs-verify-dec-${Date.now()}.tar.gz`);
+    try {
+      await cryptoBk.decryptFile(backupFile, tmp, passphrase);
+      const r = await verifyBackup(tmp, '');
+      return { ...r, encrypted: true };
+    } catch (e) {
+      return { ok: false, encrypted: true, error: e.message };
+    } finally {
+      try { fs.removeSync(tmp); } catch { /* 忽略 */ }
+    }
+  }
   const members = await new Promise(resolve => {
     let out = '';
     const ta = tarCmdArgs(['-tzf', backupFile]);
@@ -512,11 +549,14 @@ function totalFreed(items, removedNames) {
 module.exports = {
   createBackup: () => withBackupLock(_createBackup),
   listBackups,
-  restoreBackup: (p) => withBackupLock(() => _restoreBackup(p)),
+  restoreBackup: (p, pass) => withBackupLock(() => _restoreBackup(p, pass)),
   deleteBackup,
   backupDir,
   verifyBackup,
+  isEncryptedBackup: (p) => require('./backup-crypto').isEncrypted(p),
   cleanupBackups,
   uniqueBackupFile,
   onEvent
 };
+
+

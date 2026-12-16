@@ -223,9 +223,9 @@ const api = {
   // ===== 备份 / 恢复 =====
   backupCreate:  () => invoke('backup:create'),
   backupList:    () => invoke('backup:list'),
-  backupRestore: (p) => invoke('backup:restore', p),
+  backupRestore: (p, pass) => invoke('backup:restore', p, pass),
   backupDelete:  (p) => invoke('backup:delete', p),
-  backupVerify:  (p) => invoke('backup:verify', p),
+  backupVerify:  (p, pass) => invoke('backup:verify', p, pass),
   backupCleanup: (p) => invoke('backup:cleanup', p),
   backupOpenDir: () => invoke('backup:openDir'),
   schedulerRunNow: () => invoke('scheduler:runNow'),
@@ -279,3 +279,4 @@ const api = {
 
 contextBridge.exposeInMainWorld('api', api);
 contextBridge.exposeInMainWorld('platform', { os: process.platform });
+

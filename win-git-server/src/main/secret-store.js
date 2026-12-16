@@ -15,7 +15,7 @@ try {
 const SECRET_FIELDS = [
   'pgPassword', 'adminPassword', 'giteaApiToken', 'pgSuperPassword', 'githubToken',
   'githubOauthClientSecret', 'githubAppPrivateKey', 'githubAppClientSecret', 'githubWebhookSecret',
-  'giteeToken', 'giteeOauthClientSecret'
+  'giteeToken', 'giteeOauthClientSecret', 'backupPassphrase'
 ];
 const PREFIX = 'enc:v1:';
 
@@ -101,3 +101,4 @@ function migrateToEncrypted(store) {
 }
 
 module.exports = { isAvailable, shouldEncrypt, encryptIfNeeded, decryptIfNeeded, packOut, unpackIn, migrateToEncrypted, SECRET_FIELDS, PREFIX };
+

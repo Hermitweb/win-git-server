@@ -819,16 +819,19 @@ server.tool(
 
 server.tool(
   "create_backup",
-  "立即创建一次备份（pg_dump 数据库 + Gitea 配置；PG 未运行会自动拉起；数据量大时耗时较长）。",
+  "立即创建一次备份（pg_dump 数据库 + Gitea 配置；PG 未运行会自动拉起；数据量大时耗时较长）。备份天然含凭据（app.ini 口令 / SECRET_KEY / 数据库内容）：返回里 sensitive=true；若用户开启了加密备份则 encrypted=true。",
   {},
   async () => { try { return controlReady() ? OK(await control("POST", "/backups/create")) : CTRL_OFF; } catch (e) { return ERR(e); } }
 );
 
 server.tool(
   "verify_backup",
-  "校验一个备份文件的完整性（tar.gz 是否可解、清单是否齐全）。",
-  { file: z.string().describe("备份文件名（list_backups 返回的 name，不含路径）") },
-  async ({ file }) => { try { return controlReady() ? OK(await control("POST", "/backups/verify", { file })) : CTRL_OFF; } catch (e) { return ERR(e); } }
+  "校验一个备份文件的完整性（tar.gz 是否可解、清单是否齐全）。加密备份需要 passphrase（可用 encrypted_backup_passphrase 参数传入）；未传时返回 needsPassphrase=true。",
+  {
+    file: z.string().describe("备份文件名（list_backups 返回的 name，不含路径）"),
+    passphrase: z.string().optional().describe("加密备份的口令（仅 .tar.gz.enc 需要；不传则返回 needsPassphrase=true）")
+  },
+  async ({ file, passphrase }) => { try { return controlReady() ? OK(await control("POST", "/backups/verify", { file, passphrase })) : CTRL_OFF; } catch (e) { return ERR(e); } }
 );
 
 server.tool(
@@ -887,6 +890,7 @@ server.registerResource(
 const transport = new StdioServerTransport();
 await server.connect(transport);
 console.error("[gitea-mcp] started, connecting to", process.env.GITEA_URL || "http://127.0.0.1:3000", READONLY ? "(READONLY)" : "");
+
 
 
 
