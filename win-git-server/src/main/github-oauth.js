@@ -207,16 +207,23 @@ async function startDeviceFlow() {
   if (!clientId) {
     return { ok: false, needClientId: true, error: '缺少 Client ID：注册 OAuth App 时勾选「Enable Device Flow」即可，全程不需要 Secret，也不需要回调地址' };
   }
-  let res;
-  try {
-    res = await _fetch('https://github.com/login/device/code', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': 'WinGitServer' },
-      body: JSON.stringify({ client_id: clientId, scope: SCOPES }),
-      signal: AbortSignal.timeout(TIMEOUT_MS)
-    });
-  } catch (e) {
-    return { ok: false, error: e.name === 'TimeoutError' ? '请求 GitHub 超时' : `网络错误：${e.message}` };
+  let res = null;
+  let lastErr = null;
+  // 跨境链路 SSL 抖动常见：设备码请求重试 3 次，避免「点授权没反应 / 网络错误」
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      res = await _fetch('https://github.com/login/device/code', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': 'WinGitServer' },
+        body: JSON.stringify({ client_id: clientId, scope: SCOPES }),
+        signal: AbortSignal.timeout(TIMEOUT_MS)
+      });
+      break;
+    } catch (e) {
+      lastErr = e;
+      if (attempt < 3) { await new Promise(r => setTimeout(r, attempt * 500)); continue; }
+      return { ok: false, error: e.name === 'TimeoutError' ? '请求 GitHub 超时（已重试 3 次）' : `网络错误（已重试 3 次）：${e.message}` };
+    }
   }
   let data = null;
   try { data = await res.json(); } catch { return { ok: false, error: `GitHub 返回非 JSON（HTTP ${res.status}）` }; }

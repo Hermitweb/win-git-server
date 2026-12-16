@@ -4,6 +4,25 @@ All notable changes to WinGitServer are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows
 [Semantic Versioning](https://semver.org/).
 
+## [1.4.8] - 2026-12-16
+
+### Fixed —— GitHub 登录在弱网 / SSL 抖动下失败
+
+- **现象**：点「官方授权」或粘贴 Token 登录时偶发失败（「网络错误」「请求 GitHub 超时」），
+  而同一令牌用其他工具验证是有效的；间隔几分钟再试又好了。
+- **根因**：跨境链路 / 企业代理下 TLS 握手偶发失败（实测多次
+  `SSL connection could not be established`），而 `ghReq` 与设备码请求都是**单次尝试**，
+  一次抖动就整体失败。
+- **修复**：
+  - `ghReq`（登录、状态、仓库列表等全部 GitHub API 调用）网络失败自动重试 3 次
+    （500ms / 1000ms 退避）；4xx 不重试（凭据问题重试无用）。
+  - 设备码申请（`/login/device/code`）同样重试 3 次，错误文案标明「已重试 3 次」。
+  - 轮询阶段（`/login/oauth/access_token`）原本就会跳过抖动继续轮询，保持不变。
+- **新增回归测试**：前两次 SSL 失败、第三次成功 → 登录成功；持续失败 → 恰好重试 3 次后报错。
+
+### 核验
+- 全量回归 **367 tests / 366 passed / 1 skipped**；audit 60 + undef 全过。
+- 实测：应用内 10 次 `githubStatus` 全部 fresh；设备码申请与取消均正常。
 ## [1.4.7] - 2026-12-16
 
 ### Added —— 备份加密 / 敏感提示 / 轮换清单
@@ -1092,6 +1111,7 @@ AI 页从「三个按钮 + 一段说明」扩展成可核查、可自测的接�
 - pg-installer（7 项：版本、镜像、状态、路径）
 - version-check（5 项：semver 比较 + GitHub API）
 - audit 扩展：PG IPC 挂载 + 升级能力 + About 卡 + freeze bug 修复验证
+
 
 
 

@@ -506,3 +506,41 @@ test('github: githubToken 必须在 secret-store 加密字段清单里', () => {
   assert.ok(secret.SECRET_FIELDS.includes('githubToken'),
     'githubToken 与密码同级敏感，漏掉就是明文落盘');
 });
+
+// ============ 网络抖动重试 ============
+test('github: 网络抖动自动重试（前两次 SSL 失败，第三次成功）', async () => {
+  resetState();
+  let userCalls = 0;
+  github._setFetch(async (url) => {
+    if (String(url).includes('/user')) {
+      userCalls++;
+      if (userCalls <= 2) throw Object.assign(new Error('SSL connection could not be established'), { name: 'Error' });
+      return fakeResponse({ status: 200, body: { login: 'retry-user', avatar_url: '' } });
+    }
+    return fakeResponse({ status: 200, body: {} });   // 头像等附加请求
+  });
+  try {
+    const r = await github.login(TOKEN);
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal(r.user.login, 'retry-user');
+    assert.equal(userCalls, 3, '应在第 3 次 /user 请求成功');
+  } finally {
+    github._setFetch(fakeFetch);
+  }
+});
+
+test('github: 持续网络失败 → 重试 3 次后报网络错误', async () => {
+  resetState();
+  let calls = 0;
+  github._setFetch(async () => { calls++; throw new Error('SSL connection could not be established'); });
+  try {
+    const r = await github.login(TOKEN);
+    assert.equal(r.ok, false);
+    assert.match(r.error, /网络错误/);
+    assert.equal(calls, 3, '应恰好重试 3 次');
+    assert.equal(store.get('githubToken'), '', '失败登录不能落盘');
+  } finally {
+    github._setFetch(fakeFetch);
+  }
+});
+

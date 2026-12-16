@@ -45,24 +45,32 @@ function ghHeaders(token) {
  */
 async function ghReq(token, path, opts = {}) {
   const { method = 'GET', body } = opts || {};
-  let res;
-  try {
-    res = await _fetch(`${API}${path}`, {
-      method,
-      headers: ghHeaders(token),
-      body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(TIMEOUT_MS)
-    });
-  } catch (e) {
-    return {
-      ok: false, status: 0, data: null, headers: { get: () => null },
-      kind: 'network',
-      error: e.name === 'TimeoutError' ? '请求 GitHub 超时，请检查网络' : `网络错误：${e.message}`
-    };
+  // 网络 / SSL 抖动（企业网络、代理、跨境链路）会让单次请求失败——登录、状态刷新、
+  // 仓库列表都走这里。重试 3 次再报错；4xx 不重试（凭据 / 权限问题重试无用）。
+  let lastErr = null;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    let res;
+    try {
+      res = await _fetch(`${API}${path}`, {
+        method,
+        headers: ghHeaders(token),
+        body: body ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(TIMEOUT_MS)
+      });
+    } catch (e) {
+      lastErr = e;
+      if (attempt < 3) { await new Promise(r => setTimeout(r, attempt * 500)); continue; }
+      return {
+        ok: false, status: 0, data: null, headers: { get: () => null },
+        kind: 'network',
+        error: e.name === 'TimeoutError' ? '请求 GitHub 超时，请检查网络' : `网络错误：${e.message}`
+      };
+    }
+    let data = null;
+    try { data = await res.json(); } catch { /* 204 等无 body 响应 */ }
+    return { ok: res.ok, status: res.status, data, headers: res.headers };
   }
-  let data = null;
-  try { data = await res.json(); } catch { /* 204 等无 body 响应 */ }
-  return { ok: res.ok, status: res.status, data, headers: res.headers };
+  return { ok: false, status: 0, data: null, headers: { get: () => null }, kind: 'network', error: `网络错误：${(lastErr && lastErr.message) || '未知'}` };
 }
 
 function friendlyError(status, data) {
