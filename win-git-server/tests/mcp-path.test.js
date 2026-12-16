@@ -65,3 +65,16 @@ test('两者都不存在时如实报告未构建', () => {
   assert.equal(st.giteaMcpExists, false);
   assert.equal(st.toolboxMcpExists, false);
 });
+
+test('失效配置检测：能识别 JSON/TOML 转义后的旧路径，且不误报正确路径', () => {
+  // 1.4.2 写入客户端的路径缺 build（文件里是双反斜杠转义）
+  const bad = 'args = ["E:\\\\old\\\\resources\\\\mcp\\\\gitea-mcp\\\\index.js"]';
+  const found = mcp._stalePathsIn(bad);
+  assert.equal(found.length, 1, JSON.stringify(found));
+  assert.ok(/gitea-mcp\\index\.js$/.test(found[0]), found[0]);
+
+  // 正确路径（含 build）且文件真实存在 → 不应误报
+  touch('gitea-mcp/build/index.js');
+  const good = `args = ["${path.join(RES, 'mcp', 'gitea-mcp', 'build', 'index.js').replace(/\\/g, '\\\\')}"]`;
+  assert.deepEqual(mcp._stalePathsIn(good), []);
+});

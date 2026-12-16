@@ -552,10 +552,12 @@ function listTools() {
  */
 function stalePathsIn(text) {
   const bad = [];
-  const re = /([A-Za-z]:[\\/][^"'\s,]*?[\\/]mcp[\\/](?:gitea|toolbox)-mcp[\\/][^"'\s,]*?index\.js)/g;
+  // 配置文件（JSON / TOML / YAML）里的 Windows 路径都带转义：写成 \\ 或 /。
+  // 分隔符因此允许一个或多个 \ 或 /；匹配后再把 \\ 还原成 \ 去探存在性。
+  const re = /([A-Za-z]:[\\/][^"'\s,]*?[\\/]+mcp[\\/]+(?:gitea|toolbox)-mcp[\\/]+[^"'\s,]*?index\.js)/g;
   let m;
   while ((m = re.exec(text))) {
-    const p = m[1].replace(/\//g, '\\');
+    const p = m[1].replace(/\\\\/g, '\\').replace(/\//g, '\\');
     try { if (!fs.existsSync(p)) bad.push(p); } catch { /* 忽略 */ }
   }
   return bad;
@@ -647,9 +649,12 @@ async function testTavily() {
 }
 
 module.exports = {
+  // 测试用：失效配置检测（生产由 clientStatus 内部调用）
+  _stalePathsIn: stalePathsIn,
   buildConfig, installTo, installToCustom, status, clientConfigPath, listTools, clientStatus, listClients, testTavily,
   saveCustomClient, removeCustomClient, getCustomClient, installCustomByName, listCustomClients
 };
+
 
 
 

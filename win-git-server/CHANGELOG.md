@@ -4,6 +4,19 @@ All notable changes to WinGitServer are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows
 [Semantic Versioning](https://semver.org/).
 
+## [1.4.4] - 2026-12-16
+
+### Fixed —— 失效配置检测（1.4.3 的补充）
+
+- 1.4.3 的 `stalePathsIn` 正则未考虑配置文件里的**转义写法**：JSON / TOML 中的
+  Windows 路径实际是 `E:\\old\\...\\index.js`（双反斜杠），导致 1.4.2 写入的错误路径
+  未被识别，「客户端接入状态」仍显示「已接入」而客户端实际无法启动 MCP。
+- 修复：分隔符允许一个或多个 `\` / `/`，匹配后把 `\\` 还原为 `\` 再探测存在性。
+  现在 1.4.2 接入过的客户端会正确显示「配置已失效（入口文件不存在），请重新接入」。
+- 新增用例：`tests/mcp-path.test.js` 覆盖转义路径识别与正确路径不误报。
+
+### 核验
+- 全量回归 **358 tests / 357 passed / 1 skipped**；audit 60 + undef 全过。
 ## [1.4.3] - 2026-12-16
 
 ### Fixed —— 内置 MCP 入口路径（严重）
@@ -1025,6 +1038,7 @@ AI 页从「三个按钮 + 一段说明」扩展成可核查、可自测的接�
 - pg-installer（7 项：版本、镜像、状态、路径）
 - version-check（5 项：semver 比较 + GitHub API）
 - audit 扩展：PG IPC 挂载 + 升级能力 + About 卡 + freeze bug 修复验证
+
 
 
 
