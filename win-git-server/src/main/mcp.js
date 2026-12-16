@@ -19,11 +19,17 @@ function mcpServersRoot() {
       toolbox: path.join(__dirname, '..', '..', 'toolbox-mcp', 'build', 'index.js')
     };
   }
-  // 打包后：resources/mcp/gitea-mcp/index.js
-  return {
-    gitea: path.join(process.resourcesPath, 'mcp', 'gitea-mcp', 'index.js'),
-    toolbox: path.join(process.resourcesPath, 'mcp', 'toolbox-mcp', 'index.js')
+  // 打包后：1.4.1+ 是自包含 ESM 包（build/index.js + package.json + node_modules）；
+  // 更早版本是平铺的 index.js。按「先新后旧」探测，避免配置写向不存在的路径。
+  const pick = (name) => {
+    const base = path.join(process.resourcesPath, 'mcp', name);
+    const withBuild = path.join(base, 'build', 'index.js');
+    const flat = path.join(base, 'index.js');
+    try { if (fs.existsSync(withBuild)) return withBuild; } catch { /* 忽略 */ }
+    try { if (fs.existsSync(flat)) return flat; } catch { /* 忽略 */ }
+    return withBuild;   // 都不存在：返回新布局路径，让状态页如实报「未构建」
   };
+  return { gitea: pick('gitea-mcp'), toolbox: pick('toolbox-mcp') };
 }
 
 // 必须传给子进程 env，否则 Electron 会按 GUI 模式启动而不是 Node 解释器
@@ -538,6 +544,23 @@ function listTools() {
  * @returns {Array<{client:string,label:string,configPath:string,configExists:boolean,
  *           registered:boolean,servers:Array<string>,format:string}>}
  */
+/**
+ * 客户端配置里写死的 MCP 入口路径，若已不存在即为「失效配置」：
+ * 1.4.2 曾把打包路径写成 mcp/<name>/index.js（实际是 build/index.js），
+ * 已接入过的客户端配置指向空文件，需要重新接入覆盖。
+ * @returns {string[]} 失效的入口路径
+ */
+function stalePathsIn(text) {
+  const bad = [];
+  const re = /([A-Za-z]:[\\/][^"'\s,]*?[\\/]mcp[\\/](?:gitea|toolbox)-mcp[\\/][^"'\s,]*?index\.js)/g;
+  let m;
+  while ((m = re.exec(text))) {
+    const p = m[1].replace(/\//g, '\\');
+    try { if (!fs.existsSync(p)) bad.push(p); } catch { /* 忽略 */ }
+  }
+  return bad;
+}
+
 function clientStatus() {
   return Object.keys(CLIENTS).map(client => {
     const def = CLIENTS[client];
@@ -572,6 +595,8 @@ function clientStatus() {
       configExists: exists,
       registered,
       servers,
+      // 已写入但入口文件不存在：界面提示「需重新接入」
+      stalePaths: exists ? stalePathsIn(fs.readFileSync(p, 'utf8')) : [],
       format: def.format
     };
   }).concat(listCustomClients().map(c => ({
@@ -625,4 +650,6 @@ module.exports = {
   buildConfig, installTo, installToCustom, status, clientConfigPath, listTools, clientStatus, listClients, testTavily,
   saveCustomClient, removeCustomClient, getCustomClient, installCustomByName, listCustomClients
 };
+
+
 

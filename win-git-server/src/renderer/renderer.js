@@ -5031,6 +5031,11 @@ function renderMcpClients(clients) {
   tbody.innerHTML = clients.map(c => {
     let state, stateCls;
     if (!c.configExists) { state = '未检测到客户端配置'; stateCls = 'var(--text-mute)'; }
+    else if (c.registered && c.stalePaths && c.stalePaths.length) {
+      // 配置里写死的入口文件已不存在（旧版本路径 bug / 安装目录被移动）：需重新接入覆盖
+      state = '配置已失效（入口文件不存在），请重新接入';
+      stateCls = 'var(--danger)';
+    }
     else if (c.registered) { state = '已接入 WinGitServer MCP'; stateCls = 'var(--success)'; }
     else { state = '有配置但尚未接入'; stateCls = 'var(--warning)'; }
     return `

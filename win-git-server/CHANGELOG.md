@@ -4,6 +4,23 @@ All notable changes to WinGitServer are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows
 [Semantic Versioning](https://semver.org/).
 
+## [1.4.3] - 2026-12-16
+
+### Fixed —— 内置 MCP 入口路径（严重）
+
+- **打包后的 MCP 入口路径错误**：1.4.1 起 `extraResources` 把 MCP 子项目整体复制为
+  `resources/mcp/<name>/build/index.js`（自包含 ESM 包），但 `mcpServersRoot()`
+  仍返回平铺的 `resources/mcp/<name>/index.js`。后果：
+  1. 「AI 集成」页误报 **未构建（npm run build:mcp）**，工具数显示 `-`；
+  2. 一键接入写入客户端的配置指向**不存在的文件**，AI 客户端无法启动 MCP。
+  现在按「先新后旧」探测：存在 `build/index.js` 用它，否则回退旧版平铺布局。
+- **失效配置检测**：客户端配置里若写死了已不存在的 MCP 入口路径（1.4.2 写入的错误路径、
+  或安装目录被移动），「客户端接入状态」会显示红色「配置已失效（入口文件不存在），请重新接入」，
+  重新点「一键接入」即覆盖修正。
+
+### 核验
+- 全量回归 **357 tests / 356 passed / 1 skipped**；audit 60 + undef 全过。
+- 新增 `tests/mcp-path.test.js`：用真实临时目录分别验证新布局 / 旧布局 / 均缺失三种情况。
 ## [1.4.2] - 2026-12-16
 
 ### Added —— AI 与人工双视角完善
@@ -1008,5 +1025,6 @@ AI 页从「三个按钮 + 一段说明」扩展成可核查、可自测的接�
 - pg-installer（7 项：版本、镜像、状态、路径）
 - version-check（5 项：semver 比较 + GitHub API）
 - audit 扩展：PG IPC 挂载 + 升级能力 + About 卡 + freeze bug 修复验证
+
 
 
